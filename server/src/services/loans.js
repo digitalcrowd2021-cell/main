@@ -390,3 +390,100 @@ export async function disburseLoan(tx, actor, payload, ip) {
 
   return { status: 'disbursed', amount, payment_mode: mode, available_before: available };
 }
+
+/**
+ * resolveLoanDisbursement(): transitions a pending/processing loan_disbursements
+ * record to completed, failed, or cancelled.
+ */
+export async function resolveLoanDisbursement(tx, actor, payload, ip) {
+  const disb = await tx.queryOne('SELECT * FROM loan_disbursements WHERE id = ? FOR UPDATE', [payload.disbursement_id]);
+  if (!disb) throw notFound('Loan disbursement not found');
+  if (['completed', 'failed', 'cancelled'].includes(disb.status)) {
+    throw badRequest(`Disbursement ${disb.disbursement_number} is already ${disb.status}`);
+  }
+
+  const nextStatus = payload.status;
+  const date = payload.txn_date || disb.txn_date || today();
+
+  if (nextStatus === 'completed') {
+    const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [disb.application_id]);
+    if (!app) throw notFound('Loan application not found');
+
+    const amount = money(disb.amount);
+    const mode = disb.payment_mode === 'bank' ? 'bank' : 'cash';
+    const code = cashOrBankCode(mode);
+
+    const balanceRow = await tx.queryOne(
+      `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
+         FROM journal_lines jl
+         JOIN account_heads ah ON ah.id = jl.account_id
+        WHERE ah.society_id = ? AND ah.code = ?`,
+      [disb.society_id, code],
+    );
+    const available = money(balanceRow?.balance ?? 0);
+    if (available < amount && !payload.override_balance) {
+      throw badRequest(
+        `Insufficient ${mode} balance for disbursement. Available ${available.toFixed(2)}, required ${amount.toFixed(2)}.`,
+      );
+    }
+
+    let journalId = disb.journal_entry_id;
+    if (!journalId) {
+      journalId = await postJournal(tx, actor.id, {
+        societyId: disb.society_id,
+        entryDate: date,
+        narration: payload.remarks || disb.remarks || `Loan disbursement ${app.application_number}`,
+        module: 'loans',
+        referenceId: disb.disbursement_number,
+        lines: [
+          { code: '1200', debit: amount, credit: 0, member_id: disb.member_id },
+          { code, credit: amount, debit: 0 },
+        ],
+      });
+    }
+
+    await tx.execute(
+      `UPDATE loan_disbursements
+          SET status = 'completed', txn_date = ?, reference_no = COALESCE(?, reference_no),
+              remarks = COALESCE(?, remarks), journal_entry_id = ?, disbursed_by = ?
+        WHERE id = ?`,
+      [date, orNull(payload.reference_no), orNull(payload.remarks), journalId, actor.id, disb.id],
+    );
+
+    const sumRow = await tx.queryOne(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM loan_disbursements WHERE application_id = ? AND status = 'completed'`,
+      [app.id],
+    );
+    const totalDisbursed = money(sumRow?.total ?? amount);
+    const approved = money(app.approved_amount ?? totalDisbursed);
+    const remaining = money(Math.max(0, approved - totalDisbursed));
+    const appStatus = remaining <= 0 ? 'disbursed' : 'partially_disbursed';
+
+    await tx.execute(
+      `UPDATE loan_applications
+          SET status = ?, disbursed_amount = ?, remaining_disbursement_amount = ?,
+              disbursed_date = ?, disbursement_mode = ?, disbursement_journal_id = ?,
+              disbursed_by = ?, disbursed_at = NOW(6)
+        WHERE id = ?`,
+      [appStatus, totalDisbursed, remaining, date, mode, journalId, actor.id, app.id],
+    );
+  } else {
+    await tx.execute(
+      `UPDATE loan_disbursements
+          SET status = ?, failure_reason = COALESCE(?, failure_reason), remarks = COALESCE(?, remarks)
+        WHERE id = ?`,
+      [nextStatus, orNull(payload.failure_reason), orNull(payload.remarks), disb.id],
+    );
+  }
+
+  await writeAudit(tx, actor, {
+    action: 'resolve',
+    module: 'loans',
+    recordId: disb.id,
+    description: `Resolved disbursement ${disb.disbursement_number} as ${nextStatus}`,
+    newValue: payload,
+    ip,
+  });
+
+  return { id: disb.id, status: nextStatus, application_id: disb.application_id };
+}
