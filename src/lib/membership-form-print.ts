@@ -1,3 +1,5 @@
+export type SocietyFormId = "membership" | "loan" | "deposit";
+
 export type MembershipFormValues = {
   applicationNo?: string;
   date?: string;
@@ -439,6 +441,200 @@ function buildPagesHtml(values: MembershipFormValues = {}): string {
   </div>`;
 }
 
+function buildHeaderHtml(title: string, subtitle: string): string {
+  const logoSrc = typeof window !== "undefined" ? `${window.location.origin}/Cslogo.jpeg` : "/Cslogo.jpeg";
+  return `
+    <div class="top-header">
+      <img class="logo" src="${esc(logoSrc)}" alt="Unity Society Logo" />
+      <div class="header-text">
+        <div class="soc-title">UNITY MUTUALLY AIDED THRIFT &amp; CREDIT CO-OPERATIVE SOCIETY LTD</div>
+        <div class="soc-reg">Registered # TG/ADB/MACS/2026-10/CRDT Under Telangana Mutually Aided Co-operative Thrift &amp; Credit Societies Act,1995</div>
+        <div class="soc-addr">Head Office: # 2-3-99, Bokkalguda, Adilabad 504-001, Telangana. &nbsp;Website : www.unitycredit.in</div>
+        <div class="form-title">${esc(title)}</div>
+        <div class="form-sub">${esc(subtitle)}</div>
+      </div>
+    </div>
+  `;
+}
+
+function buildLoanPageHtml(): string {
+  return `
+  <div class="pages">
+    <section class="a4-page">
+      <div>
+        ${buildHeaderHtml(
+          "LOAN APPLICATION FORM",
+          "(Specimen format — customize to your society's bye-laws and lending policies)",
+        )}
+
+        <div class="app-meta-row">
+          <div class="app-meta-fields">
+            <div class="inline-fill"><span>APPLICATION NO :</span><span class="line"></span></div>
+            <div class="inline-fill"><span>DATE :</span><span class="line"></span></div>
+          </div>
+          <div class="photo-box">PASSPORT SIZE<br/>PHOTO</div>
+        </div>
+
+        <table class="form-table">
+          <tr>
+            <td>${fieldCell("Member Name:")}</td>
+            <td>${fieldCell("Membership No.:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Father's / Spouse's Name:")}</td>
+            <td>${fieldCell("Mobile Number:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Residential Address:")}</td>
+            <td>${fieldCell("Occupation / Income:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Loan Product / Type:")}</td>
+            <td>${fieldCell("Requested Amount (₹):")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Tenure (Months):")}</td>
+            <td>${fieldCell("Repayment Mode (M / W / D):")}</td>
+          </tr>
+          <tr>
+            <td colspan="2">${fieldCell("Purpose of Loan:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Security / Collateral:")}</td>
+            <td>${fieldCell("Estimated Value (₹):")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Guarantor 1 Name &amp; Member No.:")}</td>
+            <td>${fieldCell("Guarantor 1 Mobile &amp; Signature:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Guarantor 2 Name &amp; Member No.:")}</td>
+            <td>${fieldCell("Guarantor 2 Mobile &amp; Signature:")}</td>
+          </tr>
+        </table>
+
+        <div class="section-hd">DECLARATION</div>
+        <p class="decl-text">
+          I/We declare that the particulars furnished above are true and correct to the best of my/our knowledge. I/We undertake to repay the sanctioned loan amount together with applicable interest and charges as per the Society's repayment schedule and bye-laws.
+        </p>
+
+        <div class="sig-row">
+          <div class="sig-col"><div class="sig-line">Applicant's signature / thumb impression</div></div>
+          <div class="sig-col"><div class="sig-line">Guarantor 1 signature</div></div>
+          <div class="sig-col"><div class="sig-line">Guarantor 2 signature</div></div>
+        </div>
+
+        <div class="section-hd">OFFICE USE ONLY (SANCTION &amp; DISBURSEMENT)</div>
+        <table class="office-table">
+          <tr>
+            <td>${fieldCell("Sanctioned Amount (₹):")}</td>
+            <td>${fieldCell("Interest Rate (% p.a.):")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Loan Account No.:")}</td>
+            <td>${fieldCell("Sanction Date &amp; Authority:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Disbursement Mode (Cash / Bank):")}</td>
+            <td>${fieldCell("Remarks:")}</td>
+          </tr>
+        </table>
+      </div>
+      <div class="page-footer">Specimen only • Confirm legal, regulatory, KYC, deposit and lending requirements before use</div>
+    </section>
+  </div>`;
+}
+
+function buildDepositPageHtml(): string {
+  return `
+  <div class="pages">
+    <section class="a4-page">
+      <div>
+        ${buildHeaderHtml(
+          "SAVINGS / DEPOSIT OPENING FORM",
+          "(Savings Account (SB) / Daily Deposit (DD) / Fixed Deposit (FD) / Recurring Deposit (RD))",
+        )}
+
+        <div class="app-meta-row">
+          <div class="app-meta-fields">
+            <div class="inline-fill"><span>ACCOUNT NO :</span><span class="line"></span></div>
+            <div class="inline-fill"><span>DATE :</span><span class="line"></span></div>
+          </div>
+          <div class="photo-box">PASSPORT SIZE<br/>PHOTO</div>
+        </div>
+
+        <table class="form-table">
+          <tr>
+            <td colspan="2">${fieldCell("Account Type (Tick One):   [  ] Savings (SB)   [  ] Daily Deposit (DD)   [  ] Fixed Deposit (FD)   [  ] Recurring Deposit (RD)")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Applicant Name:")}</td>
+            <td>${fieldCell("Membership No.:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Father's / Spouse's Name:")}</td>
+            <td>${fieldCell("Date of Birth:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Residential Address:")}</td>
+            <td>${fieldCell("Mobile Number:")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Deposit / Installment Amount (₹):")}</td>
+            <td>${fieldCell("Tenure (Months / Days):")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Payment Mode (Cash / Bank / UPI):")}</td>
+            <td>${fieldCell("Maturity Instruction (Renew / SB):")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Joint Holder Name (if any):")}</td>
+            <td>${fieldCell("Operating Mode (Single / E or S):")}</td>
+          </tr>
+          <tr>
+            <td>
+              <div class="stack-cell">
+                ${fieldCell("Nominee Name:")}
+                ${fieldCell("Nominee Address:")}
+              </div>
+            </td>
+            <td>
+              <div class="stack-cell">
+                ${fieldCell("Nominee Relationship:")}
+                ${fieldCell("Nominee Age &amp; Mobile:")}
+              </div>
+            </td>
+          </tr>
+        </table>
+
+        <div class="section-hd">DECLARATION</div>
+        <p class="decl-text">
+          I/We request the Society to open the deposit account specified above and agree to abide by the Society's rules, interest rate terms, and premature withdrawal conditions in force from time to time.
+        </p>
+
+        <div class="sig-row">
+          <div class="sig-col"><div class="sig-line">First applicant signature</div></div>
+          <div class="sig-col"><div class="sig-line">Joint applicant signature (if any)</div></div>
+          <div class="sig-col"><div class="sig-line">For office use: Authorized officer</div></div>
+        </div>
+
+        <div class="section-hd">OFFICE USE ONLY</div>
+        <table class="office-table">
+          <tr>
+            <td>${fieldCell("Receipt / Voucher No.:")}</td>
+            <td>${fieldCell("Interest Rate (% p.a.):")}</td>
+          </tr>
+          <tr>
+            <td>${fieldCell("Maturity Date:")}</td>
+            <td>${fieldCell("Remarks:")}</td>
+          </tr>
+        </table>
+      </div>
+      <div class="page-footer">Specimen only • Confirm legal, regulatory, KYC, deposit and lending requirements before use</div>
+    </section>
+  </div>`;
+}
+
 function buildHtmlDocument(values: MembershipFormValues = {}, autoPrint = false): string {
   return `<!doctype html>
 <html>
@@ -521,6 +717,98 @@ export async function downloadMembershipFormPdf(values: MembershipFormValues = {
 
     const suffix = values.applicationNo ? `-${values.applicationNo.replace(/[^a-zA-Z0-9_-]+/g, "-")}` : "";
     pdf.save(`membership-application-form${suffix}.pdf`);
+  } finally {
+    document.body.removeChild(iframe);
+  }
+}
+
+function buildFormHtmlById(formId: SocietyFormId, autoPrint = false): string {
+  if (formId === "membership") return buildHtmlDocument({}, autoPrint);
+  const title = formId === "loan" ? "Loan Application Form" : "Savings / Deposit Opening Form";
+  const body = formId === "loan" ? buildLoanPageHtml() : buildDepositPageHtml();
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(title)}</title>
+  <style>${FORM_CSS}</style>
+</head>
+<body>
+  ${body}
+  ${autoPrint ? "<script>window.onload=()=>window.print();</script>" : ""}
+</body>
+</html>`;
+}
+
+export function printSocietyForm(formId: SocietyFormId): void {
+  const html = buildFormHtmlById(formId, true);
+  const w = window.open("", "_blank", "width=1024,height=820");
+  if (!w) return;
+  w.document.write(html);
+  w.document.close();
+}
+
+export async function downloadSocietyFormPdf(formId: SocietyFormId): Promise<void> {
+  if (formId === "membership") {
+    await downloadMembershipFormPdf();
+    return;
+  }
+
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.left = "-10000px";
+  iframe.style.top = "0";
+  iframe.style.width = "794px";
+  iframe.style.height = "1200px";
+  iframe.style.border = "0";
+  iframe.setAttribute("aria-hidden", "true");
+  document.body.appendChild(iframe);
+
+  try {
+    const doc = iframe.contentDocument;
+    if (!doc) throw new Error("Unable to initialize PDF renderer");
+
+    doc.open();
+    doc.write(buildFormHtmlById(formId, false));
+    doc.close();
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 120));
+    const imgs = Array.from(doc.images);
+    await Promise.all(
+      imgs.map((img) =>
+        img.complete
+          ? Promise.resolve()
+          : new Promise<void>((res) => {
+              img.addEventListener("load", () => res(), { once: true });
+              img.addEventListener("error", () => res(), { once: true });
+            }),
+      ),
+    );
+
+    const pages = Array.from(doc.querySelectorAll<HTMLElement>(".a4-page"));
+    const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+
+    for (let i = 0; i < pages.length; i += 1) {
+      if (i > 0) pdf.addPage();
+      const canvas = await html2canvas(pages[i], {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: "#ffffff",
+        width: 794,
+        height: 1123,
+        windowWidth: 794,
+      });
+      pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, 210, 297, undefined, "FAST");
+    }
+
+    const filenames: Record<SocietyFormId, string> = {
+      membership: "membership-application-form.pdf",
+      loan: "loan-application-form.pdf",
+      deposit: "savings-deposit-opening-form.pdf",
+    };
+    pdf.save(filenames[formId]);
   } finally {
     document.body.removeChild(iframe);
   }
