@@ -51,7 +51,7 @@ app.use('/api/member-auth', memberAuthRoutes);
 app.use('/api/member', memberPortalRoutes);
 
 // Server maintenance status (public) and configuration (admin)
-app.use('/api/maintenance', maintenanceRoutes);
+// app.use('/api/maintenance', maintenanceRoutes);
 
 // Everything below requires a valid JWT; per-route permission guards follow.
 app.use('/api', requireAuth);
@@ -82,7 +82,7 @@ async function start() {
     await assertDatabaseReachable();
     console.log(`[api] connected to MySQL ${config.db.host}:${config.db.port}/${config.db.database}`);
     await migrateExpenses();
-    await migrateMaintenance();
+    // await migrateMaintenance();
     await migrateLoanDisbursements();
     await initializeBackupScheduler();
   } catch (error) {

@@ -18,7 +18,10 @@ export const config = {
     secret: process.env.JWT_SECRET || 'change-me-to-a-long-random-secret',
     expiresIn: process.env.JWT_EXPIRES_IN || '12h',
   },
-  corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:8080,http://localhost:5173','https://api.unitycredit.in/api','https://unitycredit.in')
+  corsOrigins: (
+    process.env.CORS_ORIGIN ||
+    'http://localhost:8080,http://localhost:5173,https://unitycredit.in,https://www.unitycredit.in'
+  )
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean),
