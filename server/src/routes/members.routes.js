@@ -1,0 +1,544 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { query, queryOne, transaction } from '../db.js';
+import { parse, wrap, notFound } from '../lib/http.js';
+import { requirePermission, hasPermission, hashPassword } from '../lib/auth.js';
+import { clientIp, newId, orNull } from '../lib/util.js';
+import { createMember as createMemberSvc } from '../services/members.js';
+import { deleteMemberPhoto, readMemberPhoto, saveMemberPhoto } from '../lib/member-photos.js';
+import { writeAudit } from '../services/core.js';
+
+const router = Router();
+
+const SORT_COLUMNS = new Set([
+  'created_at',
+  'full_name',
+  'member_number',
+  'mobile',
+  'status',
+  'joined_date',
+]);
+
+const memberFilterSchema = z.object({
+  search: z.string().optional(),
+  status: z.string().optional(),
+  kycStatus: z.string().optional(),
+  page: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(5).max(200).default(20),
+  sortBy: z.string().default('created_at'),
+  sortDir: z.enum(['asc', 'desc']).default('desc'),
+});
+
+const memberSchema = z.object({
+  full_name: z.string().min(1),
+  guardian_name: z.string().optional().nullable(),
+  date_of_birth: z.string().optional().nullable(),
+  gender: z.enum(['male', 'female', 'other']).default('male'),
+  mobile: z.string().min(1),
+  email: z.string().optional().nullable(),
+  address: z.string().optional().nullable(),
+  city: z.string().optional().nullable(),
+  district: z.string().optional().nullable(),
+  state: z.string().optional().nullable(),
+  pincode: z.string().optional().nullable(),
+  occupation: z.string().optional().nullable(),
+  status: z.enum(['active', 'inactive', 'blocked', 'suspended', 'closed', 'deceased']).default('active'),
+  password: z.string().min(8).optional().or(z.literal('')),
+  joined_date: z.string().optional().nullable(),
+  remarks: z.string().optional().nullable(),
+  branch_id: z.string().optional().nullable(),
+  society_id: z.string().optional().nullable(),
+  kyc: z
+    .object({
+      aadhaar_number: z.string().optional().nullable(),
+      pan_number: z.string().optional().nullable(),
+      voter_id: z.string().optional().nullable(),
+      other_id_type: z.string().optional().nullable(),
+      other_id_number: z.string().optional().nullable(),
+      kyc_status: z.string().optional(),
+      remarks: z.string().optional().nullable(),
+    })
+    .optional(),
+  nominees: z
+    .array(
+      z.object({
+        full_name: z.string(),
+        relationship: z.string(),
+        date_of_birth: z.string().optional().nullable(),
+        address: z.string().optional().nullable(),
+        mobile: z.string().optional().nullable(),
+        share_percent: z.coerce.number().optional(),
+      }),
+    )
+    .optional(),
+});
+
+router.post(
+  '/list',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(memberFilterSchema, req.body ?? {});
+    const sortBy = SORT_COLUMNS.has(data.sortBy) ? data.sortBy : 'created_at';
+    const sortDir = data.sortDir === 'asc' ? 'ASC' : 'DESC';
+
+    const where = ['m.deleted_at IS NULL'];
+    const params = [];
+    if (data.search) {
+      const term = `%${data.search.trim()}%`;
+      where.push('(m.full_name LIKE ? OR m.member_number LIKE ? OR m.mobile LIKE ?)');
+      params.push(term, term, term);
+    }
+    if (data.status && data.status !== 'all') {
+      where.push('m.status = ?');
+      params.push(data.status);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const countRow = await queryOne(`SELECT COUNT(*) AS c FROM members m ${whereSql}`, params);
+    const total = Number(countRow?.c ?? 0);
+
+    const from = (data.page - 1) * data.pageSize;
+    const rows = await query(
+      `SELECT m.*,
+              k.kyc_status AS kyc_status,
+              (SELECT COUNT(*) FROM member_nominees n WHERE n.member_id = m.id) AS nominee_count
+         FROM members m
+         LEFT JOIN member_kyc k ON k.member_id = m.id
+         ${whereSql}
+         ORDER BY m.${sortBy} ${sortDir}
+         LIMIT ? OFFSET ?`,
+      [...params, data.pageSize, from],
+    );
+
+    let items = rows.map(({ password_hash, ...row }) => ({
+      ...row,
+      has_portal_password: !!password_hash,
+      kyc_status: row.kyc_status ?? 'pending',
+      nominee_count: Number(row.nominee_count ?? 0),
+    }));
+
+    if (data.kycStatus && data.kycStatus !== 'all') {
+      items = items.filter((m) => m.kyc_status === data.kycStatus);
+    }
+
+    res.json({ items, total, page: data.page, pageSize: data.pageSize });
+  }),
+);
+
+router.post(
+  '/get',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().min(1) }), req.body);
+    const row = await queryOne('SELECT * FROM members WHERE id = ?', [data.id]);
+    if (!row) throw notFound('Member not found');
+    const { password_hash, ...member } = row;
+    member.has_portal_password = !!password_hash;
+
+    const [kyc, nominees, documents] = await Promise.all([
+      queryOne('SELECT * FROM member_kyc WHERE member_id = ?', [data.id]),
+      query('SELECT * FROM member_nominees WHERE member_id = ? ORDER BY created_at', [data.id]),
+      query('SELECT * FROM member_documents WHERE member_id = ? ORDER BY created_at', [data.id]),
+    ]);
+
+    const reveal = hasPermission(req, 'kyc', 'manage');
+    const mask = (v) => {
+      if (!v) return v;
+      const s = String(v);
+      if (s.length <= 4) return '*'.repeat(s.length);
+      return `${'*'.repeat(s.length - 4)}${s.slice(-4)}`;
+    };
+    const maskedKyc = kyc
+      ? {
+          ...kyc,
+          aadhaar_number: reveal ? kyc.aadhaar_number : mask(kyc.aadhaar_number),
+          pan_number: reveal ? kyc.pan_number : mask(kyc.pan_number),
+          voter_id: reveal ? kyc.voter_id : mask(kyc.voter_id),
+          other_id_number: reveal ? kyc.other_id_number : mask(kyc.other_id_number),
+        }
+      : null;
+
+    res.json({
+      member,
+      kyc: maskedKyc,
+      kycRevealed: reveal,
+      nominees: nominees ?? [],
+      documents: documents ?? [],
+    });
+  }),
+);
+
+router.post(
+  '/create',
+  requirePermission('members', 'create'),
+  wrap(async (req, res) => {
+    const data = parse(memberSchema, req.body);
+    const result = await transaction((tx) => createMemberSvc(tx, req.user, data, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+router.post(
+  '/update',
+  requirePermission('members', 'edit'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().min(1), values: memberSchema }), req.body);
+    const { kyc, nominees, ...member } = data.values;
+
+    await transaction(async (tx) => {
+      const before = await tx.queryOne('SELECT * FROM members WHERE id = ?', [data.id]);
+      if (!before) throw notFound('Member not found');
+
+      const { badRequest } = await import('../lib/http.js');
+      const existingAadhaar = await tx.queryOne('SELECT aadhaar_number FROM member_kyc WHERE member_id = ?', [data.id]);
+      // A masked form (staff without kyc:manage) sends no Aadhaar — keep the stored one.
+      const submitted = String(kyc?.aadhaar_number ?? '').replace(/\s+/g, '');
+      const aadhaar = /^\d{12}$/.test(submitted) ? submitted : String(existingAadhaar?.aadhaar_number ?? '');
+      if (!/^\d{12}$/.test(aadhaar)) throw badRequest('Aadhaar number is mandatory and must be 12 digits');
+      const dupAadhaar = await tx.queryOne(
+        'SELECT member_id FROM member_kyc WHERE aadhaar_number = ? AND member_id <> ? LIMIT 1',
+        [aadhaar, data.id],
+      );
+      if (dupAadhaar) throw badRequest('This Aadhaar number is already registered to another member');
+      const dupMobile = await tx.queryOne('SELECT id FROM members WHERE mobile = ? AND id <> ? LIMIT 1', [
+        member.mobile,
+        data.id,
+      ]);
+      if (dupMobile) throw badRequest('This mobile number is already registered to another member');
+
+      await tx.execute(
+        `UPDATE members SET full_name=?, guardian_name=?, date_of_birth=?, gender=?, mobile=?, email=?, address=?,
+            city=?, district=?, state=?, pincode=?, occupation=?, status=?, joined_date=?, remarks=?
+          WHERE id=?`,
+        [
+          member.full_name,
+          orNull(member.guardian_name),
+          orNull(member.date_of_birth),
+          member.gender || 'male',
+          member.mobile,
+          orNull(member.email),
+          orNull(member.address),
+          orNull(member.city),
+          orNull(member.district),
+          orNull(member.state),
+          orNull(member.pincode),
+          orNull(member.occupation),
+          member.status || 'active',
+          orNull(member.joined_date),
+          orNull(member.remarks),
+          data.id,
+        ],
+      );
+
+      const existingKyc = await tx.queryOne('SELECT id FROM member_kyc WHERE member_id = ?', [data.id]);
+      const k = kyc ?? {};
+      if (existingKyc) {
+        await tx.execute(
+          `UPDATE member_kyc SET aadhaar_number=?, pan_number=?, voter_id=?, other_id_type=?, other_id_number=?, kyc_status=?, remarks=?
+            WHERE member_id=?`,
+          [
+            aadhaar,
+            orNull(k.pan_number),
+            orNull(k.voter_id),
+            orNull(k.other_id_type),
+            orNull(k.other_id_number),
+            k.kyc_status || 'pending',
+            orNull(k.remarks),
+            data.id,
+          ],
+        );
+      } else {
+        await tx.execute(
+          `INSERT INTO member_kyc (id, member_id, aadhaar_number, pan_number, voter_id, other_id_type, other_id_number, kyc_status, remarks)
+           VALUES (?,?,?,?,?,?,?,?,?)`,
+          [
+            newId(),
+            data.id,
+            aadhaar,
+            orNull(k.pan_number),
+            orNull(k.voter_id),
+            orNull(k.other_id_type),
+            orNull(k.other_id_number),
+            k.kyc_status || 'pending',
+            orNull(k.remarks),
+          ],
+        );
+      }
+
+      if (nominees) {
+        const total = nominees.reduce((sum, n) => sum + Number(n.share_percent ?? 0), 0);
+        if (nominees.length > 0 && Math.abs(total - 100) > 0.01) {
+          throw badRequest(`Nominee share percentages must total 100 (currently ${total})`);
+        }
+        await tx.execute('DELETE FROM member_nominees WHERE member_id = ?', [data.id]);
+        for (const n of nominees) {
+          await tx.execute(
+            `INSERT INTO member_nominees (id, member_id, full_name, relationship, date_of_birth, address, mobile, share_percent)
+             VALUES (?,?,?,?,?,?,?,?)`,
+            [
+              newId(),
+              data.id,
+              n.full_name,
+              n.relationship,
+              orNull(n.date_of_birth),
+              orNull(n.address),
+              orNull(n.mobile),
+              Number(n.share_percent ?? 100),
+            ],
+          );
+        }
+      }
+
+      await writeAudit(tx, req.user, {
+        action: 'update',
+        module: 'members',
+        recordId: data.id,
+        description: `Updated member ${before.member_number}`,
+        oldValue: before,
+        newValue: data.values,
+        ip: clientIp(req),
+      });
+    });
+
+    res.json({ ok: true });
+  }),
+);
+
+router.post(
+  '/set-status',
+  requirePermission('members', 'edit'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        id: z.string().min(1),
+        status: z.enum(['active', 'inactive', 'blocked', 'suspended', 'closed', 'deceased']),
+      }),
+      req.body,
+    );
+
+    await transaction(async (tx) => {
+      const before = await tx.queryOne('SELECT member_number, status FROM members WHERE id = ?', [data.id]);
+      await tx.execute('UPDATE members SET status = ? WHERE id = ?', [data.status, data.id]);
+      await writeAudit(tx, req.user, {
+        action: 'update',
+        module: 'members',
+        recordId: data.id,
+        description: `Status of ${before?.member_number ?? data.id} changed to ${data.status}`,
+        oldValue: before,
+        newValue: { status: data.status },
+        ip: clientIp(req),
+      });
+    });
+    res.json({ ok: true });
+  }),
+);
+
+router.post(
+  '/set-kyc-status',
+  requirePermission('kyc', 'manage'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        memberId: z.string().min(1),
+        kyc_status: z.enum(['pending', 'submitted', 'verified', 'rejected']),
+        remarks: z.string().optional(),
+      }),
+      req.body,
+    );
+
+    await transaction(async (tx) => {
+      const existing = await tx.queryOne('SELECT id FROM member_kyc WHERE member_id = ?', [data.memberId]);
+      if (existing) {
+        await tx.execute(
+          `UPDATE member_kyc SET kyc_status=?, remarks=?, verified_by=?, verified_at=?
+            WHERE member_id=?`,
+          [
+            data.kyc_status,
+            orNull(data.remarks),
+            data.kyc_status === 'verified' ? req.user.id : null,
+            data.kyc_status === 'verified' ? new Date() : null,
+            data.memberId,
+          ],
+        );
+      } else {
+        await tx.execute(
+          `INSERT INTO member_kyc (id, member_id, kyc_status, remarks, verified_by, verified_at)
+           VALUES (?,?,?,?,?,?)`,
+          [
+            newId(),
+            data.memberId,
+            data.kyc_status,
+            orNull(data.remarks),
+            data.kyc_status === 'verified' ? req.user.id : null,
+            data.kyc_status === 'verified' ? new Date() : null,
+          ],
+        );
+      }
+
+      await writeAudit(tx, req.user, {
+        action: data.kyc_status === 'verified' ? 'approve' : 'update',
+        module: 'kyc',
+        recordId: data.memberId,
+        description: `KYC marked ${data.kyc_status}`,
+        newValue: { kyc_status: data.kyc_status, remarks: data.remarks ?? null },
+        ip: clientIp(req),
+      });
+    });
+    res.json({ ok: true });
+  }),
+);
+
+router.post(
+  '/search',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ term: z.string().min(1) }), req.body);
+    const term = `%${data.term.trim()}%`;
+    const members = await query(
+      `SELECT id, member_number, full_name, mobile, status FROM members
+        WHERE deleted_at IS NULL AND (full_name LIKE ? OR member_number LIKE ? OR mobile LIKE ?)
+        LIMIT 8`,
+      [term, term, term],
+    );
+    res.json({ members: members ?? [] });
+  }),
+);
+
+/* --------------------------------------- member portal password management */
+
+router.post(
+  '/set-password',
+  requirePermission('members', 'reset_password'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        id: z.string().min(1),
+        password: z.string().min(8, 'Password must be at least 8 characters'),
+        must_change_password: z.boolean().default(true),
+      }),
+      req.body,
+    );
+
+    await transaction(async (tx) => {
+      const member = await tx.queryOne('SELECT id, member_number FROM members WHERE id = ?', [data.id]);
+      if (!member) throw notFound('Member not found');
+      await tx.execute('UPDATE members SET password_hash = ?, must_change_password = ?, portal_failed_attempts = 0, portal_locked_until = NULL WHERE id = ?', [
+        await hashPassword(data.password),
+        data.must_change_password ? 1 : 0,
+        data.id,
+      ]);
+      await tx.execute(
+        `UPDATE member_password_resets SET status = 'completed', handled_by = ?, handled_at = NOW(6)
+          WHERE member_id = ? AND status = 'pending'`,
+        [req.user.id, data.id],
+      );
+      await writeAudit(tx, req.user, {
+        action: 'reset_password',
+        module: 'members',
+        recordId: data.id,
+        description: `Portal password reset for member ${member.member_number}`,
+        ip: clientIp(req),
+      });
+    });
+
+    res.json({ ok: true });
+  }),
+);
+
+router.post(
+  '/password-requests',
+  requirePermission('members', 'view'),
+  wrap(async (_req, res) => {
+    const rows = await query(
+      `SELECT r.*, m.member_number, m.full_name, m.mobile
+         FROM member_password_resets r
+         JOIN members m ON m.id = r.member_id
+        WHERE r.status = 'pending'
+        ORDER BY r.created_at DESC
+        LIMIT 200`,
+    );
+    res.json(rows);
+  }),
+);
+
+router.post(
+  '/password-requests/reject',
+  requirePermission('members', 'reset_password'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().min(1), note: z.string().optional() }), req.body);
+    await transaction(async (tx) => {
+      await tx.execute(
+        `UPDATE member_password_resets SET status = 'rejected', note = ?, handled_by = ?, handled_at = NOW(6) WHERE id = ?`,
+        [orNull(data.note), req.user.id, data.id],
+      );
+      await writeAudit(tx, req.user, {
+        action: 'reject',
+        module: 'members',
+        recordId: data.id,
+        description: 'Rejected member password reset request',
+        ip: clientIp(req),
+      });
+    });
+    res.json({ ok: true });
+  }),
+);
+
+/* --------------------------------------------------- member profile photo */
+
+router.post(
+  '/photo/get',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().min(1) }), req.body);
+    const row = await queryOne('SELECT photo_url FROM members WHERE id = ?', [data.id]);
+    if (!row) throw notFound('Member not found');
+    res.json({ data_url: await readMemberPhoto(row.photo_url) });
+  }),
+);
+
+router.post(
+  '/photo/upload',
+  requirePermission('members', 'edit'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().min(1), data_url: z.string().min(20) }), req.body);
+    const member = await queryOne('SELECT id, member_number, photo_url FROM members WHERE id = ?', [data.id]);
+    if (!member) throw notFound('Member not found');
+
+    const stored = await saveMemberPhoto(member.id, data.data_url);
+    await transaction(async (tx) => {
+      await tx.execute('UPDATE members SET photo_url = ? WHERE id = ?', [stored, member.id]);
+      await writeAudit(tx, req.user, {
+        action: 'update',
+        module: 'members',
+        recordId: member.id,
+        description: `Updated profile photo for member ${member.member_number}`,
+        ip: clientIp(req),
+      });
+    });
+    res.json({ ok: true, data_url: await readMemberPhoto(stored) });
+  }),
+);
+
+router.post(
+  '/photo/remove',
+  requirePermission('members', 'edit'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().min(1) }), req.body);
+    const member = await queryOne('SELECT id, member_number, photo_url FROM members WHERE id = ?', [data.id]);
+    if (!member) throw notFound('Member not found');
+    await deleteMemberPhoto(member.photo_url);
+    await transaction(async (tx) => {
+      await tx.execute('UPDATE members SET photo_url = NULL WHERE id = ?', [member.id]);
+      await writeAudit(tx, req.user, {
+        action: 'update',
+        module: 'members',
+        recordId: member.id,
+        description: `Removed profile photo for member ${member.member_number}`,
+        ip: clientIp(req),
+      });
+    });
+    res.json({ ok: true });
+  }),
+);
+
+export default router;

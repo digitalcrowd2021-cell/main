@@ -1,0 +1,826 @@
+import { formatCurrency, formatDate } from "@/lib/format";
+
+function esc(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"]/g, (c) =>
+    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;",
+  );
+}
+
+const BASE_CSS = `
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { font-family: ui-sans-serif, system-ui, sans-serif; color:#1c2333; font-size:11px; margin:0; }
+  .society { font-size:17px; font-weight:700; letter-spacing:.01em; }
+  .sub { color:#5b6479; font-size:10px; }
+  .doc-title { font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; color:#2c3a63; }
+  header { border-bottom:2px solid #2c3a63; padding-bottom:8px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:flex-end; gap:16px; }
+  table { width:100%; border-collapse:collapse; margin-top:8px; }
+  th { background:#eef1f7; text-align:left; font-size:9.5px; text-transform:uppercase; letter-spacing:.04em; }
+  th, td { border:1px solid #d3d9e6; padding:5px 7px; }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  tbody tr:nth-child(even) { background:#fafbfd; }
+  tfoot td { font-weight:700; background:#f2f5fa; }
+  .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:6px 24px; margin:10px 0; }
+  .field { display:flex; gap:6px; font-size:11px; }
+  .field b { min-width:120px; color:#5b6479; font-weight:500; }
+  .cards { display:flex; gap:10px; margin:10px 0; flex-wrap:wrap; }
+  .card { border:1px solid #d3d9e6; border-radius:6px; padding:8px 12px; min-width:150px; }
+  .card span { display:block; font-size:9px; text-transform:uppercase; letter-spacing:.05em; color:#6b7488; }
+  .card strong { font-size:14px; }
+  footer { margin-top:14px; padding-top:8px; border-top:1px solid #d3d9e6; font-size:9px; color:#6b7488; display:flex; justify-content:space-between; }
+  .signs { margin-top:34px; display:flex; justify-content:space-between; font-size:10px; }
+  .signs div { text-align:center; border-top:1px solid #97a0b5; padding-top:4px; width:150px; }
+  h3 { font-size:11.5px; margin:14px 0 2px; color:#2c3a63; text-transform:uppercase; letter-spacing:.05em; }
+  .brand { display:flex; align-items:center; gap:10px; }
+  .logo { width:48px; height:48px; border-radius:8px; flex:0 0 auto; object-fit:contain; }
+  .watermark { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; z-index:-1;
+    pointer-events:none; }
+  .watermark img { transform:rotate(-30deg); max-width:70%; max-height:70%; opacity:.08; object-fit:contain; }
+  .watermark span { transform:rotate(-30deg); font-size:58px; font-weight:800; letter-spacing:.12em;
+    color:#2c3a63; opacity:.06; text-align:center; text-transform:uppercase; max-width:90%; line-height:1.2; }
+  body { position:relative; }
+  @media print { .watermark { display:flex !important; } }
+`;
+
+function buildHtml(title: string, body: string, extraCss = "", autoPrint = false) {
+  return `<!doctype html><html><head><meta charset="utf-8"/><title>${esc(title)}</title>
+<style>* { -webkit-print-color-adjust: exact; print-color-adjust: exact; }${BASE_CSS}${extraCss}</style></head><body>${body}
+${autoPrint ? "<script>window.onload=()=>window.print();</script>" : ""}</body></html>`;
+}
+
+function open(title: string, body: string, extraCss = "") {
+  const html = buildHtml(title, body, extraCss, true);
+  const w = window.open("", "_blank", "width=1024,height=768");
+  if (!w) return;
+  w.document.write(html);
+  w.document.close();
+}
+
+/**
+ * Renders any printable HTML body in an isolated off-screen iframe (plain hex CSS, zero Tailwind oklch)
+ * and downloads a crisp multi-page A4 PDF via jsPDF + html2canvas.
+ */
+async function downloadHtmlAsPdf(filename: string, title: string, body: string, extraCss = "") {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+
+  const pdfCss = `
+    html { background: #ffffff; margin: 0; padding: 0; }
+    body { width: 794px; margin: 0; padding: 38px 42px; background: #ffffff; position: relative; }
+    .watermark { position: absolute; inset: 0; z-index: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+    .watermark ~ * { position: relative; z-index: 1; }
+  `;
+
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.left = "-10000px";
+  iframe.style.top = "0";
+  iframe.style.width = "794px";
+  iframe.style.height = "1123px";
+  iframe.style.border = "0";
+  iframe.setAttribute("aria-hidden", "true");
+  document.body.appendChild(iframe);
+
+  try {
+    const doc = iframe.contentDocument;
+    if (!doc) throw new Error("Unable to initialize PDF renderer");
+    doc.open();
+    doc.write(buildHtml(title, body, `${pdfCss}${extraCss}`, false));
+    doc.close();
+
+    // Wait for fonts and embedded images (society logo + watermark) to finish loading.
+    await new Promise<void>((resolve) => setTimeout(resolve, 120));
+    const imgs = Array.from(doc.images);
+    await Promise.all(
+      imgs.map((img) =>
+        img.complete
+          ? Promise.resolve()
+          : new Promise<void>((res) => {
+              img.addEventListener("load", () => res(), { once: true });
+              img.addEventListener("error", () => res(), { once: true });
+            }),
+      ),
+    );
+
+    const contentHeight = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight);
+    iframe.style.height = `${contentHeight}px`;
+
+    const canvas = await html2canvas(doc.body, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: "#ffffff",
+      width: 794,
+      windowWidth: 794,
+    });
+
+    const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+    const pageWidth = 210;
+    const pageHeight = 297;
+    const imgWidth = pageWidth;
+    const imgHeight = (canvas.height * imgWidth) / canvas.width;
+    const imgData = canvas.toDataURL("image/png");
+
+    let heightLeft = imgHeight;
+    let position = 0;
+
+    pdf.addImage(imgData, "PNG", 0, position, imgWidth, imgHeight, undefined, "FAST");
+    heightLeft -= pageHeight;
+
+    while (heightLeft > 1.5) {
+      position -= pageHeight;
+      pdf.addPage();
+      pdf.addImage(imgData, "PNG", 0, position, imgWidth, imgHeight, undefined, "FAST");
+      heightLeft -= pageHeight;
+    }
+
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]+/g, "-");
+    pdf.save(safeName.endsWith(".pdf") ? safeName : `${safeName}.pdf`);
+  } finally {
+    document.body.removeChild(iframe);
+  }
+}
+
+export type PrintSociety = {
+  name?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  registration_number?: string | null;
+  contact_number?: string | null;
+};
+
+function logoUrl(): string {
+  return `${window.location.origin}/pasbooklogo.jpeg`;
+}
+
+function watermark(society: PrintSociety | null | undefined) {
+  const name = society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.";
+  return `<div class="watermark"><img src="${esc(logoUrl())}" alt="" /></div>`;
+}
+
+function header(society: PrintSociety | null | undefined, docTitle: string, right?: string) {
+  const name = society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.";
+  return `${watermark(society)}
+<header>
+  <div class="brand">
+    <img class="logo" src="${esc(logoUrl())}" alt="${esc(name)}" />
+    <div>
+      <div class="society">${esc(name)}</div>
+      <div class="sub">${esc([society?.address, society?.city, society?.state].filter(Boolean).join(", "))}</div>
+      <div class="sub">Reg. No. ${esc(society?.registration_number || "TG/ADB/MACS/2026-10/CRDT")} &nbsp;•&nbsp; ${esc(
+        society?.contact_number || "+91 94407 77484",
+      )}</div>
+    </div>
+  </div>
+  <div style="text-align:right">
+    <div class="doc-title">${esc(docTitle)}</div>
+    ${right ? `<div class="sub">${esc(right)}</div>` : ""}
+  </div>
+</header>`;
+}
+
+function footerBlock() {
+  return `<footer><span>Computer generated document</span><span>Printed on ${esc(
+    formatDate(new Date()),
+  )}</span></footer>`;
+}
+
+function openStandalone(title: string, html: string) {
+  const doc = `<!doctype html><html><head><meta charset="utf-8"/><title>${esc(title)}</title>${html}
+<script>window.onload=()=>window.print();</script></body></html>`;
+  const w = window.open("", "_blank", "width=1180,height=820");
+  if (!w) return;
+  w.document.write(doc);
+  w.document.close();
+}
+
+const ONES = [
+  "",
+  "One",
+  "Two",
+  "Three",
+  "Four",
+  "Five",
+  "Six",
+  "Seven",
+  "Eight",
+  "Nine",
+  "Ten",
+  "Eleven",
+  "Twelve",
+  "Thirteen",
+  "Fourteen",
+  "Fifteen",
+  "Sixteen",
+  "Seventeen",
+  "Eighteen",
+  "Nineteen",
+];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+/** Whole-number to Indian-system words (used for the share count on certificates). */
+function countInWords(n: number): string {
+  const value = Math.floor(Math.abs(Number(n) || 0));
+  if (value === 0) return "Zero";
+  const below1000 = (x: number): string => {
+    if (x < 20) return ONES[x]!;
+    if (x < 100) return `${TENS[Math.floor(x / 10)]}${x % 10 ? ` ${ONES[x % 10]}` : ""}`;
+    return `${ONES[Math.floor(x / 100)]} Hundred${x % 100 ? ` ${below1000(x % 100)}` : ""}`;
+  };
+  const parts: string[] = [];
+  const crore = Math.floor(value / 10000000);
+  const lakh = Math.floor((value % 10000000) / 100000);
+  const thousand = Math.floor((value % 100000) / 1000);
+  const rest = value % 1000;
+  if (crore) parts.push(`${below1000(crore)} Crore`);
+  if (lakh) parts.push(`${below1000(lakh)} Lakh`);
+  if (thousand) parts.push(`${below1000(thousand)} Thousand`);
+  if (rest) parts.push(below1000(rest));
+  return parts.join(" ");
+}
+
+/** Printable share certificate — UNITY society ornamental design (A4 landscape). */
+export function printShareCertificate(
+  _society: PrintSociety | null | undefined,
+  cert: {
+    certificate_number: string;
+    issued_date: string;
+    shares_count: number;
+    shares_from: number;
+    shares_to: number;
+    face_value: number | string;
+    total_value: number | string;
+    status: string;
+  },
+  member: {
+    member_number: string;
+    full_name: string;
+    guardian_name?: string | null;
+    address?: string | null;
+    city?: string | null;
+  },
+) {
+  const issued = new Date(cert.issued_date);
+  const dd = Number.isNaN(issued.getTime()) ? "" : String(issued.getDate()).padStart(2, "0");
+  const mm = Number.isNaN(issued.getTime()) ? "" : String(issued.getMonth() + 1).padStart(2, "0");
+  const yyyy = Number.isNaN(issued.getTime()) ? "" : String(issued.getFullYear());
+  const faceValue = Number(cert.face_value);
+
+  const bg = `${window.location.origin}/../../public/share-certificate.jpg`;
+  const totalValue = Number(cert.total_value);
+
+  const css = `<style>
+  @import url('https://fonts.googleapis.com/css2?family=Pinyon+Script&family=Great+Vibes&display=swap');
+  @page { size: A4 landscape; margin: 0; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { margin:0; padding:0; background:#fff; }
+  .sheet { position:relative; width:297mm; height:198mm; overflow:hidden;
+    font-family: "Times New Roman", Georgia, serif; color:#0f2350; }
+  .sheet img.bg { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .v { position:absolute; transform:translate(-50%,-100%); white-space:nowrap;
+    font-weight:700; font-size:14px; letter-spacing:.01em; }
+  .v.sm { font-size:12px; }
+  .v.left { transform:translate(0,-100%); }
+  .v.lt { color:#0f2350; }
+  .v.script { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; }
+  .v.name { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#8b1c1c; font-size:34px; }
+  .v.father { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#0f4c3a; font-size:26px; }
+  .v.equity { font-weight:700; color:#0f2350; }
+  .v.total { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#d4af37; font-size:24px; }
+  .v .slash { padding:0 7px; font-family:"Times New Roman", serif; }
+  @media print { .sheet { page-break-after:avoid; } }
+</style></head><body>`;
+
+  const html = `${css}
+<div class="sheet">
+  <img class="bg" src="${esc(bg)}" alt="Share certificate" />
+  <div class="v" style="left:23.5%; top:48.6%">${esc(cert.certificate_number)}</div>
+  <div class="v left" style="left:68.0%; top:48.8%">${esc(dd)}<span class="slash"><span class="slash"></span>${esc(mm)}<span class="slash"><span class="slash"><span class="slash"></span>${esc(yyyy)}</div>
+  <div class="v name" style="left:45%; top:53.6%">${esc(member.full_name)}</div>
+  <div class="v father" style="left:45%; top:58%">${esc(member.guardian_name ?? "")}</div>
+  <div class="v" style="left:32.5%; top:65.2%">${esc(cert.shares_count)}</div>
+  <div class="v sm" style="left:55.5%; top:65.2%">${esc(countInWords(cert.shares_count))}</div>
+  <div class="v equity" style="left:27.5%; top:69.7%">${esc(formatCurrency(faceValue))}</div>
+  <div class="v sm" style="left:21%; top:73.4%">${esc(cert.shares_from)} &nbsp;to&nbsp; ${esc(cert.shares_to)}</div>
+  <div class="v total" style="left:14.3%; top:85.4%">${esc(formatCurrency(totalValue))}</div>
+</div>`;
+
+  openStandalone(`Share Certificate ${cert.certificate_number}`, html);
+}
+
+/** Printable savings passbook / statement. */
+export function printSavingsStatement(
+  society: PrintSociety | null | undefined,
+  account: { account_number: string; interest_rate: number | string; opened_date: string; status: string },
+  member: { member_number: string; full_name: string; mobile?: string | null; address?: string | null },
+  period: { label: string; from: string; to: string },
+  summary: { opening: number; credits: number; debits: number; closing: number },
+  rows: Array<{
+    txn_date: string;
+    txn_type: string;
+    receipt_number: string;
+    txn_number: string;
+    narration: string | null;
+    amount: number | string;
+    balance_after: number | string;
+  }>,
+) {
+  const isCredit = (t: string) => ["deposit", "interest", "transfer_in"].includes(t);
+  const body = `
+${header(society, "Savings Passbook / Statement", `${period.label} · ${formatDate(period.from)} – ${formatDate(period.to)}`)}
+<div class="grid">
+  <div class="field"><b>Member</b><span>${esc(member.full_name)} (${esc(member.member_number)})</span></div>
+  <div class="field"><b>Account No.</b><span>${esc(account.account_number)}</span></div>
+  <div class="field"><b>Mobile</b><span>${esc(member.mobile ?? "—")}</span></div>
+  <div class="field"><b>Interest rate</b><span>${esc(account.interest_rate)}% p.a.</span></div>
+  <div class="field"><b>Opened on</b><span>${esc(formatDate(account.opened_date))}</span></div>
+  <div class="field"><b>Status</b><span>${esc(account.status)}</span></div>
+</div>
+<div class="cards">
+  <div class="card"><span>Opening</span><strong>${esc(formatCurrency(summary.opening))}</strong></div>
+  <div class="card"><span>Total credits</span><strong>${esc(formatCurrency(summary.credits))}</strong></div>
+  <div class="card"><span>Total debits</span><strong>${esc(formatCurrency(summary.debits))}</strong></div>
+  <div class="card"><span>Closing balance</span><strong>${esc(formatCurrency(summary.closing))}</strong></div>
+</div>
+<table>
+  <thead><tr><th>Date</th><th>Receipt</th><th>Particulars</th><th class="num">Withdrawal</th><th class="num">Deposit</th><th class="num">Balance</th></tr></thead>
+  <tbody>${rows
+    .map(
+      (r) => `<tr>
+      <td>${esc(formatDate(r.txn_date))}</td>
+      <td>${esc(r.receipt_number || r.txn_number)}</td>
+      <td>${esc(r.narration ?? r.txn_type.replace("_", " "))}</td>
+      <td class="num">${isCredit(r.txn_type) ? "" : esc(formatCurrency(r.amount))}</td>
+      <td class="num">${isCredit(r.txn_type) ? esc(formatCurrency(r.amount)) : ""}</td>
+      <td class="num">${esc(formatCurrency(r.balance_after))}</td></tr>`,
+    )
+    .join("")}</tbody>
+  <tfoot><tr><td colspan="3">Totals</td><td class="num">${esc(formatCurrency(summary.debits))}</td><td class="num">${esc(
+    formatCurrency(summary.credits),
+  )}</td><td class="num">${esc(formatCurrency(summary.closing))}</td></tr></tfoot>
+</table>
+<div class="signs"><div>Cashier</div><div>Accountant</div><div>Secretary</div></div>
+${footerBlock()}`;
+  open(`Statement ${account.account_number}`, body);
+}
+
+function buildLoanScheduleBody(
+  society: PrintSociety | null | undefined,
+  application: {
+    application_number: string;
+    status: string;
+    requested_amount: number | string;
+    approved_amount: number | string | null;
+    disbursed_amount?: number | string | null;
+    remaining_disbursement_amount?: number | string | null;
+    interest_rate: number | string;
+    interest_method: string;
+    tenure_months: number;
+    applied_date: string;
+    purpose?: string | null;
+  },
+  member: { member_number: string; full_name: string; mobile?: string | null; address?: string | null },
+  product: { code: string; name: string } | null,
+  guarantors: Array<{ full_name: string; relationship: string | null; mobile: string | null }>,
+  schedule: Array<{
+    installment_no: number;
+    due_date: string;
+    principal: number | string;
+    interest: number | string;
+    total_due: number | string;
+    outstanding: number | string;
+  }>,
+  disbursements: Array<{
+    disbursement_number: string;
+    txn_date: string;
+    amount: number | string;
+    payment_mode: string;
+    status: string;
+    reference_no?: string | null;
+    remarks?: string | null;
+  }> = [],
+  options: { showPrincipal?: boolean; showInterest?: boolean } = {},
+) {
+  const showPrincipal = options.showPrincipal ?? true;
+  const showInterest = options.showInterest ?? true;
+  const totals = schedule.reduce(
+    (a, r) => ({
+      p: a.p + Number(r.principal),
+      i: a.i + Number(r.interest),
+      t: a.t + Number(r.total_due),
+    }),
+    { p: 0, i: 0, t: 0 },
+  );
+  const requestedAmt = Number(application.requested_amount ?? 0);
+  const approvedAmt = application.approved_amount != null ? Number(application.approved_amount) : null;
+  const disbursedAmt =
+    disbursements.length > 0
+      ? disbursements.reduce((sum, d) => (d.status === "completed" ? sum + Number(d.amount) : sum), 0)
+      : Number(application.disbursed_amount ?? 0);
+  const remainingAmt =
+    approvedAmt != null
+      ? Number(application.remaining_disbursement_amount ?? Math.max(0, approvedAmt - disbursedAmt))
+      : null;
+
+  return `
+${header(society, "Loan Statement & Repayment Schedule", `Application ${application.application_number}`)}
+<div class="cards">
+  <div class="card"><span>Requested Loan</span><strong>${esc(formatCurrency(requestedAmt))}</strong></div>
+  <div class="card"><span>Approved Loan</span><strong>${esc(approvedAmt != null ? formatCurrency(approvedAmt) : "Pending")}</strong></div>
+  <div class="card" style="border-left:4px solid #059669;"><span>Disbursed Loan (Actual)</span><strong>${esc(formatCurrency(disbursedAmt))}</strong></div>
+  <div class="card"><span>Remaining Disbursement</span><strong>${esc(remainingAmt != null ? formatCurrency(remainingAmt) : "—")}</strong></div>
+</div>
+<div class="grid">
+  <div class="field"><b>Borrower</b><span>${esc(member.full_name)} (${esc(member.member_number)})</span></div>
+  <div class="field"><b>Product</b><span>${esc(product ? `${product.code} — ${product.name}` : "—")}</span></div>
+  <div class="field"><b>Interest</b><span>${esc(application.interest_rate)}% (${esc(application.interest_method)})</span></div>
+  <div class="field"><b>Tenure</b><span>${application.tenure_months} months</span></div>
+  <div class="field"><b>Applied on</b><span>${esc(formatDate(application.applied_date))}</span></div>
+  <div class="field"><b>Status</b><span>${esc(application.status.replace(/_/g, " ").toUpperCase())}</span></div>
+  <div class="field"><b>Purpose</b><span>${esc(application.purpose ?? "—")}</span></div>
+</div>
+${
+  disbursements.length > 0
+    ? `<h3>Disbursement transactions</h3><table><thead><tr><th>Disbursement No.</th><th>Date</th><th>Mode</th><th>Status</th><th>Reference</th><th class="num">Amount</th></tr></thead><tbody>${disbursements
+        .map(
+          (d) =>
+            `<tr><td>${esc(d.disbursement_number)}</td><td>${esc(formatDate(d.txn_date))}</td><td style="text-transform:capitalize">${esc(d.payment_mode)}</td><td style="text-transform:capitalize">${esc(d.status)}</td><td>${esc(d.reference_no || d.remarks || "—")}</td><td class="num">${esc(formatCurrency(d.amount))}</td></tr>`,
+        )
+        .join("")}</tbody><tfoot><tr><td colspan="5">Total Disbursed (Completed only)</td><td class="num">${esc(formatCurrency(disbursedAmt))}</td></tr></tfoot></table>`
+    : ""
+}
+${
+  guarantors.length > 0
+    ? `<h3>Guarantors</h3><table><thead><tr><th>Name</th><th>Relationship</th><th>Mobile</th></tr></thead><tbody>${guarantors
+        .map(
+          (g) =>
+            `<tr><td>${esc(g.full_name)}</td><td>${esc(g.relationship ?? "—")}</td><td>${esc(g.mobile ?? "—")}</td></tr>`,
+        )
+        .join("")}</tbody></table>`
+    : ""
+}
+<h3>Instalment schedule</h3>
+<table>
+  <thead><tr><th>#</th><th>Due date</th>${showPrincipal ? '<th class="num">Principal</th>' : ""}${showInterest ? '<th class="num">Interest</th>' : ""}<th class="num">Instalment</th><th class="num">Outstanding</th></tr></thead>
+  <tbody>${schedule
+    .map(
+      (r) => `<tr><td>${r.installment_no}</td><td>${esc(formatDate(r.due_date))}</td>
+      ${showPrincipal ? `<td class="num">${esc(formatCurrency(r.principal))}</td>` : ""}
+      ${showInterest ? `<td class="num">${esc(formatCurrency(r.interest))}</td>` : ""}
+      <td class="num">${esc(formatCurrency(r.total_due))}</td>
+      <td class="num">${esc(formatCurrency(r.outstanding))}</td></tr>`,
+    )
+    .join("")}</tbody>
+  <tfoot><tr><td colspan="2">Totals</td>${showPrincipal ? `<td class="num">${esc(formatCurrency(totals.p))}</td>` : ""}${
+    showInterest ? `<td class="num">${esc(formatCurrency(totals.i))}</td>` : ""
+  }<td class="num">${esc(formatCurrency(totals.t))}</td><td></td></tr></tfoot>
+</table>
+<div class="signs"><div>Borrower</div><div>Guarantor</div><div>Secretary</div></div>
+${footerBlock()}`;
+}
+
+/** Printable loan sanction & disbursement statement with full instalment schedule. */
+export function printLoanSchedule(
+  society: PrintSociety | null | undefined,
+  application: Parameters<typeof buildLoanScheduleBody>[1],
+  member: Parameters<typeof buildLoanScheduleBody>[2],
+  product: Parameters<typeof buildLoanScheduleBody>[3],
+  guarantors: Parameters<typeof buildLoanScheduleBody>[4],
+  schedule: Parameters<typeof buildLoanScheduleBody>[5],
+  disbursements: Parameters<typeof buildLoanScheduleBody>[6] = [],
+  options: { showPrincipal?: boolean; showInterest?: boolean } = {},
+) {
+  const body = buildLoanScheduleBody(society, application, member, product, guarantors, schedule, disbursements, options);
+  open(`Loan ${application.application_number}`, body);
+}
+
+/** Direct A4 PDF download for loan statement & instalment schedule. */
+export async function downloadLoanSchedulePdf(
+  society: PrintSociety | null | undefined,
+  application: Parameters<typeof buildLoanScheduleBody>[1],
+  member: Parameters<typeof buildLoanScheduleBody>[2],
+  product: Parameters<typeof buildLoanScheduleBody>[3],
+  guarantors: Parameters<typeof buildLoanScheduleBody>[4],
+  schedule: Parameters<typeof buildLoanScheduleBody>[5],
+  disbursements: Parameters<typeof buildLoanScheduleBody>[6] = [],
+  options: { showPrincipal?: boolean; showInterest?: boolean } = {},
+) {
+  const body = buildLoanScheduleBody(society, application, member, product, guarantors, schedule, disbursements, options);
+  await downloadHtmlAsPdf(
+    `Loan-Schedule-${application.application_number}.pdf`,
+    `Loan ${application.application_number}`,
+    body,
+  );
+}
+
+/** Printable official loan disbursement receipt reflecting exact disbursed vs approved/requested amounts. */
+export function printLoanDisbursementReceipt(
+  society: PrintSociety | null | undefined,
+  application: {
+    application_number: string;
+    requested_amount: number | string;
+    approved_amount: number | string | null;
+    disbursed_amount: number | string;
+    remaining_disbursement_amount: number | string | null;
+    interest_rate: number | string;
+    tenure_months: number;
+  },
+  member: { member_number: string; full_name: string; mobile?: string | null; address?: string | null },
+  product: { code: string; name: string } | null,
+  disbursement: {
+    disbursement_number: string;
+    txn_date: string;
+    amount: number | string;
+    payment_mode: string;
+    status: string;
+    reference_no?: string | null;
+    remarks?: string | null;
+  },
+) {
+  const approvedAmt = application.approved_amount != null ? Number(application.approved_amount) : 0;
+  const disbursedTotal = Number(application.disbursed_amount ?? 0);
+  const remainingAmt = Number(
+    application.remaining_disbursement_amount ?? Math.max(0, approvedAmt - disbursedTotal),
+  );
+  const body = `
+${header(society, "Loan Disbursement Receipt", `Voucher ${disbursement.disbursement_number}`)}
+<div class="grid">
+  <div class="field"><b>Borrower</b><span>${esc(member.full_name)} (${esc(member.member_number)})</span></div>
+  <div class="field"><b>Disbursement Date</b><span>${esc(formatDate(disbursement.txn_date))}</span></div>
+  <div class="field"><b>Loan Application</b><span>${esc(application.application_number)}</span></div>
+  <div class="field"><b>Loan Product</b><span>${esc(product ? `${product.code} — ${product.name}` : "—")}</span></div>
+  <div class="field"><b>Payment Mode</b><span style="text-transform:capitalize">${esc(disbursement.payment_mode)}</span></div>
+  <div class="field"><b>Disbursement Status</b><span style="text-transform:capitalize">${esc(disbursement.status)}</span></div>
+  <div class="field"><b>Reference / UTR</b><span>${esc(disbursement.reference_no || "—")}</span></div>
+  <div class="field"><b>Remarks</b><span>${esc(disbursement.remarks || "—")}</span></div>
+</div>
+<div class="cards" style="margin-top:14px;">
+  <div class="card"><span>Requested Loan</span><strong>${esc(formatCurrency(application.requested_amount))}</strong></div>
+  <div class="card"><span>Approved Loan</span><strong>${esc(formatCurrency(approvedAmt))}</strong></div>
+  <div class="card" style="border-left:4px solid #059669;"><span>Amount Disbursed (This Voucher)</span><strong>${esc(formatCurrency(disbursement.amount))}</strong></div>
+  <div class="card"><span>Total Disbursed to Date</span><strong>${esc(formatCurrency(disbursedTotal))}</strong></div>
+  <div class="card"><span>Remaining Disbursement</span><strong>${esc(formatCurrency(remainingAmt))}</strong></div>
+</div>
+<div class="signs" style="margin-top:46px;"><div>Borrower Signature</div><div>Cashier / Accountant</div><div>Authorized Signatory</div></div>
+${footerBlock()}`;
+  open(`Disbursement Receipt ${disbursement.disbursement_number}`, body);
+}
+
+/** Printable consolidated member ledger page. */
+export function printMemberLedger(
+  society: PrintSociety | null | undefined,
+  member: {
+    member_number: string;
+    full_name: string;
+    guardian_name?: string | null;
+    mobile?: string | null;
+    address?: string | null;
+    city?: string | null;
+  },
+  period: { label: string; from: string; to: string },
+  rows: Array<{
+    date: string;
+    section: string;
+    particulars: string;
+    reference: string;
+    debit: number;
+    credit: number;
+    balance: number;
+  }>,
+  totals: { debit: number; credit: number; shareValue: number; savingsBalance: number; loanOutstanding: number },
+) {
+  const body = `
+${header(society, "Member Ledger", `${period.label} · ${formatDate(period.from)} – ${formatDate(period.to)}`)}
+<div class="grid">
+  <div class="field"><b>Member</b><span>${esc(member.full_name)} (${esc(member.member_number)})</span></div>
+  <div class="field"><b>Guardian</b><span>${esc(member.guardian_name ?? "—")}</span></div>
+  <div class="field"><b>Mobile</b><span>${esc(member.mobile ?? "—")}</span></div>
+  <div class="field"><b>Address</b><span>${esc([member.address, member.city].filter(Boolean).join(", ") || "—")}</span></div>
+</div>
+<div class="cards">
+  <div class="card"><span>Share capital</span><strong>${esc(formatCurrency(totals.shareValue))}</strong></div>
+  <div class="card"><span>Savings balance</span><strong>${esc(formatCurrency(totals.savingsBalance))}</strong></div>
+  <div class="card"><span>Loan outstanding</span><strong>${esc(formatCurrency(totals.loanOutstanding))}</strong></div>
+</div>
+<table>
+  <thead><tr><th>Date</th><th>Section</th><th>Particulars</th><th>Reference</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead>
+  <tbody>${rows
+    .map(
+      (r) => `<tr><td>${esc(formatDate(r.date))}</td><td>${esc(r.section)}</td><td>${esc(r.particulars)}</td>
+      <td>${esc(r.reference)}</td><td class="num">${r.debit ? esc(formatCurrency(r.debit)) : ""}</td>
+      <td class="num">${r.credit ? esc(formatCurrency(r.credit)) : ""}</td>
+      <td class="num">${esc(formatCurrency(r.balance))}</td></tr>`,
+    )
+    .join("")}</tbody>
+  <tfoot><tr><td colspan="4">Totals</td><td class="num">${esc(formatCurrency(totals.debit))}</td><td class="num">${esc(
+    formatCurrency(totals.credit),
+  )}</td><td></td></tr></tfoot>
+</table>
+${footerBlock()}`;
+  open(`Ledger ${member.member_number}`, body);
+}
+
+/** Printable expense payment voucher with society branding, account particulars and signatures. */
+export function printExpenseVoucher(
+  society: PrintSociety | null | undefined,
+  expense: {
+    voucher_number: string;
+    expense_date: string;
+    account_code?: string | null | undefined;
+    account_name: string;
+    amount: number | string;
+    payment_mode: string;
+    paid_to?: string | null | undefined;
+    reference_no?: string | null | undefined;
+    remarks?: string | null | undefined;
+    created_by_name?: string | null | undefined;
+    is_reversed?: boolean | undefined;
+    reversal_reason?: string | null | undefined;
+  },
+) {
+  const amt = Number(expense.amount);
+  const words = countInWords(amt);
+  const isRev = !!expense.is_reversed;
+
+  const body = `
+${header(society, "Payment / Expense Voucher", `Voucher ${expense.voucher_number}`)}
+${
+  isRev
+    ? `<div style="background:#fee2e2; border:1px solid #f87171; color:#991b1b; padding:8px 12px; border-radius:6px; margin-bottom:12px; font-weight:600;">
+        ⚠️ THIS VOUCHER HAS BEEN REVERSED${expense.reversal_reason ? ` — Reason: ${esc(expense.reversal_reason)}` : ""}
+      </div>`
+    : ""
+}
+<div class="grid">
+  <div class="field"><b>Voucher No.</b><span><strong>${esc(expense.voucher_number)}</strong></span></div>
+  <div class="field"><b>Date</b><span>${esc(formatDate(expense.expense_date))}</span></div>
+  <div class="field"><b>Expense Head</b><span>${esc(expense.account_name)}${expense.account_code ? ` (${esc(expense.account_code)})` : ""}</span></div>
+  <div class="field"><b>Payment Mode</b><span style="text-transform:uppercase;">${esc(expense.payment_mode)}</span></div>
+  <div class="field"><b>Paid To</b><span>${esc(expense.paid_to || "—")}</span></div>
+  <div class="field"><b>Bill / Ref No.</b><span>${esc(expense.reference_no || "—")}</span></div>
+  <div class="field"><b>Entered By</b><span>${esc(expense.created_by_name || "Authorized Staff")}</span></div>
+  <div class="field"><b>Remarks</b><span>${esc(expense.remarks || "—")}</span></div>
+</div>
+
+<div class="cards" style="margin: 16px 0;">
+  <div class="card" style="min-width: 200px; border-color: #2c3a63; background: #f8fafc;">
+    <span>Amount Paid</span>
+    <strong style="font-size: 18px; color: #1e293b;">${esc(formatCurrency(amt))}</strong>
+  </div>
+  <div class="card" style="flex: 1; min-width: 260px;">
+    <span>Amount in Words</span>
+    <strong style="font-size: 13px; font-weight: 500; color: #334155;">Rupees ${esc(words)} Only</strong>
+  </div>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Particulars / Description</th>
+      <th>Account Head</th>
+      <th>Payment Mode</th>
+      <th>Bill Ref</th>
+      <th class="num">Amount</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>${esc(expense.remarks || `Expense: ${expense.account_name}`)}</td>
+      <td>${esc(expense.account_name)}${expense.account_code ? ` [${esc(expense.account_code)}]` : ""}</td>
+      <td style="text-transform:uppercase;">${esc(expense.payment_mode)}</td>
+      <td>${esc(expense.reference_no || "—")}</td>
+      <td class="num">${esc(formatCurrency(amt))}</td>
+    </tr>
+  </tbody>
+  <tfoot>
+    <tr>
+      <td colspan="4">Total</td>
+      <td class="num">${esc(formatCurrency(amt))}</td>
+    </tr>
+  </tfoot>
+</table>
+
+<div class="signs" style="margin-top: 48px;">
+  <div>Prepared By</div>
+  <div>Checked By</div>
+  <div>Passed By / Secretary</div>
+  <div>Receiver's Signature</div>
+</div>
+${footerBlock()}`;
+
+  open(`Expense ${expense.voucher_number}`, body);
+}
+
+export type WalletPrintData = {
+  date: string;
+  balances: {
+    cash_available: number;
+    bank_available: number;
+    total_available: number;
+  };
+  today: {
+    credit: { total: number; cash: number; bank: number };
+    expenditure: { total: number; cash: number; bank: number };
+    net: number;
+  };
+  transactions: Array<{
+    voucher_number: string;
+    narration: string;
+    account_code: string;
+    account_name: string;
+    in_amount: number;
+    out_amount: number;
+  }>;
+};
+
+export function printWalletSummary(society: PrintSociety | null | undefined, data: WalletPrintData) {
+  const rowsHtml =
+    data.transactions.length === 0
+      ? `<tr><td colspan="5" style="text-align:center; padding: 16px; color:#6b7488;">No cash or bank transactions on this date.</td></tr>`
+      : data.transactions
+          .map(
+            (t) => `
+    <tr>
+      <td>${esc(t.voucher_number)}</td>
+      <td>${esc(t.account_name)} (${esc(t.account_code)})</td>
+      <td>${esc(t.narration)}</td>
+      <td class="num">${t.in_amount > 0 ? esc(formatCurrency(t.in_amount)) : "—"}</td>
+      <td class="num">${t.out_amount > 0 ? esc(formatCurrency(t.out_amount)) : "—"}</td>
+    </tr>`,
+          )
+          .join("");
+
+  const body = `
+${header(society, "Cash & Bank Wallet Summary", `Date: ${formatDate(data.date)}`)}
+
+<div class="cards" style="margin-top: 14px;">
+  <div class="card" style="border-left: 4px solid #059669;">
+    <span>Cash Available (1000)</span>
+    <strong>${esc(formatCurrency(data.balances.cash_available))}</strong>
+  </div>
+  <div class="card" style="border-left: 4px solid #2563eb;">
+    <span>Bank Available (1010)</span>
+    <strong>${esc(formatCurrency(data.balances.bank_available))}</strong>
+  </div>
+  <div class="card" style="border-left: 4px solid #7c3aed; background: #faf5ff;">
+    <span>Total Available</span>
+    <strong style="color: #6b21a8;">${esc(formatCurrency(data.balances.total_available))}</strong>
+  </div>
+</div>
+
+<h3 style="margin-top: 18px;">Daily Summary — ${esc(formatDate(data.date))}</h3>
+<div class="cards" style="margin-top: 8px;">
+  <div class="card">
+    <span>Today's Total Credit (In)</span>
+    <strong style="color: #059669;">${esc(formatCurrency(data.today.credit.total))}</strong>
+    <div style="font-size: 8.5px; color: #64748b; margin-top: 4px;">
+      Cash: ${esc(formatCurrency(data.today.credit.cash))} | Bank: ${esc(formatCurrency(data.today.credit.bank))}
+    </div>
+  </div>
+  <div class="card">
+    <span>Today's Total Out (Expenditure)</span>
+    <strong style="color: #dc2626;">${esc(formatCurrency(data.today.expenditure.total))}</strong>
+    <div style="font-size: 8.5px; color: #64748b; margin-top: 4px;">
+      Cash: ${esc(formatCurrency(data.today.expenditure.cash))} | Bank: ${esc(formatCurrency(data.today.expenditure.bank))}
+    </div>
+  </div>
+  <div class="card" style="background: #f8fafc;">
+    <span>Net for the Day</span>
+    <strong style="color: ${data.today.net >= 0 ? "#059669" : "#dc2626"};">
+      ${esc(formatCurrency(data.today.net))}
+    </strong>
+  </div>
+</div>
+
+<h3 style="margin-top: 20px;">Transactions on ${esc(formatDate(data.date))}</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Voucher No.</th>
+      <th>Account</th>
+      <th>Narration</th>
+      <th class="num">In (Debit)</th>
+      <th class="num">Out (Credit)</th>
+    </tr>
+  </thead>
+  <tbody>
+    ${rowsHtml}
+  </tbody>
+  <tfoot>
+    <tr>
+      <td colspan="3">Total Day Transactions</td>
+      <td class="num">${esc(formatCurrency(data.today.credit.total))}</td>
+      <td class="num">${esc(formatCurrency(data.today.expenditure.total))}</td>
+    </tr>
+  </tfoot>
+</table>
+
+<div class="signs" style="margin-top: 48px;">
+  <div>Cashier / Staff</div>
+  <div>Accountant</div>
+  <div>Secretary / Manager</div>
+</div>
+${footerBlock()}`;
+
+  open(`Wallet Summary - ${data.date}`, body);
+}
+

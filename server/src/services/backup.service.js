@@ -1,0 +1,430 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import mysql from 'mysql2/promise';
+import { config } from '../config.js';
+import { execute, query } from '../db.js';
+import { newId, toJson } from '../lib/util.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Guarantees path is always inside server/backups regardless of CWD
+export const BACKUP_DIR = path.resolve(__dirname, '../../backups');
+
+export function ensureBackupDir() {
+  if (!fs.existsSync(BACKUP_DIR)) {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  }
+}
+
+export function isValidBackupFilename(filename) {
+  if (typeof filename !== 'string') return false;
+  // Strictly alphanumeric, underscores, hyphens, and ending with .sql
+  return /^[a-zA-Z0-9_\-]+\.sql$/.test(filename);
+}
+
+export function getBackupPath(filename) {
+  if (!isValidBackupFilename(filename)) {
+    throw new Error('Invalid backup filename. Only alphanumeric characters, dashes, and underscores are allowed.');
+  }
+  const resolved = path.resolve(BACKUP_DIR, filename);
+  if (!resolved.startsWith(BACKUP_DIR)) {
+    throw new Error('Path traversal attempt detected');
+  }
+  return resolved;
+}
+
+export async function logBackupAudit(actor, entry) {
+  try {
+    await execute(
+      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, description, old_value, new_value, ip_address)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        newId(),
+        actor?.id ?? null,
+        actor?.full_name ?? null,
+        entry.action,
+        'backup',
+        entry.recordId ?? null,
+        entry.description ?? null,
+        toJson(entry.oldValue),
+        toJson(entry.newValue),
+        entry.ip ?? null,
+      ],
+    );
+  } catch (err) {
+    console.error('[backup audit log error]', err.message);
+  }
+}
+
+// In-memory runtime state for automatic backups
+let isBackupRunning = false;
+let backupTimer = null;
+let autoBackupEnabled = config.backup?.autoEnabled ?? true;
+let backupIntervalMinutes = config.backup?.intervalMinutes ?? 1440;
+let backupKeepCount = config.backup?.keepCount ?? 30;
+let nextBackupAt = null;
+
+export function getBackupStatus() {
+  return {
+    autoBackupEnabled,
+    intervalMinutes: backupIntervalMinutes,
+    keepCount: backupKeepCount,
+    isBackupRunning,
+    nextBackupAt: nextBackupAt ? nextBackupAt.toISOString() : null,
+  };
+}
+
+export async function setAutoBackupConfig({ enabled, intervalMinutes, keepCount }) {
+  if (typeof enabled === 'boolean') {
+    autoBackupEnabled = enabled;
+  }
+  if (typeof intervalMinutes === 'number' && intervalMinutes >= 1) {
+    backupIntervalMinutes = intervalMinutes;
+  }
+  if (typeof keepCount === 'number' && keepCount >= 1) {
+    backupKeepCount = keepCount;
+  }
+
+  // Persist to system_settings so it survives restarts
+  try {
+    const existing = await query(`SELECT id FROM system_settings WHERE setting_key = 'backup_config' LIMIT 1`);
+    const valJson = JSON.stringify({
+      autoBackupEnabled,
+      backupIntervalMinutes,
+      backupKeepCount,
+    });
+    if (existing && existing.length > 0) {
+      await execute(`UPDATE system_settings SET setting_value = ?, updated_at = NOW(6) WHERE id = ?`, [valJson, existing[0].id]);
+    } else {
+      const society = await query('SELECT id FROM societies ORDER BY created_at LIMIT 1');
+      const societyId = society[0]?.id || '11111111-1111-1111-1111-111111111111';
+      await execute(
+        `INSERT INTO system_settings (id, society_id, setting_key, setting_value, created_at, updated_at) VALUES (?, ?, 'backup_config', ?, NOW(6), NOW(6))`,
+        [newId(), societyId, valJson]
+      );
+    }
+  } catch (err) {
+    console.error('[backup settings persist error]', err.message);
+  }
+
+  restartBackupScheduler();
+  return getBackupStatus();
+}
+
+/**
+ * Prunes backups so only the newest `keepCount` backups remain.
+ * When a 4th backup is generated, the oldest is deleted.
+ */
+export async function pruneOldBackups(keepCount = backupKeepCount, actor = null) {
+  try {
+    const allBackups = listDatabaseBackups();
+    if (allBackups.length > keepCount) {
+      const toDelete = allBackups.slice(keepCount);
+      for (const item of toDelete) {
+        deleteDatabaseBackup(item.filename);
+        await logBackupAudit(actor || { id: null, full_name: 'Auto Backup System' }, {
+          action: 'delete',
+          recordId: item.filename,
+          description: `Auto-pruned oldest backup ${item.filename} (keeping latest ${keepCount})`,
+          oldValue: item,
+        });
+        console.log(`[backup] Pruned oldest backup: ${item.filename}`);
+      }
+    }
+  } catch (err) {
+    console.error('[backup prune error]', err.message);
+  }
+}
+
+/**
+ * Creates a full copy of the entire database in Node using mysql2
+ * (SHOW FULL TABLES + SHOW CREATE TABLE + batched INSERTs, SET FOREIGN_KEY_CHECKS=0)
+ */
+export async function createDatabaseBackup(creator = null, isSafety = false) {
+  if (isBackupRunning) {
+    throw new Error('A backup is currently in progress. Please wait.');
+  }
+
+  isBackupRunning = true;
+  ensureBackupDir();
+
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const prefix = isSafety ? 'safety' : 'backup';
+  const filename = `${prefix}-${timestamp}.sql`;
+  const filePath = path.join(BACKUP_DIR, filename);
+
+  const writer = fs.createWriteStream(filePath, { encoding: 'utf8' });
+
+  try {
+    writer.write(`-- ========================================================\n`);
+    writer.write(`-- Cooperative Harmony Database Backup\n`);
+    writer.write(`-- Timestamp: ${now.toISOString()}\n`);
+    writer.write(`-- Created By: ${creator?.full_name || 'Auto Backup System'} (${creator?.email || 'N/A'})\n`);
+    writer.write(`-- Creator ID: ${creator?.id || 'system'}\n`);
+    writer.write(`-- ========================================================\n\n`);
+    writer.write(`SET NAMES utf8mb4;\n`);
+    writer.write(`SET FOREIGN_KEY_CHECKS = 0;\n\n`);
+
+    const tables = await query(`SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'`);
+    const dbName = config.db.database;
+    const tableKey = `Tables_in_${dbName}`;
+
+    for (const row of tables) {
+      const tableName = row[tableKey] || Object.values(row)[0];
+      if (!tableName) continue;
+
+      writer.write(`-- --------------------------------------------------------\n`);
+      writer.write(`-- Structure & Data for table: \`${tableName}\`\n`);
+      writer.write(`-- --------------------------------------------------------\n`);
+      writer.write(`DROP TABLE IF EXISTS \`${tableName}\`;\n`);
+
+      const createRows = await query(`SHOW CREATE TABLE \`${tableName}\``);
+      const createSql = createRows[0]?.['Create Table'];
+      if (createSql) {
+        writer.write(`${createSql};\n\n`);
+      }
+
+      // Batch insert rows
+      const batchSize = 100;
+      let offset = 0;
+
+      while (true) {
+        const rows = await query(`SELECT * FROM \`${tableName}\` LIMIT ${batchSize} OFFSET ${offset}`);
+        if (!rows || rows.length === 0) break;
+
+        const columns = Object.keys(rows[0]);
+        const colList = columns.map((c) => `\`${c}\``).join(', ');
+
+        const valueTuples = rows.map((r) => {
+          const vals = columns.map((c) => {
+            const val = r[c];
+            if (val === null || val === undefined) return 'NULL';
+            if (typeof val === 'number') return val;
+            if (typeof val === 'boolean') return val ? 1 : 0;
+            if (val instanceof Date) {
+              const dt = val.toISOString().replace('T', ' ').replace('Z', '');
+              return mysql.escape(dt);
+            }
+            if (Buffer.isBuffer(val)) {
+              return `X'${val.toString('hex')}'`;
+            }
+            if (typeof val === 'object') {
+              return mysql.escape(JSON.stringify(val));
+            }
+            return mysql.escape(String(val));
+          });
+          return `(${vals.join(', ')})`;
+        });
+
+        writer.write(`INSERT INTO \`${tableName}\` (${colList}) VALUES\n  ${valueTuples.join(',\n  ')};\n\n`);
+
+        offset += rows.length;
+        if (rows.length < batchSize) break;
+      }
+    }
+
+    writer.write(`SET FOREIGN_KEY_CHECKS = 1;\n`);
+    writer.write(`-- End of Backup\n`);
+
+    await new Promise((resolve, reject) => {
+      writer.end(() => resolve());
+      writer.on('error', reject);
+    });
+
+    const stats = fs.statSync(filePath);
+
+    // Save companion metadata JSON
+    const metaPath = path.join(BACKUP_DIR, `${filename}.meta.json`);
+    const meta = {
+      filename,
+      size: stats.size,
+      createdAt: now.toISOString(),
+      createdById: creator?.id || null,
+      createdByName: creator?.full_name || (creator ? 'Authorized Staff' : 'Auto Backup System'),
+      isSafety,
+    };
+    fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+
+    // Auto-prune older backups if this is a standard backup
+    if (!isSafety) {
+      await pruneOldBackups(backupKeepCount, creator);
+    }
+
+    return meta;
+  } catch (err) {
+    writer.destroy();
+    if (fs.existsSync(filePath)) {
+      try { fs.unlinkSync(filePath); } catch {}
+    }
+    throw err;
+  } finally {
+    isBackupRunning = false;
+  }
+}
+
+/**
+ * Lists all database backups saved on disk
+ */
+export function listDatabaseBackups() {
+  ensureBackupDir();
+
+  const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.sql'));
+
+  const items = files.map((filename) => {
+    const fullPath = path.join(BACKUP_DIR, filename);
+    const stats = fs.statSync(fullPath);
+    const metaPath = path.join(BACKUP_DIR, `${filename}.meta.json`);
+
+    let createdByName = 'Auto Backup System';
+    let createdAt = stats.birthtime.toISOString();
+
+    if (fs.existsSync(metaPath)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        if (meta.createdByName) createdByName = meta.createdByName;
+        if (meta.createdAt) createdAt = meta.createdAt;
+      } catch {}
+    }
+
+    return {
+      filename,
+      size: stats.size,
+      createdAt,
+      createdByName,
+    };
+  });
+
+  // Sort newest first
+  return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+/**
+ * Deletes a database backup file
+ */
+export function deleteDatabaseBackup(filename) {
+  const filePath = getBackupPath(filename);
+  if (!fs.existsSync(filePath)) {
+    throw new Error('Backup file not found');
+  }
+
+  fs.unlinkSync(filePath);
+
+  const metaPath = path.join(BACKUP_DIR, `${filename}.meta.json`);
+  if (fs.existsSync(metaPath)) {
+    try { fs.unlinkSync(metaPath); } catch {}
+  }
+
+  return { success: true };
+}
+
+/**
+ * Restores database from a SQL string or file using multipleStatements connection
+ * Automatically creates a pre-restore safety backup first
+ */
+export async function restoreDatabaseBackup({ filename, sqlContent, user, ip }) {
+  // 1. Create a safety backup right before restore
+  const safety = await createDatabaseBackup(user, true);
+
+  // 2. Read SQL statements
+  let sqlToRun = sqlContent;
+  if (!sqlToRun && filename) {
+    const filePath = getBackupPath(filename);
+    if (!fs.existsSync(filePath)) {
+      throw new Error('Backup file to restore not found');
+    }
+    sqlToRun = fs.readFileSync(filePath, 'utf8');
+  }
+
+  if (!sqlToRun || typeof sqlToRun !== 'string' || sqlToRun.trim().length === 0) {
+    throw new Error('No SQL content provided for restoration');
+  }
+
+  // 3. Connect with multipleStatements: true
+  const conn = await mysql.createConnection({
+    ...config.db,
+    multipleStatements: true,
+  });
+
+  try {
+    await conn.query(sqlToRun);
+  } finally {
+    await conn.end();
+  }
+
+  return {
+    success: true,
+    safetyBackup: safety.filename,
+    restoredFrom: filename || 'Uploaded SQL File',
+  };
+}
+
+/**
+ * Background Scheduler Initialization
+ */
+export function restartBackupScheduler() {
+  if (backupTimer) {
+    clearInterval(backupTimer);
+    backupTimer = null;
+  }
+
+  if (!autoBackupEnabled) {
+    nextBackupAt = null;
+    console.log('[backup] Automatic backup scheduler is disabled.');
+    return;
+  }
+
+  const intervalMs = backupIntervalMinutes * 60 * 1000;
+  nextBackupAt = new Date(Date.now() + intervalMs);
+
+  const formattedInterval =
+    backupIntervalMinutes % 1440 === 0
+      ? `${backupIntervalMinutes / 1440 * 24}hr`
+      : backupIntervalMinutes % 60 === 0
+        ? `${backupIntervalMinutes / 60}hr`
+        : `${backupIntervalMinutes}m`;
+
+  console.log(`[backup] Auto backup active: every ${formattedInterval}, keeping newest ${backupKeepCount}. Next run: ${nextBackupAt.toLocaleTimeString()}`);
+
+  backupTimer = setInterval(async () => {
+    try {
+      console.log(`[backup] Running scheduled database backup (${formattedInterval})...`);
+      const backup = await createDatabaseBackup(null, false);
+      const sizeMb = (backup.size / (1024 * 1024)).toFixed(2);
+      await logBackupAudit(null, {
+        action: 'create',
+        recordId: backup.filename,
+        description: `Scheduled auto backup created: ${backup.filename} (${sizeMb} MB). Kept latest ${backupKeepCount}.`,
+        newValue: backup,
+      });
+      console.log(`[backup] Auto backup complete: ${backup.filename} (${sizeMb} MB)`);
+    } catch (err) {
+      console.error('[backup] Scheduled backup error:', err.message);
+    } finally {
+      nextBackupAt = new Date(Date.now() + intervalMs);
+    }
+  }, intervalMs);
+}
+
+export async function initializeBackupScheduler() {
+  try {
+    ensureBackupDir();
+    // Load persisted settings if present
+    const rows = await query(`SELECT setting_value FROM system_settings WHERE setting_key = 'backup_config' LIMIT 1`);
+    if (rows && rows.length > 0) {
+      try {
+        const val = typeof rows[0].setting_value === 'string' ? JSON.parse(rows[0].setting_value) : rows[0].setting_value;
+        if (typeof val.autoBackupEnabled === 'boolean') autoBackupEnabled = val.autoBackupEnabled;
+        if (typeof val.backupIntervalMinutes === 'number') backupIntervalMinutes = val.backupIntervalMinutes;
+        if (typeof val.backupKeepCount === 'number') backupKeepCount = val.backupKeepCount;
+      } catch {}
+    }
+  } catch (err) {
+    console.error('[backup init error]', err.message);
+  }
+
+  restartBackupScheduler();
+}

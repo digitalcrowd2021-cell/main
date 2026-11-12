@@ -1,0 +1,331 @@
+import express from 'express';
+import { z } from 'zod';
+import { requireAuth, requirePermission, requireAnyPermission } from '../lib/auth.js';
+import { wrap, badRequest, forbidden, notFound, parse } from '../lib/http.js';
+import { clientIp } from '../lib/util.js';
+import {
+  createDatabaseBackup,
+  listDatabaseBackups,
+  getBackupPath,
+  deleteDatabaseBackup,
+  restoreDatabaseBackup,
+  logBackupAudit,
+  isValidBackupFilename,
+  getBackupStatus,
+  setAutoBackupConfig,
+} from '../services/backup.service.js';
+
+const router = express.Router();
+
+router.use(requireAuth);
+
+/*
+|--------------------------------------------------------------------------
+| GET /list & POST /list
+|--------------------------------------------------------------------------
+*/
+router.get(
+  '/list',
+  requirePermission('backup', 'view'),
+  wrap(async (_req, res) => {
+    const items = listDatabaseBackups();
+    const status = getBackupStatus();
+    res.json({ ok: true, items, status });
+  }),
+);
+
+router.post(
+  '/list',
+  requirePermission('backup', 'view'),
+  wrap(async (_req, res) => {
+    const items = listDatabaseBackups();
+    const status = getBackupStatus();
+    res.json({ ok: true, items, status });
+  }),
+);
+
+// Compatibility alias for GET /
+router.get(
+  '/',
+  requirePermission('backup', 'view'),
+  wrap(async (_req, res) => {
+    const items = listDatabaseBackups();
+    const status = getBackupStatus();
+    res.json({ ok: true, items, status });
+  }),
+);
+
+/*
+|--------------------------------------------------------------------------
+| GET /status
+|--------------------------------------------------------------------------
+*/
+router.get(
+  '/status',
+  requirePermission('backup', 'view'),
+  wrap(async (_req, res) => {
+    const status = getBackupStatus();
+    res.json({ ok: true, status });
+  }),
+);
+
+/*
+|--------------------------------------------------------------------------
+| POST /toggle
+| Turn auto backup on/off or configure interval & keep count
+|--------------------------------------------------------------------------
+*/
+const toggleSchema = z.object({
+  enabled: z.boolean().optional(),
+  intervalMinutes: z.number().min(1).optional(),
+  keepCount: z.number().min(1).optional(),
+});
+
+router.post(
+  '/toggle',
+  requireAnyPermission([
+    ['backup', 'manage'],
+    ['backup', 'create'],
+  ]),
+  wrap(async (req, res) => {
+    const data = parse(toggleSchema, req.body ?? {});
+    const updatedStatus = await setAutoBackupConfig(data);
+
+    await logBackupAudit(req.user, {
+      action: 'update',
+      description: `Updated auto-backup settings: auto=${updatedStatus.autoBackupEnabled}, every ${updatedStatus.intervalMinutes}m, keep ${updatedStatus.keepCount}`,
+      newValue: updatedStatus,
+      ip: clientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      message: 'Auto backup configuration updated',
+      status: updatedStatus,
+    });
+  }),
+);
+
+/*
+|--------------------------------------------------------------------------
+| POST /create
+|--------------------------------------------------------------------------
+*/
+router.post(
+  '/create',
+  requireAnyPermission([
+    ['backup', 'manage'],
+    ['backup', 'create'],
+  ]),
+  wrap(async (req, res) => {
+    const backup = await createDatabaseBackup(req.user);
+    const sizeMb = (backup.size / (1024 * 1024)).toFixed(2);
+
+    await logBackupAudit(req.user, {
+      action: 'create',
+      recordId: backup.filename,
+      description: `Created full database backup: ${backup.filename} (${sizeMb} MB)`,
+      newValue: backup,
+      ip: clientIp(req),
+    });
+
+    res.status(201).json({
+      ok: true,
+      message: 'Database backup created successfully',
+      backup,
+    });
+  }),
+);
+
+// Compatibility alias for POST /run
+router.post(
+  '/run',
+  requireAnyPermission([
+    ['backup', 'manage'],
+    ['backup', 'create'],
+  ]),
+  wrap(async (req, res) => {
+    const backup = await createDatabaseBackup(req.user);
+    const sizeMb = (backup.size / (1024 * 1024)).toFixed(2);
+
+    await logBackupAudit(req.user, {
+      action: 'create',
+      recordId: backup.filename,
+      description: `Created full database backup: ${backup.filename} (${sizeMb} MB)`,
+      newValue: backup,
+      ip: clientIp(req),
+    });
+
+    res.status(201).json({
+      ok: true,
+      message: 'Database backup created successfully',
+      backup,
+    });
+  }),
+);
+
+// Compatibility alias for POST /
+router.post(
+  '/',
+  requireAnyPermission([
+    ['backup', 'manage'],
+    ['backup', 'create'],
+  ]),
+  wrap(async (req, res) => {
+    const backup = await createDatabaseBackup(req.user);
+    const sizeMb = (backup.size / (1024 * 1024)).toFixed(2);
+
+    await logBackupAudit(req.user, {
+      action: 'create',
+      recordId: backup.filename,
+      description: `Created full database backup: ${backup.filename} (${sizeMb} MB)`,
+      newValue: backup,
+      ip: clientIp(req),
+    });
+
+    res.status(201).json({
+      ok: true,
+      message: 'Database backup created successfully',
+      backup,
+    });
+  }),
+);
+
+/*
+|--------------------------------------------------------------------------
+| GET /download/:file
+|--------------------------------------------------------------------------
+*/
+router.get(
+  '/download/:file',
+  requirePermission('backup', 'view'),
+  wrap(async (req, res) => {
+    const filename = req.params.file;
+    if (!isValidBackupFilename(filename)) {
+      throw badRequest('Invalid backup filename');
+    }
+
+    const filePath = getBackupPath(filename);
+
+    await logBackupAudit(req.user, {
+      action: 'export',
+      recordId: filename,
+      description: `Downloaded database backup: ${filename}`,
+      ip: clientIp(req),
+    });
+
+    res.download(filePath, filename);
+  }),
+);
+
+// Compatibility alias for GET /:filename/download
+router.get(
+  '/:file/download',
+  requirePermission('backup', 'view'),
+  wrap(async (req, res) => {
+    const filename = req.params.file;
+    if (!isValidBackupFilename(filename)) {
+      throw badRequest('Invalid backup filename');
+    }
+
+    const filePath = getBackupPath(filename);
+
+    await logBackupAudit(req.user, {
+      action: 'export',
+      recordId: filename,
+      description: `Downloaded database backup: ${filename}`,
+      ip: clientIp(req),
+    });
+
+    res.download(filePath, filename);
+  }),
+);
+
+/*
+|--------------------------------------------------------------------------
+| DELETE /:file
+|--------------------------------------------------------------------------
+*/
+router.delete(
+  '/:file',
+  requireAnyPermission([
+    ['backup', 'manage'],
+    ['backup', 'delete'],
+  ]),
+  wrap(async (req, res) => {
+    const filename = req.params.file;
+    if (!isValidBackupFilename(filename)) {
+      throw badRequest('Invalid backup filename');
+    }
+
+    deleteDatabaseBackup(filename);
+
+    await logBackupAudit(req.user, {
+      action: 'delete',
+      recordId: filename,
+      description: `Deleted database backup: ${filename}`,
+      ip: clientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      message: 'Backup deleted successfully',
+    });
+  }),
+);
+
+/*
+|--------------------------------------------------------------------------
+| POST /restore
+| Super Admin only, with typed confirmation "RESTORE"
+|--------------------------------------------------------------------------
+*/
+router.post(
+  '/restore',
+  wrap(async (req, res) => {
+    const roles = req.access?.roles || req.user?.roles || [];
+    const isSuperAdmin = Array.isArray(roles) && (roles.includes('super_admin') || roles.includes('society_admin'));
+    if (!isSuperAdmin) {
+      throw forbidden('Super Admin privileges are strictly required to restore the database.');
+    }
+
+    const confirm = req.body?.confirm?.trim();
+    if (confirm !== 'RESTORE') {
+      throw badRequest('You must type "RESTORE" in capital letters to confirm database restoration.');
+    }
+
+    const filename = req.body?.filename?.trim();
+    const sql = req.body?.sql?.trim();
+
+    if (!filename && !sql) {
+      throw badRequest('Please provide either a backup filename or SQL content to restore.');
+    }
+
+    if (filename && !isValidBackupFilename(filename)) {
+      throw badRequest('Invalid backup filename');
+    }
+
+    const result = await restoreDatabaseBackup({
+      filename,
+      sqlContent: sql,
+      user: req.user,
+      ip: clientIp(req),
+    });
+
+    await logBackupAudit(req.user, {
+      action: 'restore',
+      recordId: result.restoredFrom,
+      description: `Restored database from ${result.restoredFrom}. Pre-restore safety backup created: ${result.safetyBackup}`,
+      newValue: result,
+      ip: clientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      message: 'Database restored successfully',
+      result,
+    });
+  }),
+);
+
+export default router;

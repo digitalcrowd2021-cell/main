@@ -1,0 +1,846 @@
+import { useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { ArrowLeft, Check, Download, IndianRupee, Printer, X } from "lucide-react";
+import { toast } from "sonner";
+import {
+  decideLoanApplication,
+  disburseLoan,
+  resolveLoanDisbursement,
+  getLoanApplication,
+  recordLoanRepayment,
+  toggleLoanDocument,
+} from "@/lib/loans.functions";
+import { PageHeader, PermissionGate } from "@/components/app-shell";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
+import { useSession } from "@/hooks/use-session";
+
+export const Route = createFileRoute("/_authenticated/loans/$id")({
+  head: () => ({
+    meta: [
+      { title: "Loan Application | Co-operative Society Management System" },
+      { name: "description", content: "Sanction a loan, review guarantors and print the instalment schedule." },
+      { property: "og:title", content: "Loan Application Review" },
+      { property: "og:description", content: "Approve or reject a member loan request with full audit trail." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: () => (
+    <PermissionGate module="loans" action="view">
+      <LoanDetail />
+    </PermissionGate>
+  ),
+});
+
+const statusTone: Record<string, string> = {
+  submitted: "bg-warning/10 text-warning border-warning/30",
+  pending: "bg-warning/10 text-warning border-warning/30",
+  under_review: "bg-accent/10 text-accent border-accent/30",
+  approved: "bg-success/10 text-success border-success/30",
+  partially_disbursed: "bg-sky-500/10 text-sky-700 border-sky-500/30 dark:text-sky-300",
+  rejected: "bg-destructive/10 text-destructive border-destructive/30",
+  disbursed: "bg-primary/10 text-primary border-primary/30",
+  closed: "bg-muted text-muted-foreground",
+};
+
+function LoanDetail() {
+  const { id } = Route.useParams();
+  const queryClient = useQueryClient();
+  const { can } = useSession();
+
+  const fetchApplication = useServerFn(getLoanApplication);
+  const decide = useServerFn(decideLoanApplication);
+  const disburse = useServerFn(disburseLoan);
+  const resolveDisb = useServerFn(resolveLoanDisbursement);
+  const [disburseAmount, setDisburseAmount] = useState("");
+  const [disburseMode, setDisburseMode] = useState<"cash" | "bank">("cash");
+  const [disburseDate, setDisburseDate] = useState(new Date().toISOString().slice(0, 10));
+  const [disburseStatus, setDisburseStatus] = useState<"completed" | "pending" | "failed">("completed");
+  const [disburseRef, setDisburseRef] = useState("");
+  const [disburseRemarks, setDisburseRemarks] = useState("");
+  const [disburseFailureReason, setDisburseFailureReason] = useState("");
+  const [disburseKey, setDisburseKey] = useState(() =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const [disbursing, setDisbursing] = useState(false);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [showPrincipal, setShowPrincipal] = useState(true);
+  const [showInterest, setShowInterest] = useState(true);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const toggleDoc = useServerFn(toggleLoanDocument);
+  const postRepayment = useServerFn(recordLoanRepayment);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["loan-application", id],
+    queryFn: () => fetchApplication({ data: { id } }),
+  });
+
+  const [approvedAmount, setApprovedAmount] = useState("");
+  const [firstDue, setFirstDue] = useState("");
+  const [remarks, setRemarks] = useState("");
+  const [repayAmount, setRepayAmount] = useState("");
+  const [repayMode, setRepayMode] = useState("cash");
+  const [repayDate, setRepayDate] = useState(new Date().toISOString().slice(0, 10));
+
+  const decision = useMutation({
+    mutationFn: (kind: "approve" | "reject" | "review") =>
+      decide({
+        data: {
+          application_id: id,
+          decision: kind,
+          ...(kind === "approve" && approvedAmount ? { approved_amount: Number(approvedAmount) } : {}),
+          first_due_date: firstDue,
+          remarks,
+        },
+      }),
+    onSuccess: (res) => {
+      toast.success(`Application ${res.status.replace("_", " ")}`);
+      queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+      queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const repayment = useMutation({
+    mutationFn: () =>
+      postRepayment({
+        data: {
+          application_id: id,
+          amount: Number(repayAmount),
+          payment_mode: repayMode as "cash" | "bank" | "transfer" | "adjustment",
+          txn_date: repayDate,
+          narration: "Loan repayment collection",
+        },
+      }),
+    onSuccess: (res) => {
+      toast.success(`Repayment posted — receipt ${res.receipt_number}`);
+      queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+      queryClient.invalidateQueries({ queryKey: ["loan-report"] });
+      setRepayAmount("");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const docToggle = useMutation({
+    mutationFn: (v: { id: string; is_received: boolean }) => toggleDoc({ data: v }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["loan-application", id] }),
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  if (isLoading || !data) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-12 w-72" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+
+  const app = data.application as unknown as {
+    id: string;
+    application_number: string;
+    status: string;
+    requested_amount: number;
+    approved_amount: number | null;
+    disbursed_amount: number;
+    remaining_disbursement_amount: number | null;
+    pending_disbursement_amount?: number;
+    interest_rate: number;
+    interest_method: string;
+    tenure_months: number;
+    applied_date: string;
+    first_due_date: string | null;
+    purpose: string | null;
+    decision_remarks: string | null;
+    members: {
+      id: string;
+      member_number: string;
+      full_name: string;
+      mobile: string;
+      address: string | null;
+      city: string | null;
+      state: string | null;
+    };
+    loan_products: { code: string; name: string; interest_method: string } | null;
+  };
+  const guarantors = data.guarantors as unknown as Array<{
+    id: string;
+    full_name: string;
+    relationship: string | null;
+    mobile: string | null;
+    address: string | null;
+  }>;
+  const documents = data.documents as unknown as Array<{
+    id: string;
+    doc_type: string;
+    party: string;
+    is_received: boolean;
+  }>;
+  const schedule = data.schedule as unknown as Array<{
+    id: string;
+    installment_no: number;
+    due_date: string;
+    principal: number;
+    interest: number;
+    total_due: number;
+    outstanding: number;
+    paid_amount: number;
+    status: string;
+  }>;
+  const disbursements = ((data as { disbursements?: unknown }).disbursements ?? []) as Array<{
+    id: string;
+    disbursement_number: string;
+    amount: number;
+    payment_mode: string;
+    txn_date: string;
+    status: string;
+    reference_no: string | null;
+    failure_reason: string | null;
+    remarks: string | null;
+    disbursed_by_name?: string | null;
+  }>;
+
+  const remainingDisbursement =
+    app.approved_amount != null
+      ? Number(app.remaining_disbursement_amount ?? Math.max(0, Number(app.approved_amount) - Number(app.disbursed_amount ?? 0)))
+      : 0;
+  const decidable = ["submitted", "pending", "under_review"].includes(app.status);
+  const disbursable = ["approved", "partially_disbursed"].includes(app.status) && remainingDisbursement > 0;
+  const totals = schedule.reduce(
+    (a, r) => ({ p: a.p + Number(r.principal), i: a.i + Number(r.interest), t: a.t + Number(r.total_due) }),
+    { p: 0, i: 0, t: 0 },
+  );
+
+  const handlePrintSchedule = () =>
+    printLoanSchedule(
+      null,
+      app,
+      {
+        member_number: app.members.member_number,
+        full_name: app.members.full_name,
+        mobile: app.members.mobile,
+        address: [app.members.address, app.members.city, app.members.state].filter(Boolean).join(", "),
+      },
+      app.loan_products,
+      guarantors,
+      schedule,
+      disbursements,
+      { showPrincipal, showInterest },
+    );
+
+  const handleDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    try {
+      await downloadLoanSchedulePdf(
+        null,
+        app,
+        {
+          member_number: app.members.member_number,
+          full_name: app.members.full_name,
+          mobile: app.members.mobile,
+          address: [app.members.address, app.members.city, app.members.state].filter(Boolean).join(", "),
+        },
+        app.loan_products,
+        guarantors,
+        schedule,
+        disbursements,
+        { showPrincipal, showInterest },
+      );
+      toast.success("PDF downloaded");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to generate PDF");
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title={app.application_number}
+        description={`${app.members.full_name} (${app.members.member_number}) · ${app.loan_products?.name ?? ""}`}
+        actions={
+          <>
+            <Button variant="outline" asChild>
+              <Link to="/loans">
+                <ArrowLeft className="mr-1.5 size-4" /> Applications
+              </Link>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link to="/ledger/$memberId" params={{ memberId: app.members.id }}>
+                Member ledger
+              </Link>
+            </Button>
+            <Button variant="outline" disabled={schedule.length === 0 || downloadingPdf} onClick={handleDownloadPdf}>
+              <Download className="mr-1.5 size-4" /> {downloadingPdf ? "Generating…" : "Download PDF"}
+            </Button>
+            <Button disabled={schedule.length === 0} onClick={handlePrintSchedule}>
+              <Printer className="mr-1.5 size-4" /> Print schedule
+            </Button>
+          </>
+        }
+      />
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardTitle className="text-base">Application details</CardTitle>
+              <Badge variant="outline" className={`capitalize ${statusTone[app.status] ?? ""}`}>
+                {app.status.replace(/_/g, " ")}
+              </Badge>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2">
+              <Field label="Requested loan" value={formatCurrency(app.requested_amount)} />
+              <Field
+                label="Approved loan"
+                value={app.approved_amount != null ? formatCurrency(app.approved_amount) : "—"}
+              />
+              <Field
+                label="Disbursed loan (actual)"
+                value={formatCurrency(app.disbursed_amount ?? 0)}
+              />
+              <Field
+                label="Remaining disbursement"
+                value={app.approved_amount != null ? formatCurrency(remainingDisbursement) : "—"}
+              />
+              <Field label="Interest" value={`${app.interest_rate}% p.a. (${app.interest_method})`} />
+              <Field label="Tenure" value={`${app.tenure_months} months`} />
+              <Field label="Applied on" value={formatDate(app.applied_date)} />
+              <Field label="First due" value={app.first_due_date ? formatDate(app.first_due_date) : "—"} />
+              <Field label="Purpose" value={app.purpose || "—"} className="sm:col-span-2" />
+              {app.decision_remarks && (
+                <Field label="Decision remarks" value={app.decision_remarks} className="sm:col-span-2" />
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardTitle className="text-base">Disbursement transactions</CardTitle>
+              <span className="text-xs text-muted-foreground">
+                Completed total: {formatCurrency(app.disbursed_amount ?? 0)}
+              </span>
+            </CardHeader>
+            <CardContent className="p-0">
+              {disbursements.length === 0 ? (
+                <p className="p-6 text-center text-sm text-muted-foreground">
+                  No disbursement transactions recorded yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
+                      <tr>
+                        <th className="p-3 text-left">Voucher No.</th>
+                        <th className="p-3 text-left">Date</th>
+                        <th className="p-3 text-left">Mode</th>
+                        <th className="p-3 text-left">Status</th>
+                        <th className="p-3 text-left">Reference / Remarks</th>
+                        <th className="p-3 text-right">Amount</th>
+                        <th className="p-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {disbursements.map((d) => (
+                        <tr key={d.id} className="border-t">
+                          <td className="p-3 font-medium">{d.disbursement_number}</td>
+                          <td className="p-3">{formatDate(d.txn_date)}</td>
+                          <td className="p-3 capitalize">{d.payment_mode}</td>
+                          <td className="p-3">
+                            <Badge
+                              variant={
+                                d.status === "completed"
+                                  ? "default"
+                                  : d.status === "failed" || d.status === "cancelled"
+                                    ? "destructive"
+                                    : "secondary"
+                              }
+                              className="capitalize"
+                            >
+                              {d.status}
+                            </Badge>
+                          </td>
+                          <td className="p-3 text-xs text-muted-foreground">
+                            {d.failure_reason || d.reference_no || d.remarks || "—"}
+                          </td>
+                          <td className="p-3 text-right font-medium tabular-nums">
+                            {formatCurrency(d.amount)}
+                          </td>
+                          <td className="p-3 text-right">
+                            <div className="flex justify-end gap-1.5">
+                              {d.status === "completed" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    printLoanDisbursementReceipt(
+                                      null,
+                                      app,
+                                      {
+                                        member_number: app.members.member_number,
+                                        full_name: app.members.full_name,
+                                        mobile: app.members.mobile,
+                                        address: [app.members.address, app.members.city, app.members.state]
+                                          .filter(Boolean)
+                                          .join(", "),
+                                      },
+                                      app.loan_products,
+                                      d,
+                                    )
+                                  }
+                                >
+                                  <Printer className="mr-1 size-3.5" /> Receipt
+                                </Button>
+                              )}
+                              {d.status === "pending" && can("loans", "disburse") && (
+                                <>
+                                  <Button
+                                    size="sm"
+                                    disabled={resolvingId === d.id}
+                                    onClick={async () => {
+                                      setResolvingId(d.id);
+                                      try {
+                                        await resolveDisb({
+                                          data: { disbursement_id: d.id, status: "completed" },
+                                        });
+                                        toast.success("Pending disbursement completed");
+                                        await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+                                        await queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
+                                        await queryClient.invalidateQueries({ queryKey: ["loan-report"] });
+                                      } catch (err) {
+                                        toast.error(err instanceof Error ? err.message : "Failed to complete disbursement");
+                                      } finally {
+                                        setResolvingId(null);
+                                      }
+                                    }}
+                                  >
+                                    Complete
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="destructive"
+                                    disabled={resolvingId === d.id}
+                                    onClick={async () => {
+                                      setResolvingId(d.id);
+                                      try {
+                                        await resolveDisb({
+                                          data: {
+                                            disbursement_id: d.id,
+                                            status: "failed",
+                                            failure_reason: "Marked failed by operator",
+                                          },
+                                        });
+                                        toast.success("Disbursement marked failed");
+                                        await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+                                      } catch (err) {
+                                        toast.error(err instanceof Error ? err.message : "Update failed");
+                                      } finally {
+                                        setResolvingId(null);
+                                      }
+                                    }}
+                                  >
+                                    Fail
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
+              <CardTitle className="text-base">Instalment schedule</CardTitle>
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <Switch checked={showPrincipal} onCheckedChange={setShowPrincipal} />
+                  <span>Principal</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <Switch checked={showInterest} onCheckedChange={setShowInterest} />
+                  <span>Interest</span>
+                </label>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={schedule.length === 0 || downloadingPdf}
+                  onClick={handleDownloadPdf}
+                >
+                  <Download className="mr-1.5 size-3.5" /> {downloadingPdf ? "Generating…" : "Download PDF"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={schedule.length === 0}
+                  onClick={handlePrintSchedule}
+                >
+                  <Printer className="mr-1.5 size-3.5" /> Print schedule
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              {schedule.length === 0 ? (
+                <p className="p-8 text-center text-sm text-muted-foreground">
+                  The schedule is generated automatically when the loan is approved.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
+                      <tr>
+                        <th className="p-3 text-left">#</th>
+                        <th className="p-3 text-left">Due date</th>
+                        {showPrincipal && <th className="p-3 text-right">Principal</th>}
+                        {showInterest && <th className="p-3 text-right">Interest</th>}
+                        <th className="p-3 text-right">Instalment</th>
+                        <th className="p-3 text-right">Outstanding</th>
+                        <th className="p-3 text-left">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {schedule.map((s) => (
+                        <tr key={s.id} className="border-t">
+                          <td className="p-3">{s.installment_no}</td>
+                          <td className="p-3">{formatDate(s.due_date)}</td>
+                          {showPrincipal && (
+                            <td className="p-3 text-right tabular-nums">{formatCurrency(s.principal)}</td>
+                          )}
+                          {showInterest && (
+                            <td className="p-3 text-right tabular-nums">{formatCurrency(s.interest)}</td>
+                          )}
+                          <td className="p-3 text-right font-medium tabular-nums">{formatCurrency(s.total_due)}</td>
+                          <td className="p-3 text-right tabular-nums">{formatCurrency(s.outstanding)}</td>
+                          <td className="p-3 capitalize text-muted-foreground">{s.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t bg-muted/40 font-medium">
+                      <tr>
+                        <td className="p-3" colSpan={2}>
+                          Totals
+                        </td>
+                        {showPrincipal && (
+                          <td className="p-3 text-right tabular-nums">{formatCurrency(totals.p)}</td>
+                        )}
+                        {showInterest && (
+                          <td className="p-3 text-right tabular-nums">{formatCurrency(totals.i)}</td>
+                        )}
+                        <td className="p-3 text-right tabular-nums">{formatCurrency(totals.t)}</td>
+                        <td colSpan={2} />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="space-y-6">
+          {decidable && can("loans", "approve") && (
+            <Card className="border-primary/30 bg-primary/5">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Sanction decision</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div>
+                  <Label className="mb-1.5 block">Approved amount</Label>
+                  <Input
+                    type="number"
+                    placeholder={String(app.requested_amount)}
+                    value={approvedAmount}
+                    onChange={(e) => setApprovedAmount(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label className="mb-1.5 block">First instalment due</Label>
+                  <Input type="date" value={firstDue} onChange={(e) => setFirstDue(e.target.value)} />
+                </div>
+                <div>
+                  <Label className="mb-1.5 block">Remarks</Label>
+                  <Textarea rows={3} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button className="flex-1" disabled={decision.isPending} onClick={() => decision.mutate("approve")}>
+                    <Check className="mr-1.5 size-4" /> Approve
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    className="flex-1"
+                    disabled={decision.isPending}
+                    onClick={() => decision.mutate("reject")}
+                  >
+                    <X className="mr-1.5 size-4" /> Reject
+                  </Button>
+                </div>
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  disabled={decision.isPending}
+                  onClick={() => decision.mutate("review")}
+                >
+                  Mark under review
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+
+          {disbursable && can("loans", "disburse") && (
+            <Card className="border-accent/30 bg-accent/5">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">
+                  {Number(app.disbursed_amount ?? 0) > 0 ? "Record additional disbursement" : "Disburse approved loan"}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <p className="text-xs text-muted-foreground">
+                  Approved: <strong>{formatCurrency(app.approved_amount ?? 0)}</strong> · Disbursed:{" "}
+                  <strong>{formatCurrency(app.disbursed_amount ?? 0)}</strong> · Remaining:{" "}
+                  <strong>{formatCurrency(remainingDisbursement)}</strong>
+                </p>
+                <div>
+                  <Label className="mb-1.5 block">Amount to disburse (max {formatCurrency(remainingDisbursement)})</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={remainingDisbursement}
+                    placeholder={String(remainingDisbursement)}
+                    value={disburseAmount}
+                    onChange={(e) => setDisburseAmount(e.target.value)}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className="mb-1.5 block">Mode</Label>
+                    <select
+                      className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                      value={disburseMode}
+                      onChange={(e) => setDisburseMode(e.target.value as "cash" | "bank")}
+                    >
+                      <option value="cash">Cash</option>
+                      <option value="bank">Bank</option>
+                    </select>
+                  </div>
+                  <div>
+                    <Label className="mb-1.5 block">Date</Label>
+                    <Input type="date" value={disburseDate} onChange={(e) => setDisburseDate(e.target.value)} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className="mb-1.5 block">Transaction status</Label>
+                    <select
+                      className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                      value={disburseStatus}
+                      onChange={(e) => setDisburseStatus(e.target.value as "completed" | "pending" | "failed")}
+                    >
+                      <option value="completed">Completed (paid)</option>
+                      <option value="pending">Pending</option>
+                      <option value="failed">Failed</option>
+                    </select>
+                  </div>
+                  <div>
+                    <Label className="mb-1.5 block">Reference / UTR</Label>
+                    <Input
+                      placeholder="Cheque / UTR / Ref"
+                      value={disburseRef}
+                      onChange={(e) => setDisburseRef(e.target.value)}
+                    />
+                  </div>
+                </div>
+                {disburseStatus === "failed" && (
+                  <div>
+                    <Label className="mb-1.5 block">Failure reason</Label>
+                    <Input
+                      placeholder="Bank transfer timeout / rejected"
+                      value={disburseFailureReason}
+                      onChange={(e) => setDisburseFailureReason(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div>
+                  <Label className="mb-1.5 block">Disbursement remarks</Label>
+                  <Input
+                    placeholder="Tranche 1 / Cash counter payout"
+                    value={disburseRemarks}
+                    onChange={(e) => setDisburseRemarks(e.target.value)}
+                  />
+                </div>
+                <Button
+                  className="w-full"
+                  disabled={disbursing}
+                  onClick={async () => {
+                    const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
+                    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+                      toast.error("Disbursement amount must be greater than zero");
+                      return;
+                    }
+                    if (parsedAmount > remainingDisbursement) {
+                      toast.error(
+                        `Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`,
+                      );
+                      return;
+                    }
+                    setDisbursing(true);
+                    try {
+                      const res = (await disburse({
+                        data: {
+                          application_id: app.id,
+                          amount: parsedAmount,
+                          payment_mode: disburseMode,
+                          txn_date: disburseDate,
+                          status: disburseStatus,
+                          reference_no: disburseRef,
+                          failure_reason: disburseFailureReason,
+                          remarks: disburseRemarks,
+                          idempotency_key: disburseKey,
+                        },
+                      })) as { status?: string; disbursement_number?: string };
+                      toast.success(
+                        disburseStatus === "completed"
+                          ? `Disbursed ${formatCurrency(parsedAmount)} (${res.disbursement_number ?? ""})`
+                          : `Disbursement recorded as ${disburseStatus}`,
+                      );
+                      setDisburseAmount("");
+                      setDisburseRef("");
+                      setDisburseRemarks("");
+                      setDisburseFailureReason("");
+                      setDisburseStatus("completed");
+                      setDisburseKey(
+                        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                          ? crypto.randomUUID()
+                          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                      );
+                      await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+                      await queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
+                      await queryClient.invalidateQueries({ queryKey: ["loan-report"] });
+                      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Disbursement failed");
+                    } finally {
+                      setDisbursing(false);
+                    }
+                  }}
+                >
+                  {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse now" : `Record as ${disburseStatus}`}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+          {can("loans", "create") &&
+            ["partially_disbursed", "disbursed", "active"].includes(app.status) &&
+            Number(app.disbursed_amount ?? 0) > 0 && (
+            <Card className="border-success/30 bg-success/5">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <IndianRupee className="size-4 text-success" /> Record collection
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div>
+                  <Label className="mb-1.5 block">Amount received</Label>
+                  <Input type="number" min={1} value={repayAmount} onChange={(e) => setRepayAmount(e.target.value)} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className="mb-1.5 block">Mode</Label>
+                    <Select value={repayMode} onValueChange={setRepayMode}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="cash">Cash</SelectItem>
+                        <SelectItem value="bank">Bank</SelectItem>
+                        <SelectItem value="transfer">Transfer</SelectItem>
+                        <SelectItem value="adjustment">Adjustment</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="mb-1.5 block">Date</Label>
+                    <Input type="date" value={repayDate} onChange={(e) => setRepayDate(e.target.value)} />
+                  </div>
+                </div>
+                <Button className="w-full" disabled={!repayAmount || repayment.isPending} onClick={() => repayment.mutate()}>
+                  {repayment.isPending ? "Posting…" : "Post repayment"}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Guarantors</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              {guarantors.length === 0 && <p className="text-muted-foreground">No guarantors recorded.</p>}
+              {guarantors.map((g) => (
+                <div key={g.id} className="rounded-md border p-3">
+                  <p className="font-medium">{g.full_name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {g.relationship ?? "—"} · {g.mobile ?? "—"}
+                  </p>
+                  {g.address && <p className="mt-1 text-xs text-muted-foreground">{g.address}</p>}
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Documents</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              {documents.length === 0 && <p className="text-muted-foreground">No documents listed.</p>}
+              {documents.map((d) => (
+                <label key={d.id} className="flex items-center justify-between gap-3">
+                  <span>
+                    {d.doc_type}
+                    <span className="ml-1 text-xs capitalize text-muted-foreground">({d.party})</span>
+                  </span>
+                  <Switch
+                    checked={d.is_received}
+                    disabled={!can("loans", "edit")}
+                    onCheckedChange={(v) => docToggle.mutate({ id: d.id, is_received: v })}
+                  />
+                </label>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Field({ label, value, className }: { label: string; value: string; className?: string }) {
+  return (
+    <div className={className}>
+      <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="mt-0.5 font-medium">{value}</p>
+    </div>
+  );
+}

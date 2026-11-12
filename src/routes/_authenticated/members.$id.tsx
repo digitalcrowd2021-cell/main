@@ -1,0 +1,335 @@
+import { useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { ArrowLeft, Printer } from "lucide-react";
+import {
+  getMember,
+  updateMember,
+  setMemberStatus,
+  setKycStatus,
+  setMemberPortalPassword,
+} from "@/lib/members.functions";
+import { MemberForm } from "@/components/member-form";
+import { MemberPhotoPanel } from "@/components/member-photo-panel";
+
+import { PageHeader, PermissionGate } from "@/components/app-shell";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MEMBER_STATUSES, KYC_STATUSES } from "@/lib/constants";
+import { formatDate, formatDateTime } from "@/lib/format";
+import type { MemberFormValues } from "@/lib/schemas";
+
+export const Route = createFileRoute("/_authenticated/members/$id")({
+  head: () => ({
+    meta: [
+      { title: "Member Profile | Co-operative Society Management System" },
+      { name: "description", content: "Member profile, KYC status, nominees and account history." },
+      { property: "og:title", content: "Member Profile" },
+      { property: "og:description", content: "Member profile, KYC status and nominees." },
+    ],
+  }),
+  component: () => (
+    <PermissionGate module="members" action="view">
+      <MemberDetail />
+    </PermissionGate>
+  ),
+});
+
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex justify-between gap-4 border-b py-2 text-sm last:border-0">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="text-right font-medium">{value || "—"}</span>
+    </div>
+  );
+}
+
+function MemberDetail() {
+  const { id } = Route.useParams();
+  const queryClient = useQueryClient();
+  const fetchMember = useServerFn(getMember);
+  const saveMember = useServerFn(updateMember);
+  const changeStatus = useServerFn(setMemberStatus);
+  const changeKyc = useServerFn(setKycStatus);
+  const setPortalPassword = useServerFn(setMemberPortalPassword);
+  const [newPassword, setNewPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["member", id],
+    queryFn: () => fetchMember({ data: { id } }),
+  });
+
+  if (isLoading || !data) return <Skeleton className="h-96 w-full" />;
+  const { member, kyc, nominees, kycRevealed } = data;
+
+  const formValues: MemberFormValues = {
+    full_name: member.full_name,
+    guardian_name: member.guardian_name ?? "",
+    date_of_birth: member.date_of_birth ?? "",
+    gender: member.gender as "male",
+    mobile: member.mobile,
+    email: member.email ?? "",
+    address: member.address ?? "",
+    city: member.city ?? "",
+    district: member.district ?? "",
+    state: member.state ?? "",
+    pincode: member.pincode ?? "",
+    occupation: member.occupation ?? "",
+    status: member.status as "active",
+    joined_date: member.joined_date ?? "",
+    remarks: member.remarks ?? "",
+    kyc: {
+      aadhaar_number: kycRevealed ? kyc?.aadhaar_number ?? "" : "",
+      pan_number: kycRevealed ? kyc?.pan_number ?? "" : "",
+      voter_id: kycRevealed ? kyc?.voter_id ?? "" : "",
+      other_id_type: kyc?.other_id_type ?? "",
+      other_id_number: kycRevealed ? kyc?.other_id_number ?? "" : "",
+      kyc_status: (kyc?.kyc_status ?? "pending") as "pending",
+      remarks: kyc?.remarks ?? "",
+    },
+    nominees: nominees.map((n: any) => ({
+      full_name: n.full_name,
+      relationship: n.relationship,
+      date_of_birth: n.date_of_birth ?? "",
+      address: n.address ?? "",
+      mobile: n.mobile ?? "",
+      share_percent: Number(n.share_percent),
+    })),
+  };
+
+  async function refresh() {
+    await queryClient.invalidateQueries({ queryKey: ["member", id] });
+    await queryClient.invalidateQueries({ queryKey: ["members"] });
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={member.full_name}
+        description={`${member.member_number} · joined ${formatDate(member.joined_date)}`}
+        actions={
+          <>
+            <Button variant="outline" asChild>
+              <Link to="/members">
+                <ArrowLeft className="mr-1.5 size-4" /> Back
+              </Link>
+            </Button>
+            <Button variant="outline" onClick={() => window.print()}>
+              <Printer className="mr-1.5 size-4" /> Print profile
+            </Button>
+          </>
+        }
+      />
+
+      <Tabs defaultValue="overview">
+        <TabsList className="no-print">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="kyc">KYC &amp; nominees</TabsTrigger>
+          <TabsTrigger value="edit">Edit</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="mt-4 grid gap-4 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>Personal</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Row label="Member number" value={member.member_number} />
+              <Row label="Father / Husband" value={member.guardian_name} />
+              <Row label="Date of birth" value={formatDate(member.date_of_birth)} />
+              <Row label="Gender" value={<span className="capitalize">{member.gender}</span>} />
+              <Row label="Occupation" value={member.occupation} />
+              <Row label="Mobile" value={member.mobile} />
+              <Row label="Email" value={member.email} />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Address &amp; status</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Row label="Address" value={member.address} />
+              <Row label="City" value={member.city} />
+              <Row label="District" value={member.district} />
+              <Row label="State" value={member.state} />
+              <Row label="PIN code" value={member.pincode} />
+              <Row
+                label="Status"
+                value={
+                  <select
+                    className="h-8 rounded-md border bg-background px-2 text-sm capitalize"
+                    value={member.status}
+                    onChange={async (e) => {
+                      try {
+                        await changeStatus({ data: { id, status: e.target.value as "active" } });
+                        await refresh();
+                        toast.success("Status updated");
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : "Update failed");
+                      }
+                    }}
+                  >
+                    {MEMBER_STATUSES.map((s) => (
+                      <option key={s.value} value={s.value}>{s.label}</option>
+                    ))}
+                  </select>
+                }
+              />
+              <Row label="Last updated" value={formatDateTime(member.updated_at)} />
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle>Member portal access</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <Row label="Login ID (registered mobile)" value={member.mobile} />
+              <Row
+                label="Portal password"
+                value={
+                  (member as { has_portal_password?: boolean }).has_portal_password ? "Set" : "Not set"
+                }
+              />
+              <PermissionGate module="members" action="reset_password" fallback={null}>
+                <div className="flex flex-wrap items-end gap-3 pt-2">
+                  <div className="min-w-56 flex-1 space-y-1.5">
+                    <label className="text-sm text-muted-foreground" htmlFor="portal-pw">
+                      Issue a new portal password
+                    </label>
+                    <input
+                      id="portal-pw"
+                      type="text"
+                      className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                      placeholder="At least 8 characters"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    disabled={busy || newPassword.length < 8}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await setPortalPassword({
+                          data: { id, password: newPassword, must_change_password: true },
+                        });
+                        setNewPassword("");
+                        await refresh();
+                        toast.success("Password issued — share it with the member");
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : "Could not set the password");
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Set password
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Members sign in at /member/login with their mobile number and this password. No OTP is used.
+                </p>
+              </PermissionGate>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="kyc" className="mt-4 grid gap-4 lg:grid-cols-2">
+          <Card>
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <CardTitle>KYC</CardTitle>
+              <Badge variant="outline" className="capitalize">
+                {kyc?.kyc_status ?? "pending"}
+              </Badge>
+            </CardHeader>
+            <CardContent>
+              <Row label="Aadhaar" value={kyc?.aadhaar_number} />
+              <Row label="PAN" value={kyc?.pan_number} />
+              <Row label="Voter ID" value={kyc?.voter_id} />
+              <Row label="Other ID" value={kyc?.other_id_number ? `${kyc.other_id_type ?? "ID"} · ${kyc.other_id_number}` : null} />
+              <Row label="Verified at" value={formatDateTime(kyc?.verified_at)} />
+              {!kycRevealed && (
+                <p className="mt-3 rounded-md bg-muted p-2 text-xs text-muted-foreground">
+                  Identifiers are masked. The <code>kyc:manage</code> permission is required to view them in full.
+                </p>
+              )}
+              <div className="mt-4 flex flex-wrap gap-2">
+                {KYC_STATUSES.map((s) => (
+                  <Button
+                    key={s.value}
+                    size="sm"
+                    variant={kyc?.kyc_status === s.value ? "default" : "outline"}
+                    onClick={async () => {
+                      try {
+                        await changeKyc({ data: { memberId: id, kyc_status: s.value } });
+                        await refresh();
+                        toast.success(`KYC marked ${s.label.toLowerCase()}`);
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : "Update failed");
+                      }
+                    }}
+                  >
+                    {s.label}
+                  </Button>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Nominees</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {nominees.length === 0 && <p className="text-sm text-muted-foreground">No nominees recorded.</p>}
+              {nominees.map((n: any) => (
+                <div key={n.id} className="rounded-md border p-3 text-sm">
+                  <div className="flex justify-between">
+                    <span className="font-medium">{n.full_name}</span>
+                    <span className="tabular">{Number(n.share_percent)}%</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {n.relationship}
+                    {n.mobile ? ` · ${n.mobile}` : ""}
+                  </p>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <MemberPhotoPanel memberId={id} memberName={member.full_name} />
+        </TabsContent>
+
+
+        <TabsContent value="edit" className="mt-4">
+          <MemberForm
+            mode="edit"
+            initial={formValues}
+            submitLabel="Save changes"
+            busy={busy}
+            onSubmit={async (values) => {
+              setBusy(true);
+              try {
+                await saveMember({ data: { id, values } });
+                await refresh();
+                toast.success("Member updated");
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Update failed");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        </TabsContent>
+      </Tabs>
+    </>
+  );
+}

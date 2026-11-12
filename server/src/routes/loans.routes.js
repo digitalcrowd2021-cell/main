@@ -1,0 +1,374 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { query, queryOne, execute, transaction } from '../db.js';
+import { parse, wrap, notFound } from '../lib/http.js';
+import { requirePermission, requireAnyPermission } from '../lib/auth.js';
+import { clientIp, money, newId } from '../lib/util.js';
+import { defaultSocietyId } from '../services/core.js';
+import {
+  createLoanApplication,
+  decideLoanApplication,
+  disburseLoan,
+  resolveLoanDisbursement,
+  recordLoanRepayment,
+} from '../services/loans.js';
+
+const router = Router();
+
+const loanProductSchema = z.object({
+  code: z.string().min(1, 'Code is required'),
+  name: z.string().min(2, 'Name is required'),
+  interest_method: z.enum(['flat', 'reducing']),
+  interest_rate: z.coerce.number().min(0).max(60),
+  max_amount: z.coerce.number().min(0).optional(),
+  max_tenure_months: z.coerce.number().int().min(1).max(360).optional(),
+  is_active: z.boolean().default(true),
+});
+
+const guarantorSchema = z.object({
+  member_id: z.string().uuid().optional().or(z.literal('')),
+  full_name: z.string().min(2, 'Guarantor name is required'),
+  relationship: z.string().optional().or(z.literal('')),
+  mobile: z.string().optional().or(z.literal('')),
+  address: z.string().optional().or(z.literal('')),
+});
+
+const loanDocumentSchema = z.object({
+  doc_type: z.string().min(1),
+  party: z.enum(['borrower', 'guarantor']).default('borrower'),
+  reference: z.string().optional().or(z.literal('')),
+  is_received: z.boolean().default(false),
+  remarks: z.string().optional().or(z.literal('')),
+});
+
+const loanApplicationSchema = z.object({
+  member_id: z.string().uuid({ message: 'Select a member' }),
+  product_id: z.string().uuid({ message: 'Select a loan product' }),
+  requested_amount: z.coerce.number().min(1),
+  tenure_months: z.coerce.number().int().min(1).max(360),
+  interest_rate: z.coerce.number().min(0).max(60).optional(),
+  purpose: z.string().optional().or(z.literal('')),
+  applied_date: z.string().optional().or(z.literal('')),
+  first_due_date: z.string().optional().or(z.literal('')),
+  guarantors: z.array(guarantorSchema).default([]),
+  documents: z.array(loanDocumentSchema).default([]),
+});
+
+/* -------------------------------------------------------------- products */
+
+router.post(
+  '/products/list',
+  requirePermission('loans', 'view'),
+  wrap(async (_req, res) => {
+    const rows = await query('SELECT * FROM loan_products ORDER BY code');
+    res.json(rows);
+  }),
+);
+
+router.post(
+  '/products/save',
+  requirePermission('loans', 'create'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().uuid().optional(), values: loanProductSchema }), req.body);
+    if (data.id) {
+      const existing = await queryOne('SELECT id FROM loan_products WHERE id = ?', [data.id]);
+      if (!existing) throw notFound('Loan product not found');
+      const v = data.values;
+      await execute(
+        `UPDATE loan_products SET code=?, name=?, interest_method=?, interest_rate=?, max_amount=?,
+            max_tenure_months=?, is_active=? WHERE id = ?`,
+        [v.code, v.name, v.interest_method, v.interest_rate, v.max_amount ?? null, v.max_tenure_months ?? null, v.is_active ? 1 : 0, data.id],
+      );
+      return res.json({ ok: true });
+    }
+    const societyId = await defaultSocietyId({ queryOne });
+    const v = data.values;
+    await execute(
+      `INSERT INTO loan_products (id, society_id, code, name, interest_method, interest_rate, max_amount, max_tenure_months, is_active)
+        VALUES (?,?,?,?,?,?,?,?,?)`,
+      [newId(), societyId, v.code, v.name, v.interest_method, v.interest_rate, v.max_amount ?? null, v.max_tenure_months ?? null, v.is_active ? 1 : 0],
+    );
+    res.json({ ok: true });
+  }),
+);
+
+/* ---------------------------------------------------------- applications */
+
+router.post(
+  '/applications/list',
+  requirePermission('loans', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ status: z.string().optional(), search: z.string().optional() }), req.body ?? {});
+    const where = [];
+    const params = [];
+    if (data.status && data.status !== 'all') {
+      where.push('la.status = ?');
+      params.push(data.status);
+    }
+    const rows = await query(
+      `SELECT la.*,
+              COALESCE(ld_agg.completed_total, 0) AS actual_disbursed_amount,
+              COALESCE(ld_agg.pending_total, 0) AS pending_disbursement_amount,
+              COALESCE(ld_agg.completed_count, 0) AS disbursement_count,
+              m.member_number AS member_number, m.full_name AS member_full_name, m.mobile AS member_mobile,
+              lp.code AS product_code, lp.name AS product_name
+         FROM loan_applications la
+         JOIN members m ON m.id = la.member_id
+         JOIN loan_products lp ON lp.id = la.product_id
+         LEFT JOIN (
+           SELECT application_id,
+                  SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS completed_total,
+                  SUM(CASE WHEN status = 'pending' THEN amount ELSE 0 END) AS pending_total,
+                  SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count
+             FROM loan_disbursements
+            GROUP BY application_id
+         ) ld_agg ON ld_agg.application_id = la.id
+         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+        ORDER BY la.created_at DESC
+        LIMIT 300`,
+      params,
+    );
+
+    const term = data.search?.trim().toLowerCase();
+    const items = rows
+      .map((r) => {
+        const approvedAmt = r.approved_amount != null ? money(r.approved_amount) : null;
+        const disbursedAmt = money(r.actual_disbursed_amount ?? 0);
+        const remainingAmt = approvedAmt != null ? money(Math.max(0, approvedAmt - disbursedAmt)) : null;
+        return {
+          ...r,
+          requested_amount: money(r.requested_amount),
+          approved_amount: approvedAmt,
+          disbursed_amount: disbursedAmt,
+          remaining_disbursement_amount: remainingAmt,
+          pending_disbursement_amount: money(r.pending_disbursement_amount ?? 0),
+          disbursement_count: Number(r.disbursement_count ?? 0),
+          members: { member_number: r.member_number, full_name: r.member_full_name, mobile: r.member_mobile },
+          loan_products: { code: r.product_code, name: r.product_name },
+        };
+      })
+      .filter((r) => {
+        if (!term) return true;
+        const m = r.members;
+        return (
+          r.application_number.toLowerCase().includes(term) ||
+          (m?.full_name ?? '').toLowerCase().includes(term) ||
+          (m?.member_number ?? '').toLowerCase().includes(term)
+        );
+      });
+    res.json(items);
+  }),
+);
+
+router.post(
+  '/applications/get',
+  requirePermission('loans', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().uuid() }), req.body);
+    const application = await queryOne(
+      `SELECT la.*, m.id AS m_id, m.member_number, m.full_name AS member_full_name, m.mobile AS member_mobile,
+              m.address, m.city, m.state,
+              lp.code AS product_code, lp.name AS product_name, lp.interest_method AS product_interest_method
+         FROM loan_applications la
+         JOIN members m ON m.id = la.member_id
+         JOIN loan_products lp ON lp.id = la.product_id
+        WHERE la.id = ?`,
+      [data.id],
+    );
+    if (!application) throw notFound('Loan application not found');
+
+    const [guarantors, documents, schedule, disbursements] = await Promise.all([
+      query('SELECT * FROM loan_guarantors WHERE application_id = ? ORDER BY created_at', [data.id]),
+      query('SELECT * FROM loan_documents WHERE application_id = ? ORDER BY created_at', [data.id]),
+      query('SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no', [data.id]),
+      query(
+        `SELECT ld.*, u.full_name AS disbursed_by_name
+           FROM loan_disbursements ld
+           LEFT JOIN users u ON u.id = ld.disbursed_by
+          WHERE ld.application_id = ?
+          ORDER BY ld.txn_date DESC, ld.created_at DESC`,
+        [data.id],
+      ),
+    ]);
+
+    const disbursedAmt = money(
+      disbursements.reduce((sum, d) => (d.status === 'completed' ? sum + Number(d.amount) : sum), 0),
+    );
+    const pendingDisbAmt = money(
+      disbursements.reduce((sum, d) => (d.status === 'pending' ? sum + Number(d.amount) : sum), 0),
+    );
+    const approvedAmt = application.approved_amount != null ? money(application.approved_amount) : null;
+    const remainingDisbAmt = approvedAmt != null ? money(Math.max(0, approvedAmt - disbursedAmt)) : null;
+
+    res.json({
+      application: {
+        ...application,
+        requested_amount: money(application.requested_amount),
+        approved_amount: approvedAmt,
+        disbursed_amount: disbursedAmt,
+        remaining_disbursement_amount: remainingDisbAmt,
+        pending_disbursement_amount: pendingDisbAmt,
+        members: {
+          id: application.m_id,
+          member_number: application.member_number,
+          full_name: application.member_full_name,
+          mobile: application.member_mobile,
+          address: application.address,
+          city: application.city,
+          state: application.state,
+        },
+        loan_products: {
+          code: application.product_code,
+          name: application.product_name,
+          interest_method: application.product_interest_method,
+        },
+      },
+      guarantors,
+      documents,
+      schedule,
+      disbursements,
+    });
+  }),
+);
+
+router.post(
+  '/applications/create',
+  requirePermission('loans', 'create'),
+  wrap(async (req, res) => {
+    const data = parse(loanApplicationSchema, req.body);
+    const result = await transaction((tx) => createLoanApplication(tx, req.user, data, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+router.post(
+  '/applications/decide',
+  requirePermission('loans', 'approve'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        application_id: z.string().uuid(),
+        decision: z.enum(['approve', 'reject', 'review']),
+        approved_amount: z.coerce.number().min(1).optional(),
+        first_due_date: z.string().optional().or(z.literal('')),
+        remarks: z.string().optional().or(z.literal('')),
+      }),
+      req.body,
+    );
+    const result = await transaction((tx) => decideLoanApplication(tx, req.user, data, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+router.post(
+  '/applications/disburse',
+  requirePermission('loans', 'disburse'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        application_id: z.string().uuid(),
+        amount: z.coerce.number().finite().positive('Disbursement amount must be greater than zero').optional(),
+        payment_mode: z.enum(['cash', 'bank']).default('cash'),
+        txn_date: z.string().optional().or(z.literal('')),
+        remarks: z.string().optional().or(z.literal('')),
+        status: z.enum(['completed', 'pending', 'failed']).default('completed'),
+        reference_no: z.string().optional().or(z.literal('')),
+        failure_reason: z.string().optional().or(z.literal('')),
+        idempotency_key: z.string().max(120).optional().or(z.literal('')),
+        override_balance: z.boolean().optional(),
+      }),
+      req.body,
+    );
+    const result = await transaction((tx) => disburseLoan(tx, req.user, data, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+router.post(
+  '/disbursements/resolve',
+  requirePermission('loans', 'disburse'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        disbursement_id: z.string().uuid(),
+        status: z.enum(['completed', 'failed', 'cancelled']),
+        txn_date: z.string().optional().or(z.literal('')),
+        reference_no: z.string().optional().or(z.literal('')),
+        failure_reason: z.string().optional().or(z.literal('')),
+        remarks: z.string().optional().or(z.literal('')),
+        override_balance: z.boolean().optional(),
+      }),
+      req.body,
+    );
+    const result = await transaction((tx) => resolveLoanDisbursement(tx, req.user, data, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+/* ------------------------------------------------------------ repayments */
+
+router.post(
+  '/repayments/record',
+  requireAnyPermission([
+    ['loans', 'create'],
+    ['collections', 'create'],
+  ]),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        application_id: z.string().uuid(),
+        amount: z.coerce.number().min(0.01),
+        payment_mode: z.enum(['cash', 'bank', 'transfer', 'adjustment']).default('cash'),
+        txn_date: z.string().optional().or(z.literal('')),
+        narration: z.string().optional().or(z.literal('')),
+      }),
+      req.body,
+    );
+    const result = await transaction((tx) => recordLoanRepayment(tx, req.user, data, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+router.post(
+  '/repayments/list',
+  requirePermission('loans', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ application_id: z.string().uuid().optional() }), req.body ?? {});
+    const where = [];
+    const params = [];
+    if (data.application_id) {
+      where.push('lr.application_id = ?');
+      params.push(data.application_id);
+    }
+    const rows = await query(
+      `SELECT lr.*, m.member_number AS member_number, m.full_name AS member_full_name,
+              la.application_number AS application_number
+         FROM loan_repayments lr
+         JOIN members m ON m.id = lr.member_id
+         JOIN loan_applications la ON la.id = lr.application_id
+         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+        ORDER BY lr.txn_date DESC, lr.created_at DESC
+        LIMIT 500`,
+      params,
+    );
+    res.json(
+      rows.map((r) => ({
+        ...r,
+        members: { member_number: r.member_number, full_name: r.member_full_name },
+        loan_applications: { application_number: r.application_number },
+      })),
+    );
+  }),
+);
+
+router.post(
+  '/documents/toggle',
+  requirePermission('loans', 'create'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ id: z.string().uuid(), is_received: z.boolean() }), req.body);
+    await execute('UPDATE loan_documents SET is_received = ? WHERE id = ?', [data.is_received ? 1 : 0, data.id]);
+    res.json({ ok: true });
+  }),
+);
+
+export default router;

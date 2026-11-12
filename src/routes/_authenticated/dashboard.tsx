@@ -1,0 +1,257 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { Users, UserPlus, ShieldCheck, ShieldAlert, ArrowRight } from "lucide-react";
+import { getDashboardData } from "@/lib/dashboard.functions";
+import { useSession } from "@/hooks/use-session";
+import { PageHeader } from "@/components/app-shell";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatCurrency, formatNumber, formatDateTime } from "@/lib/format";
+import { OverdueWidget } from "@/components/overdue-widget";
+import { Stagger, StaggerItem } from "@/components/motion";
+
+
+export const Route = createFileRoute("/_authenticated/dashboard")({
+  head: () => ({
+    meta: [
+      { title: "Dashboard | Co-operative Society Management System" },
+      { name: "description", content: "Membership, KYC and activity overview for your society." },
+      { property: "og:title", content: "Society Dashboard" },
+      { property: "og:description", content: "Membership, KYC and activity overview." },
+    ],
+  }),
+  component: Dashboard,
+});
+
+function Dashboard() {
+  const { session } = useSession();
+  const fetchData = useServerFn(getDashboardData);
+  const { data, isLoading } = useQuery({ queryKey: ["dashboard"], queryFn: () => fetchData() });
+
+  const cards = [
+    { label: "Total members", value: data?.stats.totalMembers, icon: Users, tone: "text-accent" },
+    { label: "Active members", value: data?.stats.activeMembers, icon: ShieldCheck, tone: "text-success" },
+    { label: "Joined this month", value: data?.stats.newThisMonth, icon: UserPlus, tone: "text-accent" },
+    { label: "KYC pending", value: data?.stats.kycPending, icon: ShieldAlert, tone: "text-warning" },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        title={`Welcome back, ${session?.profile?.full_name?.split(" ")[0] ?? "there"}`}
+        description={session?.society?.name ?? "Set up your society profile to get started"}
+        actions={
+          <Button asChild>
+            <Link to="/members/new">Register member</Link>
+          </Button>
+        }
+      />
+
+      <Stagger className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {cards.map((c) => (
+          <StaggerItem key={c.label}>
+            <Card className="h-full transition-shadow hover:shadow-md">
+              <CardContent className="flex items-center gap-4 p-5">
+                <div className="grid size-11 place-items-center rounded-lg bg-muted">
+                  <c.icon className={`size-5 ${c.tone}`} />
+                </div>
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-muted-foreground">{c.label}</p>
+                  {isLoading ? (
+                    <Skeleton className="mt-1 h-7 w-16" />
+                  ) : (
+                    <p className="tabular text-2xl font-semibold">{formatNumber(c.value ?? 0)}</p>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </StaggerItem>
+        ))}
+      </Stagger>
+
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle>Membership growth (12 months)</CardTitle>
+          </CardHeader>
+          <CardContent className="h-72">
+            {isLoading ? (
+              <Skeleton className="h-full w-full" />
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={data?.growth ?? []}>
+                  <defs>
+                    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.35} />
+                      <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+                  <XAxis dataKey="month" tickLine={false} axisLine={false} fontSize={12} />
+                  <YAxis tickLine={false} axisLine={false} fontSize={12} width={36} />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                  <Area
+                    type="monotone"
+                    dataKey="total"
+                    name="Total members"
+                    stroke="var(--color-accent)"
+                    fill="url(#g)"
+                    strokeWidth={2}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>New members per month</CardTitle>
+          </CardHeader>
+          <CardContent className="h-72">
+            {isLoading ? (
+              <Skeleton className="h-full w-full" />
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data?.growth ?? []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+                  <XAxis dataKey="month" tickLine={false} axisLine={false} fontSize={12} />
+                  <YAxis tickLine={false} axisLine={false} fontSize={12} width={28} />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                  <Bar dataKey="joined" name="Joined" fill="var(--color-accent)" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="mt-6">
+        <Card>
+          <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+            <CardTitle className="text-base">Loan portfolio overview</CardTitle>
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/loans">
+                All loans <ArrowRight className="ml-1 size-3.5" />
+              </Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-md border p-3">
+              <p className="text-xs text-muted-foreground">Requested loan total</p>
+              {isLoading ? (
+                <Skeleton className="mt-1 h-6 w-24" />
+              ) : (
+                <p className="tabular text-lg font-semibold">
+                  {formatCurrency(data?.loanStats?.requestedAmount ?? 0)}
+                </p>
+              )}
+            </div>
+            <div className="rounded-md border p-3">
+              <p className="text-xs text-muted-foreground">Approved loan total</p>
+              {isLoading ? (
+                <Skeleton className="mt-1 h-6 w-24" />
+              ) : (
+                <p className="tabular text-lg font-semibold">
+                  {formatCurrency(data?.loanStats?.approvedAmount ?? 0)}
+                </p>
+              )}
+            </div>
+            <div className="rounded-md border border-emerald-200 bg-emerald-50/40 p-3 dark:border-emerald-900 dark:bg-emerald-950/20">
+              <p className="text-xs text-muted-foreground">Actual disbursed</p>
+              {isLoading ? (
+                <Skeleton className="mt-1 h-6 w-24" />
+              ) : (
+                <p className="tabular text-lg font-semibold text-emerald-700 dark:text-emerald-400">
+                  {formatCurrency(data?.loanStats?.disbursedAmount ?? 0)}
+                </p>
+              )}
+            </div>
+            <div className="rounded-md border p-3">
+              <p className="text-xs text-muted-foreground">Remaining disbursement</p>
+              {isLoading ? (
+                <Skeleton className="mt-1 h-6 w-24" />
+              ) : (
+                <p className="tabular text-lg font-semibold">
+                  {formatCurrency(data?.loanStats?.remainingDisbursementAmount ?? 0)}
+                </p>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-3">
+        <OverdueWidget />
+      </div>
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-3">
+
+        <Card className="lg:col-span-2">
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <CardTitle>Recent activity</CardTitle>
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/audit">
+                Audit log <ArrowRight className="ml-1 size-3.5" />
+              </Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {isLoading && <Skeleton className="h-32 w-full" />}
+            {data?.recentActivity.length === 0 && (
+              <p className="text-sm text-muted-foreground">No activity recorded yet.</p>
+            )}
+            {data?.recentActivity.map((log: any) => (
+              <div key={log.id} className="flex items-start justify-between gap-4 border-b pb-3 last:border-0">
+                <div>
+                  <p className="text-sm">{log.description}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {log.user_name ?? "System"} · {log.module}
+                  </p>
+                </div>
+                <span className="whitespace-nowrap text-xs text-muted-foreground">
+                  {formatDateTime(log.created_at)}
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Member status</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {Object.entries(data?.statusCounts ?? {}).map(([status, count]) => (
+              <div key={status} className="flex items-center justify-between text-sm">
+                <Badge variant="outline" className="capitalize">
+                  {status}
+                </Badge>
+                <span className="tabular font-medium">{formatNumber(Number(count))}</span>
+              </div>
+            ))}
+            <div className="mt-4 rounded-md bg-muted p-3 text-xs text-muted-foreground">
+              KYC verified: <strong className="tabular">{formatNumber(data?.stats.kycVerified ?? 0)}</strong> of{" "}
+              {formatNumber(data?.stats.totalMembers ?? 0)} members.
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    </>
+  );
+}

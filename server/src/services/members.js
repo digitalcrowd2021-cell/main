@@ -1,0 +1,109 @@
+import { badRequest, notFound } from '../lib/http.js';
+import { hashPassword } from '../lib/auth.js';
+import { newId, orNull, today } from '../lib/util.js';
+import { defaultSocietyId, nextSeriesNumber, writeAudit } from './core.js';
+
+/** create_member(): member + KYC + nominees in one transaction. */
+export async function createMember(tx, actor, payload, ip) {
+  const kycInput = payload.kyc ?? {};
+  const aadhaar = String(kycInput.aadhaar_number ?? '').replace(/\s+/g, '');
+  if (!/^\d{12}$/.test(aadhaar)) throw badRequest('Aadhaar number is mandatory and must be 12 digits');
+
+  const duplicateAadhaar = await tx.queryOne('SELECT member_id FROM member_kyc WHERE aadhaar_number = ? LIMIT 1', [aadhaar]);
+  if (duplicateAadhaar) throw badRequest('This Aadhaar number is already registered to another member');
+
+  const duplicateMobile = await tx.queryOne('SELECT id FROM members WHERE mobile = ? LIMIT 1', [payload.mobile]);
+  if (duplicateMobile) throw badRequest('This mobile number is already registered — it is the member login ID');
+
+  const societyId = payload.society_id || (await defaultSocietyId(tx));
+  const memberNumber = await nextSeriesNumber(tx, societyId, 'member');
+  const memberId = newId();
+
+  await tx.execute(
+    `INSERT INTO members (id, society_id, branch_id, member_number, full_name, guardian_name, date_of_birth, gender,
+        mobile, email, address, city, district, state, pincode, occupation, status, joined_date, remarks, created_by,
+        password_hash, must_change_password)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      memberId,
+      societyId,
+      orNull(payload.branch_id),
+      memberNumber,
+      payload.full_name,
+      orNull(payload.guardian_name),
+      orNull(payload.date_of_birth),
+      payload.gender || 'male',
+      payload.mobile,
+      orNull(payload.email),
+      orNull(payload.address),
+      orNull(payload.city),
+      orNull(payload.district),
+      orNull(payload.state),
+      orNull(payload.pincode),
+      orNull(payload.occupation),
+      payload.status || 'active',
+      payload.joined_date || today(),
+      orNull(payload.remarks),
+      actor.id,
+      payload.password ? await hashPassword(payload.password) : null,
+      payload.password ? 0 : 1,
+    ],
+  );
+
+  const kyc = { ...kycInput, aadhaar_number: aadhaar };
+  await tx.execute(
+    `INSERT INTO member_kyc (id, member_id, aadhaar_number, pan_number, voter_id, other_id_type, other_id_number, kyc_status, remarks)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [
+      newId(),
+      memberId,
+      orNull(kyc.aadhaar_number),
+      orNull(kyc.pan_number),
+      orNull(kyc.voter_id),
+      orNull(kyc.other_id_type),
+      orNull(kyc.other_id_number),
+      kyc.kyc_status || 'pending',
+      orNull(kyc.remarks),
+    ],
+  );
+
+  const nominees = Array.isArray(payload.nominees) ? payload.nominees : [];
+  let total = 0;
+  for (const nominee of nominees) {
+    total += Number(nominee.share_percent ?? 0);
+    await tx.execute(
+      `INSERT INTO member_nominees (id, member_id, full_name, relationship, date_of_birth, address, mobile, share_percent)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [
+        newId(),
+        memberId,
+        nominee.full_name,
+        nominee.relationship,
+        orNull(nominee.date_of_birth),
+        orNull(nominee.address),
+        orNull(nominee.mobile),
+        Number(nominee.share_percent ?? 100),
+      ],
+    );
+  }
+  if (total > 0 && Math.round(total * 100) !== 10000) {
+    throw badRequest(`Nominee share percentages must total 100 (got ${total})`);
+  }
+
+  await writeAudit(tx, actor, {
+    action: 'create',
+    module: 'members',
+    recordId: memberId,
+    description: `Registered member ${memberNumber}`,
+    newValue: payload,
+    ip,
+  });
+
+  return { id: memberId, member_number: memberNumber };
+}
+
+export async function getMemberOrFail(tx, memberId) {
+  const member = await tx.queryOne('SELECT * FROM members WHERE id = ?', [memberId]);
+  if (!member) throw notFound('Member not found');
+  return member;
+}

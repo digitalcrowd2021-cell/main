@@ -1,0 +1,14 @@
+﻿Date,Voucher,Module,Narration,Receipt (Dr),Payment (Cr)
+26 Aug 2026,JV/000002,deposits,Opening deposit,1000,0
+26 Aug 2026,JV/000001,savings,Opening deposit,500,0
+28 Aug 2026,JV/000003,savings,Opening deposit,10000,0
+28 Aug 2026,JV/000005,loans,Loan disbursement LA/000003,0,10000
+28 Aug 2026,JV/000004,deposits,Deposit collection,1000,0
+28 Aug 2026,JV/000007,deposits,Deposit payout,0,100
+05 Sept 2026,JV/000008,share_capital,Share capital received,1000,0
+09 Oct 2026,JV/000013,savings,Savings deposit,1000,0
+09 Oct 2026,JV/000009,share_capital,Share capital received,1000,0
+09 Oct 2026,JV/000010,savings,Opening deposit,500,0
+09 Oct 2026,JV/000011,expense,Paid to: COMPANY,0,520
+09 Oct 2026,JV/000014,expense,Paid to: COMPANY,0,5180
+09 Oct 2026,JV/000012,expense,Paid to: landloard,0,200

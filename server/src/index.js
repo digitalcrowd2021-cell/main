@@ -1,0 +1,95 @@
+import express from 'express';
+import cors from 'cors';
+import { config } from './config.js';
+import { assertDatabaseReachable } from './db.js';
+import { errorHandler, wrap } from './lib/http.js';
+import { requireAuth } from './lib/auth.js';
+
+import authRoutes from './routes/auth.routes.js';
+import memberAuthRoutes from './routes/member-auth.routes.js';
+import memberPortalRoutes from './routes/member-portal.routes.js';
+import societyRoutes from './routes/society.routes.js';
+import rbacRoutes from './routes/rbac.routes.js';
+import membersRoutes from './routes/members.routes.js';
+import sharesRoutes from './routes/shares.routes.js';
+import savingsRoutes from './routes/savings.routes.js';
+import depositsRoutes from './routes/deposits.routes.js';
+import loansRoutes from './routes/loans.routes.js';
+import collectionsRoutes from './routes/collections.routes.js';
+import accountingRoutes from './routes/accounting.routes.js';
+import reportsRoutes from './routes/reports.routes.js';
+import auditRoutes from './routes/audit.routes.js';
+import dashboardRoutes from './routes/dashboard.routes.js';
+import ledgerRoutes from './routes/ledger.routes.js';
+import backupRoutes from "./routes/backup.routes.js";
+import expensesRoutes from './routes/expenses.routes.js';
+import walletRoutes from './routes/wallet.routes.js';
+// import maintenanceRoutes from './routes/maintenance.routes.js';
+import { migrateExpenses } from './services/migrate-expenses.js';
+// import { migrateMaintenance } from './services/migrate-maintenance.js';
+import { migrateLoanDisbursements } from './services/migrate-loan-disbursements.js';
+import { initializeBackupScheduler } from './services/backup.service.js';
+
+const app = express();
+
+app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : true, credentials: false }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
+
+app.get(
+  '/api/health',
+  wrap(async (_req, res) => {
+    await assertDatabaseReachable();
+    res.json({ ok: true, database: config.db.database, host: config.db.host, time: new Date().toISOString() });
+  }),
+);
+
+app.use('/api/auth', authRoutes);
+
+// Member portal (mobile + password, no OTP) — its own JWT audience.
+app.use('/api/member-auth', memberAuthRoutes);
+app.use('/api/member', memberPortalRoutes);
+
+// Server maintenance status (public) and configuration (admin)
+app.use('/api/maintenance', maintenanceRoutes);
+
+// Everything below requires a valid JWT; per-route permission guards follow.
+app.use('/api', requireAuth);
+app.use('/api/society', societyRoutes);
+app.use('/api/rbac', rbacRoutes);
+app.use('/api/members', membersRoutes);
+app.use('/api/shares', sharesRoutes);
+app.use('/api/savings', savingsRoutes);
+app.use('/api/deposits', depositsRoutes);
+app.use('/api/loans', loansRoutes);
+app.use('/api/collections', collectionsRoutes);
+app.use('/api/accounting', accountingRoutes);
+app.use('/api/reports', reportsRoutes);
+app.use('/api/audit', auditRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/ledger', ledgerRoutes);
+app.use('/api/backup', backupRoutes);
+app.use('/api/backups', backupRoutes);
+app.use('/api/expenses', expensesRoutes);
+app.use('/api/wallet', walletRoutes);
+app.use('/api/accounting/wallet', walletRoutes);
+
+app.use((_req, res) => res.status(404).json({ error: 'Endpoint not found' }));
+app.use(errorHandler);
+
+async function start() {
+  try {
+    await assertDatabaseReachable();
+    console.log(`[api] connected to MySQL ${config.db.host}:${config.db.port}/${config.db.database}`);
+    await migrateExpenses();
+    await migrateMaintenance();
+    await migrateLoanDisbursements();
+    await initializeBackupScheduler();
+  } catch (error) {
+    console.error('[api] could not reach MySQL. Is XAMPP running and the database imported?');
+    console.error(`[api] ${error.message}`);
+  }
+  app.listen(config.port, () => console.log(`[api] listening on http://localhost:${config.port}`));
+}
+
+start();

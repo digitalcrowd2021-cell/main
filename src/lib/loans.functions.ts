@@ -1,0 +1,162 @@
+import { createServerFn } from "@tanstack/react-start";
+import { requireApiAuth } from "./api-middleware";
+import { z } from "zod";
+
+export const loanProductSchema = z.object({
+  code: z.string().min(1, "Code is required"),
+  name: z.string().min(2, "Name is required"),
+  interest_method: z.enum(["flat", "reducing"]),
+  interest_rate: z.coerce.number().min(0).max(60),
+  max_amount: z.coerce.number().min(0).optional(),
+  max_tenure_months: z.coerce.number().int().min(1).max(360).optional(),
+  is_active: z.boolean().default(true),
+});
+
+export const guarantorSchema = z.object({
+  member_id: z.string().uuid().optional().or(z.literal("")),
+  full_name: z.string().min(2, "Guarantor name is required"),
+  relationship: z.string().optional().or(z.literal("")),
+  mobile: z.string().optional().or(z.literal("")),
+  address: z.string().optional().or(z.literal("")),
+});
+
+export const loanDocumentSchema = z.object({
+  doc_type: z.string().min(1),
+  party: z.enum(["borrower", "guarantor"]).default("borrower"),
+  reference: z.string().optional().or(z.literal("")),
+  is_received: z.boolean().default(false),
+  remarks: z.string().optional().or(z.literal("")),
+});
+
+export const loanApplicationSchema = z.object({
+  member_id: z.string().uuid({ message: "Select a member" }),
+  product_id: z.string().uuid({ message: "Select a loan product" }),
+  requested_amount: z.coerce.number().min(1),
+  tenure_months: z.coerce.number().int().min(1).max(360),
+  interest_rate: z.coerce.number().min(0).max(60).optional(),
+  purpose: z.string().optional().or(z.literal("")),
+  applied_date: z.string().optional().or(z.literal("")),
+  first_due_date: z.string().optional().or(z.literal("")),
+  guarantors: z.array(guarantorSchema).default([]),
+  documents: z.array(loanDocumentSchema).default([]),
+});
+
+export type LoanProductValues = z.input<typeof loanProductSchema>;
+export type LoanApplicationValues = z.input<typeof loanApplicationSchema>;
+
+export const listLoanProducts = createServerFn({ method: "GET" })
+  .middleware([requireApiAuth])
+  .handler(async ({ context }) => context.api.post("/loans/products/list", {}));
+
+export const saveLoanProduct = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) =>
+    z.object({ id: z.string().uuid().optional(), values: loanProductSchema }).parse(input),
+  )
+  .handler(async ({ data, context }) => context.api.post("/loans/products/save", data));
+
+export const listLoanApplications = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) =>
+    z.object({ status: z.string().optional(), search: z.string().optional() }).parse(input ?? {}),
+  )
+  .handler(async ({ data, context }) => context.api.post("/loans/applications/list", data));
+
+export const getLoanApplication = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => context.api.post("/loans/applications/get", data));
+
+export const createLoanApplication = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) => loanApplicationSchema.parse(input))
+  .handler(async ({ data, context }) =>
+    context.api.post<{ id: string; application_number: string }>("/loans/applications/create", data),
+  );
+
+export const decideLoanApplication = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        application_id: z.string().uuid(),
+        decision: z.enum(["approve", "reject", "review"]),
+        approved_amount: z.coerce.number().min(1).optional(),
+        first_due_date: z.string().optional().or(z.literal("")),
+        remarks: z.string().optional().or(z.literal("")),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => context.api.post<{ status: string }>("/loans/applications/decide", data));
+
+export const disburseLoan = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        application_id: z.string().uuid(),
+        amount: z.coerce.number().positive("Disbursement amount must be greater than zero").optional(),
+        payment_mode: z.enum(["cash", "bank"]).default("cash"),
+        txn_date: z.string().optional().or(z.literal("")),
+        remarks: z.string().optional().or(z.literal("")),
+        status: z.enum(["completed", "pending", "failed"]).default("completed"),
+        reference_no: z.string().optional().or(z.literal("")),
+        failure_reason: z.string().optional().or(z.literal("")),
+        idempotency_key: z.string().max(120).optional().or(z.literal("")),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    return context.api.post("/loans/applications/disburse", data);
+  });
+
+export const resolveLoanDisbursement = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        disbursement_id: z.string().uuid(),
+        status: z.enum(["completed", "failed", "cancelled"]),
+        txn_date: z.string().optional().or(z.literal("")),
+        reference_no: z.string().optional().or(z.literal("")),
+        failure_reason: z.string().optional().or(z.literal("")),
+        remarks: z.string().optional().or(z.literal("")),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => context.api.post("/loans/disbursements/resolve", data));
+
+export const recordLoanRepayment = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        application_id: z.string().uuid(),
+        amount: z.coerce.number().min(0.01),
+        payment_mode: z.enum(["cash", "bank", "transfer", "adjustment"]).default("cash"),
+        txn_date: z.string().optional().or(z.literal("")),
+        narration: z.string().optional().or(z.literal("")),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) =>
+    context.api.post<{
+      id: string;
+      txn_number: string;
+      receipt_number: string;
+      principal_component: number;
+      interest_component: number;
+    }>("/loans/repayments/record", data),
+  );
+
+export const listLoanRepayments = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) => z.object({ application_id: z.string().uuid().optional() }).parse(input ?? {}))
+  .handler(async ({ data, context }) => context.api.post("/loans/repayments/list", data));
+
+export const toggleLoanDocument = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .inputValidator((input: unknown) =>
+    z.object({ id: z.string().uuid(), is_received: z.boolean() }).parse(input),
+  )
+  .handler(async ({ data, context }) => context.api.post("/loans/documents/toggle", data));

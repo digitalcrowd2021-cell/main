@@ -1,0 +1,10 @@
+REVOKE ALL ON FUNCTION public.has_role(uuid, text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.has_permission(uuid, text, text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.create_member(jsonb) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.next_series_number(uuid, text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.update_updated_at_column() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.has_role(uuid, text) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.has_permission(uuid, text, text) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.create_member(jsonb) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.next_series_number(uuid, text) TO authenticated, service_role;
