@@ -265,7 +265,7 @@ export function printShareCertificate(
   const yyyy = Number.isNaN(issued.getTime()) ? "" : String(issued.getFullYear());
   const faceValue = Number(cert.face_value);
 
-  const bg = `${window.location.origin}/../../public/share-certificate.jpg`;
+  const bg = `${window.location.origin}/../../public/share-certificate1.jpg`;
   const totalValue = Number(cert.total_value);
 
   const css = `<style>
