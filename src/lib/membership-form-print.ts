@@ -702,8 +702,10 @@ export async function downloadMembershipFormPdf(values: MembershipFormValues = {
     const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
 
     for (let i = 0; i < pages.length; i += 1) {
+      const page = pages[i];
+      if (!page) continue;
       if (i > 0) pdf.addPage();
-      const canvas = await html2canvas(pages[i], {
+      const canvas = await html2canvas(page, {
         scale: 2,
         useCORS: true,
         backgroundColor: "#ffffff",
@@ -791,8 +793,10 @@ export async function downloadSocietyFormPdf(formId: SocietyFormId): Promise<voi
     const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
 
     for (let i = 0; i < pages.length; i += 1) {
+      const page = pages[i];
+      if (!page) continue;
       if (i > 0) pdf.addPage();
-      const canvas = await html2canvas(pages[i], {
+      const canvas = await html2canvas(page, {
         scale: 2,
         useCORS: true,
         backgroundColor: "#ffffff",
