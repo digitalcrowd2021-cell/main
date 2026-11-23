@@ -1,4 +1,4 @@
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 
 function esc(value: unknown): string {
   return String(value ?? "").replace(/[&<>"]/g, (c) =>
@@ -61,6 +61,7 @@ function open(title: string, body: string, extraCss = "") {
  * and downloads a crisp multi-page A4 PDF via jsPDF + html2canvas.
  */
 async function downloadHtmlAsPdf(filename: string, title: string, body: string, extraCss = "") {
+  // @ts-ignore html2canvas is loaded at runtime but has no resolvable local type declarations.
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
 
   const pdfCss = `
@@ -264,9 +265,15 @@ export function printShareCertificate(
   const mm = Number.isNaN(issued.getTime()) ? "" : String(issued.getMonth() + 1).padStart(2, "0");
   const yyyy = Number.isNaN(issued.getTime()) ? "" : String(issued.getFullYear());
   const faceValue = Number(cert.face_value);
+  const faceValueStr = Number.isFinite(faceValue)
+    ? (Number.isInteger(faceValue) ? `${faceValue}/-` : `${faceValue.toFixed(2)}/-`)
+    : "";
 
-  const bg = `${window.location.origin}/../../public/share-certificate1.jpg`;
+  const bg = `${window.location.origin}/share-certificate1.jpg`;
   const totalValue = Number(cert.total_value);
+  const totalValueStr = Number.isFinite(totalValue)
+    ? (Number.isInteger(totalValue) ? `${formatNumber(totalValue)}/-` : `${formatCurrency(totalValue).replace(/^₹\s*/, "")}/-`)
+    : "";
 
   const css = `<style>
   @import url('https://fonts.googleapis.com/css2?family=Pinyon+Script&family=Great+Vibes&display=swap');
@@ -275,33 +282,34 @@ export function printShareCertificate(
   html, body { margin:0; padding:0; background:#fff; }
   .sheet { position:relative; width:297mm; height:198mm; overflow:hidden;
     font-family: "Times New Roman", Georgia, serif; color:#0f2350; }
-  .sheet img.bg { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .sheet img.bg { position:absolute; inset:0; width:100%; height:100%; display:block; object-fit:fill; }
   .v { position:absolute; transform:translate(-50%,-100%); white-space:nowrap;
-    font-weight:700; font-size:14px; letter-spacing:.01em; }
-  .v.sm { font-size:12px; }
+    font-weight:700; font-size:14px; letter-spacing:.01em; line-height:1; }
+  .v.sm { font-size:13px; font-weight:600; }
   .v.left { transform:translate(0,-100%); }
   .v.lt { color:#0f2350; }
   .v.script { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; }
-  .v.name { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#8b1c1c; font-size:34px; }
-  .v.father { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#0f4c3a; font-size:26px; }
-  .v.equity { font-weight:700; color:#0f2350; }
-  .v.total { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#d4af37; font-size:24px; }
-  .v .slash { padding:0 7px; font-family:"Times New Roman", serif; }
+  .v.name { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#8b1c1c; font-size:32px; }
+  .v.father { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#0f4c3a; font-size:24px; }
+  .v.equity { font-weight:700; color:#0f2350; font-size:14px; }
+  .v.total { font-family: "Times New Roman", Georgia, serif; font-weight:700; color:#ffd700; font-size:16px; letter-spacing:.03em; }
   @media print { .sheet { page-break-after:avoid; } }
 </style></head><body>`;
 
   const html = `${css}
 <div class="sheet">
   <img class="bg" src="${esc(bg)}" alt="Share certificate" />
-  <div class="v" style="left:23.5%; top:48.6%">${esc(cert.certificate_number)}</div>
-  <div class="v left" style="left:68.0%; top:48.8%">${esc(dd)}<span class="slash"><span class="slash"></span>${esc(mm)}<span class="slash"><span class="slash"><span class="slash"></span>${esc(yyyy)}</div>
-  <div class="v name" style="left:45%; top:53.6%">${esc(member.full_name)}</div>
-  <div class="v father" style="left:45%; top:58%">${esc(member.guardian_name ?? "")}</div>
-  <div class="v" style="left:32.5%; top:65.2%">${esc(cert.shares_count)}</div>
-  <div class="v sm" style="left:55.5%; top:65.2%">${esc(countInWords(cert.shares_count))}</div>
-  <div class="v equity" style="left:27.5%; top:69.7%">${esc(formatCurrency(faceValue))}</div>
-  <div class="v sm" style="left:21%; top:73.4%">${esc(cert.shares_from)} &nbsp;to&nbsp; ${esc(cert.shares_to)}</div>
-  <div class="v total" style="left:14.3%; top:85.4%">${esc(formatCurrency(totalValue))}</div>
+  <div class="v" style="left:23.4%; top:48.0%">${esc(cert.certificate_number)}</div>
+  <div class="v" style="left:68.3%; top:48.0%">${esc(dd)}</div>
+  <div class="v" style="left:72.5%; top:48.0%">${esc(mm)}</div>
+  <div class="v" style="left:77.8%; top:48.0%">${esc(yyyy)}</div>
+  <div class="v name" style="left:45.0%; top:52.4%">${esc(member.full_name)}</div>
+  <div class="v father" style="left:42.4%; top:56.6%">${esc(member.guardian_name ?? "")}</div>
+  <div class="v" style="left:32.3%; top:64.4%">${esc(cert.shares_count)}</div>
+  <div class="v sm" style="left:55.4%; top:64.4%">${esc(countInWords(cert.shares_count))} Only</div>
+  <div class="v equity" style="left:28.0%; top:68.1%">${esc(faceValueStr)}</div>
+  <div class="v sm" style="left:21.0%; top:71.7%">${esc(cert.shares_from)} &nbsp;to&nbsp; ${esc(cert.shares_to)}</div>
+  <div class="v total" style="left:15.8%; top:83.5%">${esc(totalValueStr)}</div>
 </div>`;
 
   openStandalone(`Share Certificate ${cert.certificate_number}`, html);
