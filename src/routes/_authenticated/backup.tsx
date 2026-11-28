@@ -167,23 +167,21 @@ function BackupPage() {
         if (!selectedBackupFilename) {
           throw new Error("Please select a backup file to restore.");
         }
-        return submitRestore({
-          data: {
-            filename: selectedBackupFilename,
-            confirm: "RESTORE",
-          },
-        });
       } else {
         if (!uploadedSqlContent) {
           throw new Error("Please upload a .sql file.");
         }
-        return submitRestore({
-          data: {
-            sql: uploadedSqlContent,
-            filename: uploadedFileName,
-            confirm: "RESTORE",
-          },
-        });
+      }
+
+      const payload =
+        restoreSourceType === "existing"
+          ? { filename: selectedBackupFilename, confirm: "RESTORE" }
+          : { sql: uploadedSqlContent, filename: uploadedFileName, confirm: "RESTORE" };
+
+      try {
+        return await submitRestore({ data: payload });
+      } catch {
+        return await api.post("/backup/restore", payload);
       }
     },
     onSuccess: (res) => {

@@ -295,20 +295,36 @@ router.post(
     }
 
     const filename = req.body?.filename?.trim();
-    if (!filename) {
-      throw badRequest('Please select a verified server backup filename to restore.');
+    const sqlContent = typeof req.body?.sql === 'string' && req.body.sql.trim().length > 0 ? req.body.sql : undefined;
+
+    if (!filename && !sqlContent) {
+      throw badRequest('Please select a verified server backup filename or upload a .sql file to restore.');
     }
 
-    if (!isValidBackupFilename(filename)) {
+    if (filename && !sqlContent && !isValidBackupFilename(filename)) {
       throw badRequest('Invalid backup filename');
     }
 
     const result = await restoreDatabaseBackup({
-      filename,
-      sqlContent: undefined,
+      filename: filename || 'uploaded_backup.sql',
+      sqlContent,
       user: req.user,
       ip: clientIp(req),
     });
+
+    // Run migrations after database restoration so any newly required schema is in place
+    try {
+      const { migrateExpenses } = await import('../services/migrate-expenses.js');
+      await migrateExpenses();
+    } catch (e) {
+      console.error('[restore] post-migration expenses error:', e.message);
+    }
+    try {
+      const { migrateLoanDisbursements } = await import('../services/migrate-loan-disbursements.js');
+      await migrateLoanDisbursements();
+    } catch (e) {
+      console.error('[restore] post-migration loan disbursements error:', e.message);
+    }
 
     await logBackupAudit(req.user, {
       action: 'restore',
