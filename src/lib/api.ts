@@ -7,11 +7,22 @@
 
 const TOKEN_KEY = "cs.auth.token";
 
+function resolveBrowserApiBaseUrl(): string {
+  const configured = import.meta.env['VITE_API_URL'] as string | undefined;
+  if (configured) return configured;
+  const host = window.location.hostname;
+  if (host === "unitycredit.in" || host === "www.unitycredit.in") {
+    return "https://api.unitycredit.in/api";
+  }
+  return "/api";
+}
+
 export const API_BASE_URL: string =
-  (typeof window !== "undefined"
-    ? (import.meta.env['VITE_API_URL'] as string | undefined)
+  typeof window !== "undefined"
+    ? resolveBrowserApiBaseUrl()
     : (process.env["API_URL"] as string | undefined) ??
-      (import.meta.env['VITE_API_URL'] as string | undefined)) ?? "https://api.unitycredit.in/api";
+      (import.meta.env['VITE_API_URL'] as string | undefined) ??
+      "https://api.unitycredit.in/api";
 
 export type ApiSession = {
   token: string;
