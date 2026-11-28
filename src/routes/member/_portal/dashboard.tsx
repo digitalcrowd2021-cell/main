@@ -73,7 +73,7 @@ function MemberDashboard() {
         </div>
       </FadeIn>
 
-      {member?.must_change_password && (
+      {Boolean(member?.must_change_password) && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           Please change the password issued by the society office.{" "}
           <Link to="/member/settings" className="font-medium underline">
