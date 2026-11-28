@@ -14,8 +14,15 @@ router.get(
     const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
     const windowStartStr = `${twelveMonthsAgo.getFullYear()}-${String(twelveMonthsAgo.getMonth() + 1).padStart(2, '0')}-01`;
 
-    const [statusRows, growthRows, baselineRow, kycRow, recentActivity, loanAgg] = await Promise.all([
-      query(
+    let statusRows = [];
+    let growthRows = [];
+    let baselineRow = { c: 0 };
+    let kycRow = { c: 0 };
+    let recentActivity = [];
+    let loanAgg = null;
+
+    try {
+      statusRows = await query(
         `SELECT status,
                 COUNT(*) AS c,
                 SUM(CASE WHEN COALESCE(joined_date, DATE(created_at)) >= ? THEN 1 ELSE 0 END) AS new_this_month
@@ -23,8 +30,19 @@ router.get(
           WHERE deleted_at IS NULL
           GROUP BY status`,
         [monthStartStr],
-      ),
-      query(
+      );
+    } catch {
+      try {
+        statusRows = await query(
+          `SELECT status, COUNT(*) AS c, 0 AS new_this_month FROM members GROUP BY status`,
+        );
+      } catch {
+        statusRows = [];
+      }
+    }
+
+    try {
+      growthRows = await query(
         `SELECT DATE_FORMAT(COALESCE(joined_date, DATE(created_at)), '%Y-%m') AS ym,
                 COUNT(*) AS c
            FROM members
@@ -32,17 +50,37 @@ router.get(
             AND COALESCE(joined_date, DATE(created_at)) >= ?
           GROUP BY ym`,
         [windowStartStr],
-      ),
-      queryOne(
+      );
+    } catch {
+      growthRows = [];
+    }
+
+    try {
+      baselineRow = await queryOne(
         `SELECT COUNT(*) AS c
            FROM members
           WHERE deleted_at IS NULL
             AND COALESCE(joined_date, DATE(created_at)) < ?`,
         [windowStartStr],
-      ),
-      queryOne(`SELECT COUNT(*) AS c FROM member_kyc WHERE kyc_status = 'verified'`),
-      query(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 8`),
-      queryOne(
+      );
+    } catch {
+      baselineRow = { c: 0 };
+    }
+
+    try {
+      kycRow = await queryOne(`SELECT COUNT(*) AS c FROM member_kyc WHERE kyc_status = 'verified'`);
+    } catch {
+      kycRow = { c: 0 };
+    }
+
+    try {
+      recentActivity = await query(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 8`);
+    } catch {
+      recentActivity = [];
+    }
+
+    try {
+      loanAgg = await queryOne(
         `SELECT
            COUNT(*) AS totalLoans,
            SUM(CASE WHEN la.status IN ('approved', 'partially_disbursed', 'disbursed', 'closed') THEN 1 ELSE 0 END) AS approvedLoans,
@@ -58,8 +96,25 @@ router.get(
              FROM loan_disbursements
             GROUP BY application_id
          ) ld_agg ON ld_agg.application_id = la.id`,
-      ),
-    ]);
+      );
+    } catch {
+      try {
+        loanAgg = await queryOne(
+          `SELECT
+             COUNT(*) AS totalLoans,
+             SUM(CASE WHEN status IN ('approved', 'partially_disbursed', 'disbursed', 'closed') THEN 1 ELSE 0 END) AS approvedLoans,
+             SUM(CASE WHEN status = 'partially_disbursed' THEN 1 ELSE 0 END) AS partiallyDisbursedLoans,
+             SUM(CASE WHEN status = 'disbursed' THEN 1 ELSE 0 END) AS disbursedLoans,
+             COALESCE(SUM(requested_amount), 0) AS requestedAmount,
+             COALESCE(SUM(approved_amount), 0) AS approvedAmount,
+             COALESCE(SUM(disbursed_amount), 0) AS disbursedAmount,
+             COALESCE(SUM(remaining_disbursement_amount), 0) AS remainingDisbursementAmount
+           FROM loan_applications`,
+        );
+      } catch {
+        loanAgg = null;
+      }
+    }
 
     const byMonth = new Map();
     for (let i = 11; i >= 0; i--) {

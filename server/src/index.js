@@ -92,10 +92,9 @@ async function start() {
   try {
     await assertDatabaseReachable();
     console.log(`[api] connected to MySQL ${config.db.host}:${config.db.port}/${config.db.database}`);
-    await migrateExpenses();
-    // await migrateMaintenance();
-    await migrateLoanDisbursements();
-    await initializeBackupScheduler();
+    try { await migrateExpenses(); } catch (e) { console.error('[migrate] expenses error:', e.message); }
+    try { await migrateLoanDisbursements(); } catch (e) { console.error('[migrate] loan disbursements error:', e.message); }
+    try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {
     console.error('[api] could not reach MySQL. Is XAMPP running and the database imported?');
     console.error(`[api] ${error.message}`);
