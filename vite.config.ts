@@ -24,6 +24,20 @@ export default defineConfig({
         },
       },
     },
+    environments: {
+      client: {
+        build: {
+          rollupOptions: {
+            output: {
+              chunkFileNames: (chunkInfo) => {
+                const safeName = chunkInfo.name.replace(/api/gi, "svc");
+                return `assets/${safeName}-[hash].js`;
+              },
+            },
+          },
+        },
+      },
+    },
   },
 
   tanstackStart: {
