@@ -22,7 +22,7 @@ export const API_BASE_URL: string =
     ? resolveBrowserApiBaseUrl()
     : (process.env["API_URL"] as string | undefined) ??
       (import.meta.env['VITE_API_URL'] as string | undefined) ??
-      "https://api.unitycredit.in/api";
+      "http://127.0.0.1:4000/api";
 
 export type ApiSession = {
   token: string;
