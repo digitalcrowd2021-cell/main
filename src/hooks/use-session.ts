@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getSessionContext } from "@/lib/session.functions";
-import { api } from "@/lib/api";
+import { api, setStoredToken } from "@/lib/api";
 
 export type SessionContext = Awaited<ReturnType<typeof getSessionContext>>;
 
@@ -12,8 +12,19 @@ export function useSession() {
     queryFn: async () => {
       try {
         return await fetchSession();
-      } catch {
-        return await api.get<SessionContext>("/auth/session");
+      } catch (err: unknown) {
+        try {
+          return await api.get<SessionContext>("/auth/session");
+        } catch (innerErr: unknown) {
+          const status = (innerErr as { status?: number })?.status ?? (err as { status?: number })?.status;
+          if (status === 401) {
+            setStoredToken(null);
+            if (typeof window !== "undefined") {
+              window.location.href = `/auth?redirect=${encodeURIComponent(window.location.pathname)}`;
+            }
+          }
+          throw innerErr;
+        }
       }
     },
     staleTime: 60_000,
