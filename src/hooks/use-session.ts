@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getSessionContext } from "@/lib/session.functions";
+import { api } from "@/lib/api";
 
 export type SessionContext = Awaited<ReturnType<typeof getSessionContext>>;
 
@@ -8,7 +9,13 @@ export function useSession() {
   const fetchSession = useServerFn(getSessionContext);
   const query = useQuery({
     queryKey: ["session"],
-    queryFn: () => fetchSession(),
+    queryFn: async () => {
+      try {
+        return await fetchSession();
+      } catch {
+        return await api.get<SessionContext>("/auth/session");
+      }
+    },
     staleTime: 60_000,
   });
 

@@ -14,6 +14,7 @@ import {
 } from "recharts";
 import { Users, UserPlus, ShieldCheck, ShieldAlert, ArrowRight } from "lucide-react";
 import { getDashboardData } from "@/lib/dashboard.functions";
+import { api } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
 import { PageHeader } from "@/components/app-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,7 +41,16 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
 function Dashboard() {
   const { session } = useSession();
   const fetchData = useServerFn(getDashboardData);
-  const { data, isLoading } = useQuery({ queryKey: ["dashboard"], queryFn: () => fetchData() });
+  const { data, isLoading } = useQuery({
+    queryKey: ["dashboard"],
+    queryFn: async () => {
+      try {
+        return await fetchData();
+      } catch {
+        return await api.get("/dashboard");
+      }
+    },
+  });
 
   const cards = [
     { label: "Total members", value: data?.stats.totalMembers, icon: Users, tone: "text-accent" },
