@@ -1,5 +1,4 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import logo from "../../public/Cslogo.jpeg"
 import {
   Building2,
   ShieldCheck,
@@ -31,6 +30,7 @@ export const Route = createFileRoute("/")({
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
+    links: [{ rel: "canonical", href: "https://unitycredit.in/" }],
   }),
   component: Landing,
 });
@@ -51,8 +51,12 @@ function Landing() {
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-4">
           <div className="grid size-9 place-items-center rounded-md overflow-hidden">
   <img
-    src="../../public/Cslogo.jpeg"
+    src="/Cslogo.webp"
     alt="Logo"
+    width={36}
+    height={36}
+    decoding="async"
+    fetchPriority="high"
     className="size-full object-cover"
   />
 </div>

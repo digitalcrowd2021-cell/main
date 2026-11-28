@@ -5,28 +5,28 @@ import { z } from "zod";
 
 export const listMembers = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => memberFilterSchema.parse(input ?? {}))
+  .validator((input: unknown) => memberFilterSchema.parse(input ?? {}))
   .handler(async ({ data, context }) => {
     return context.api.post("/members/list", data);
   });
 
 export const getMember = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
+  .validator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post("/members/get", data);
   });
 
 export const createMember = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => memberSchema.parse(input))
+  .validator((input: unknown) => memberSchema.parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ id: string; member_number: string }>("/members/create", data);
   });
 
 export const updateMember = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ id: z.string().uuid(), values: memberSchema }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -35,7 +35,7 @@ export const updateMember = createServerFn({ method: "POST" })
 
 export const setMemberStatus = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         id: z.string().uuid(),
@@ -49,7 +49,7 @@ export const setMemberStatus = createServerFn({ method: "POST" })
 
 export const setKycStatus = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         memberId: z.string().uuid(),
@@ -64,14 +64,14 @@ export const setKycStatus = createServerFn({ method: "POST" })
 
 export const searchEverything = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => z.object({ term: z.string().min(1) }).parse(input))
+  .validator((input: unknown) => z.object({ term: z.string().min(1) }).parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post("/members/search", data);
   });
 
 export const setMemberPortalPassword = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         id: z.string().uuid(),
@@ -92,7 +92,7 @@ export const listPasswordRequests = createServerFn({ method: "POST" })
 
 export const rejectPasswordRequest = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ id: z.string().min(1), note: z.string().optional() }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -101,14 +101,14 @@ export const rejectPasswordRequest = createServerFn({ method: "POST" })
 
 export const getMemberPhoto = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => z.object({ id: z.string().min(1) }).parse(input))
+  .validator((input: unknown) => z.object({ id: z.string().min(1) }).parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ data_url: string | null }>("/members/photo/get", data);
   });
 
 export const uploadMemberPhoto = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ id: z.string().min(1), data_url: z.string().min(20) }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -117,7 +117,7 @@ export const uploadMemberPhoto = createServerFn({ method: "POST" })
 
 export const removeMemberPhoto = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => z.object({ id: z.string().min(1) }).parse(input))
+  .validator((input: unknown) => z.object({ id: z.string().min(1) }).parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ ok: boolean }>("/members/photo/remove", data);
   });

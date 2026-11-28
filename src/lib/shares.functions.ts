@@ -25,7 +25,7 @@ type ShareAccountRow = Record<string, any> & {
 
 export const listShareAccounts = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ search: z.string().optional() }).parse(input ?? {}),
   )
   .handler(async ({ data, context }) => {
@@ -37,7 +37,7 @@ export const listShareAccounts = createServerFn({ method: "POST" })
 
 export const listShareTransactions = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({ memberId: z.string().uuid().optional(), from: z.string().optional(), to: z.string().optional() })
       .parse(input ?? {}),
@@ -48,7 +48,7 @@ export const listShareTransactions = createServerFn({ method: "POST" })
 
 export const listShareCertificates = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ memberId: z.string().uuid().optional(), status: z.string().optional() }).parse(input ?? {}),
   )
   .handler(async ({ data, context }) => {
@@ -57,7 +57,7 @@ export const listShareCertificates = createServerFn({ method: "POST" })
 
 export const recordShareTransaction = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => shareTransactionSchema.parse(input))
+  .validator((input: unknown) => shareTransactionSchema.parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{
       id: string;

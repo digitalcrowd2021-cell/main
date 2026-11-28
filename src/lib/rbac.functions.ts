@@ -10,7 +10,7 @@ export const listRolesAndPermissions = createServerFn({ method: "GET" })
 
 export const toggleRolePermission = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         roleCode: z.string().min(1),
@@ -31,7 +31,7 @@ export const listUsers = createServerFn({ method: "GET" })
 
 export const createStaffUser = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         full_name: z.string().min(2),
@@ -48,7 +48,7 @@ export const createStaffUser = createServerFn({ method: "POST" })
 
 export const resetStaffPassword = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ userId: z.string().min(1), password: z.string().min(8) }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -57,7 +57,7 @@ export const resetStaffPassword = createServerFn({ method: "POST" })
 
 export const setUserRole = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({ userId: z.string().uuid(), roleCode: z.string().min(1), assigned: z.boolean() })
       .parse(input),
@@ -68,7 +68,7 @@ export const setUserRole = createServerFn({ method: "POST" })
 
 export const setUserActive = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ userId: z.string().uuid(), isActive: z.boolean() }).parse(input),
   )
   .handler(async ({ data, context }) => {

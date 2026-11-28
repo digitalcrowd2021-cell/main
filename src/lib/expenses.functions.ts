@@ -61,7 +61,7 @@ export type ExpenseAccount = {
 /** List all recorded expenses with date, account and search filters */
 export const listExpenses = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         from: z.string().optional(),
@@ -93,7 +93,7 @@ export const getExpenseCashBalance = createServerFn({ method: "GET" })
 /** Record a new expense: generates voucher number, checks cash, posts journal, logs audit */
 export const createExpense = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => expenseSchema.parse(input))
+  .validator((input: unknown) => expenseSchema.parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{
       id: string;
@@ -108,7 +108,7 @@ export const createExpense = createServerFn({ method: "POST" })
 /** Reverse an expense entry (authorized staff with reason) */
 export const reverseExpense = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         expense_id: z.string().uuid(),

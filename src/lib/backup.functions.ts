@@ -33,7 +33,7 @@ export const listBackups = createServerFn({ method: "GET" })
 /** Toggle or configure automatic backup settings */
 export const toggleAutoBackup = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         enabled: z.boolean().optional(),
@@ -56,7 +56,7 @@ export const createBackup = createServerFn({ method: "POST" })
 /** Delete a saved database backup */
 export const deleteBackup = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ filename: z.string().min(1) }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -66,7 +66,7 @@ export const deleteBackup = createServerFn({ method: "POST" })
 /** Restore database from a backup file or SQL content (Super Admin only, confirm="RESTORE") */
 export const restoreBackup = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         filename: z.string().optional(),

@@ -284,7 +284,7 @@ router.post(
   '/restore',
   wrap(async (req, res) => {
     const roles = req.access?.roles || req.user?.roles || [];
-    const isSuperAdmin = Array.isArray(roles) && (roles.includes('super_admin') || roles.includes('society_admin'));
+    const isSuperAdmin = Array.isArray(roles) && roles.includes('super_admin');
     if (!isSuperAdmin) {
       throw forbidden('Super Admin privileges are strictly required to restore the database.');
     }
@@ -295,19 +295,17 @@ router.post(
     }
 
     const filename = req.body?.filename?.trim();
-    const sql = req.body?.sql?.trim();
-
-    if (!filename && !sql) {
-      throw badRequest('Please provide either a backup filename or SQL content to restore.');
+    if (!filename) {
+      throw badRequest('Please select a verified server backup filename to restore.');
     }
 
-    if (filename && !isValidBackupFilename(filename)) {
+    if (!isValidBackupFilename(filename)) {
       throw badRequest('Invalid backup filename');
     }
 
     const result = await restoreDatabaseBackup({
       filename,
-      sqlContent: sql,
+      sqlContent: undefined,
       user: req.user,
       ip: clientIp(req),
     });

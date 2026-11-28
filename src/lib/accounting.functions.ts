@@ -19,14 +19,14 @@ export const listAccountHeads = createServerFn({ method: "GET" })
 
 export const saveAccountHead = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ id: z.string().uuid().optional(), values: accountHeadSchema }).parse(input),
   )
   .handler(async ({ data, context }) => context.api.post("/accounting/account-heads/save", data));
 
 export const listJournalEntries = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         from: z.string().optional(),
@@ -40,12 +40,12 @@ export const listJournalEntries = createServerFn({ method: "POST" })
 
 export const getTrialBalance = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => z.object({ from: z.string(), to: z.string() }).parse(input))
+  .validator((input: unknown) => z.object({ from: z.string(), to: z.string() }).parse(input))
   .handler(async ({ data, context }) => context.api.post("/accounting/trial-balance", data));
 
 export const getCashBankBook = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ book: z.enum(["cash", "bank"]), from: z.string(), to: z.string() }).parse(input),
   )
   .handler(async ({ data, context }) => context.api.post("/accounting/cash-bank-book", data));

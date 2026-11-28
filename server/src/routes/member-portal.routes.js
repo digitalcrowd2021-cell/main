@@ -22,24 +22,25 @@ const maskTail = (value, keep = 4) => {
 router.get(
   '/me',
   wrap(async (req, res) => {
-    const member = await queryOne(
-      `SELECT id, member_number, full_name, guardian_name, date_of_birth, gender, mobile, email, address,
-              city, district, state, pincode, occupation, status, joined_date, must_change_password, photo_url
-         FROM members WHERE id = ?`,
-      [req.member.id],
-    );
-    const kyc = await queryOne(
-      'SELECT aadhaar_number, pan_number, kyc_status, verified_at FROM member_kyc WHERE member_id = ?',
-      [req.member.id],
-    );
-    const nominees = await query(
-      'SELECT full_name, relationship, mobile, share_percent FROM member_nominees WHERE member_id = ? ORDER BY created_at',
-      [req.member.id],
-    );
-
-    const society = await queryOne(
-      'SELECT name, registration_number, address, city, district, state, pincode FROM societies LIMIT 1',
-    );
+    const [member, kyc, nominees, society] = await Promise.all([
+      queryOne(
+        `SELECT id, member_number, full_name, guardian_name, date_of_birth, gender, mobile, email, address,
+                city, district, state, pincode, occupation, status, joined_date, must_change_password, photo_url
+           FROM members WHERE id = ?`,
+        [req.member.id],
+      ),
+      queryOne(
+        'SELECT aadhaar_number, pan_number, kyc_status, verified_at FROM member_kyc WHERE member_id = ?',
+        [req.member.id],
+      ),
+      query(
+        'SELECT full_name, relationship, mobile, share_percent FROM member_nominees WHERE member_id = ? ORDER BY created_at',
+        [req.member.id],
+      ),
+      queryOne(
+        'SELECT name, registration_number, address, city, district, state, pincode FROM societies LIMIT 1',
+      ),
+    ]);
 
     res.json({
       member: { ...member, photo_data_url: await readMemberPhoto(member?.photo_url) },

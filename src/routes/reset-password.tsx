@@ -54,7 +54,9 @@ function ResetPassword() {
     <div className="flex min-h-screen items-center justify-center p-6">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Set a new password</CardTitle>
+          <CardTitle>
+            <h1 className="text-inherit font-inherit">Set a new password</h1>
+          </CardTitle>
           <CardDescription>Choose a strong password of at least 8 characters.</CardDescription>
         </CardHeader>
         <CardContent>

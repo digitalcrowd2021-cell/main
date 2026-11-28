@@ -29,6 +29,7 @@ export const Route = createFileRoute("/privacy-policy")({
           "Privacy Policy for the Unity Mutually Aided Thrift & Credit Co-operative Society Ltd member application.",
       },
     ],
+    links: [{ rel: "canonical", href: "https://unitycredit.in/privacy-policy" }],
   }),
   component: PrivacyPolicy,
 });

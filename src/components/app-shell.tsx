@@ -150,8 +150,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="grid size-9 place-items-center rounded-md  text-sm font-bold text-sidebar-primary-foreground">
             <div className="flex size-9 items-center justify-center rounded-md overflow-hidden">
   <img
-    src="../../public/Cslogo.jpeg"
+    src="/Cslogo.webp"
     alt="Logo"
+    width={28}
+    height={28}
+    decoding="async"
     className="size-7 object-contain"
   />
 </div>

@@ -37,6 +37,7 @@ export const Route = createFileRoute("/member/login")({
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
+    links: [{ rel: "canonical", href: "https://unitycredit.in/member/login" }],
   }),
   component: MemberLogin,
 });
@@ -45,28 +46,28 @@ const MEMBER_ADS = [
   {
     id: "ad-safe-1",
     title: "100% Safe & Secure Cooperative Society",
-    image: "/ads/unity-banner-safe-1.jpg",
+    image: "/ads/unity-banner-safe-1.webp",
     alt: "100% Safe & Secure Cooperative Society",
     badge: "100% Safe & Secure",
   },
   {
     id: "ad-safe-2",
     title: "Every Saving Builds Your Future Building Wealth Through Unity",
-    image: "/ads/unity-banner-safe-2.jpg",
+    image: "/ads/unity-banner-safe-2.webp",
     alt: "Maximum Safety and High Returns on Deposits",
     badge: "",
   },
   {
     id: "ad-safe-3",
     title: "Trusted Member Loans with Fast Disbursal",
-    image: "/ads/unity-banner-safe-3.jpg",
+    image: "/ads/unity-banner-safe-3.webp",
     alt: "Trusted Loans and Fast Disbursal",
     badge: "Zero Hidden Charges",
   },
   {
     id: "ad-safe-4",
     title: "24/7 Secure & Encrypted Member Portal",
-    image: "/ads/unity-banner-safe-4.jpg",
+    image: "/ads/unity-banner-safe-4.webp",
     alt: "24/7 Secure Member Portal and Passbook",
     badge: "Encrypted & Protected",
   },
@@ -121,12 +122,13 @@ function MemberLogin() {
         <div className="text-center">
           <div className="mx-auto grid size-12 sm:size-14 place-items-center rounded-2xl bg-white p-1.5 shadow-xs border border-border/60">
             <img
-              src="/Cslogo.jpeg"
+              src="/Cslogo.webp"
               alt="Logo"
               width={56}
               height={56}
               loading="eager"
               decoding="async"
+              fetchPriority="high"
               className="size-full object-contain"
             />
           </div>

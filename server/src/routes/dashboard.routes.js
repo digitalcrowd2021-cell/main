@@ -9,50 +9,68 @@ router.get(
   '/',
   requirePermission('dashboard', 'view'),
   wrap(async (_req, res) => {
-    const members = await query(
-      `SELECT id, status, created_at, joined_date FROM members WHERE deleted_at IS NULL`,
-    );
-    const kyc = await query(`SELECT member_id, kyc_status FROM member_kyc`);
-    const recentActivity = await query(
-      `SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 8`,
-    );
-    const loanAgg = await queryOne(
-      `SELECT
-         COUNT(*) AS totalLoans,
-         SUM(CASE WHEN la.status IN ('approved', 'partially_disbursed', 'disbursed', 'closed') THEN 1 ELSE 0 END) AS approvedLoans,
-         SUM(CASE WHEN la.status = 'partially_disbursed' THEN 1 ELSE 0 END) AS partiallyDisbursedLoans,
-         SUM(CASE WHEN la.status = 'disbursed' THEN 1 ELSE 0 END) AS disbursedLoans,
-         COALESCE(SUM(la.requested_amount), 0) AS requestedAmount,
-         COALESCE(SUM(la.approved_amount), 0) AS approvedAmount,
-         COALESCE(SUM(COALESCE(ld_agg.completed_total, 0)), 0) AS disbursedAmount,
-         COALESCE(SUM(CASE WHEN la.approved_amount IS NOT NULL THEN GREATEST(0, la.approved_amount - COALESCE(ld_agg.completed_total, 0)) ELSE 0 END), 0) AS remainingDisbursementAmount
-       FROM loan_applications la
-       LEFT JOIN (
-         SELECT application_id, SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS completed_total
-           FROM loan_disbursements
-          GROUP BY application_id
-       ) ld_agg ON ld_agg.application_id = la.id`,
-    );
-
     const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthStartStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+    const windowStartStr = `${twelveMonthsAgo.getFullYear()}-${String(twelveMonthsAgo.getMonth() + 1).padStart(2, '0')}-01`;
+
+    const [statusRows, growthRows, baselineRow, kycRow, recentActivity, loanAgg] = await Promise.all([
+      query(
+        `SELECT status,
+                COUNT(*) AS c,
+                SUM(CASE WHEN COALESCE(joined_date, DATE(created_at)) >= ? THEN 1 ELSE 0 END) AS new_this_month
+           FROM members
+          WHERE deleted_at IS NULL
+          GROUP BY status`,
+        [monthStartStr],
+      ),
+      query(
+        `SELECT DATE_FORMAT(COALESCE(joined_date, DATE(created_at)), '%Y-%m') AS ym,
+                COUNT(*) AS c
+           FROM members
+          WHERE deleted_at IS NULL
+            AND COALESCE(joined_date, DATE(created_at)) >= ?
+          GROUP BY ym`,
+        [windowStartStr],
+      ),
+      queryOne(
+        `SELECT COUNT(*) AS c
+           FROM members
+          WHERE deleted_at IS NULL
+            AND COALESCE(joined_date, DATE(created_at)) < ?`,
+        [windowStartStr],
+      ),
+      queryOne(`SELECT COUNT(*) AS c FROM member_kyc WHERE kyc_status = 'verified'`),
+      query(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 8`),
+      queryOne(
+        `SELECT
+           COUNT(*) AS totalLoans,
+           SUM(CASE WHEN la.status IN ('approved', 'partially_disbursed', 'disbursed', 'closed') THEN 1 ELSE 0 END) AS approvedLoans,
+           SUM(CASE WHEN la.status = 'partially_disbursed' THEN 1 ELSE 0 END) AS partiallyDisbursedLoans,
+           SUM(CASE WHEN la.status = 'disbursed' THEN 1 ELSE 0 END) AS disbursedLoans,
+           COALESCE(SUM(la.requested_amount), 0) AS requestedAmount,
+           COALESCE(SUM(la.approved_amount), 0) AS approvedAmount,
+           COALESCE(SUM(COALESCE(ld_agg.completed_total, 0)), 0) AS disbursedAmount,
+           COALESCE(SUM(CASE WHEN la.approved_amount IS NOT NULL THEN GREATEST(0, la.approved_amount - COALESCE(ld_agg.completed_total, 0)) ELSE 0 END), 0) AS remainingDisbursementAmount
+         FROM loan_applications la
+         LEFT JOIN (
+           SELECT application_id, SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS completed_total
+             FROM loan_disbursements
+            GROUP BY application_id
+         ) ld_agg ON ld_agg.application_id = la.id`,
+      ),
+    ]);
 
     const byMonth = new Map();
     for (let i = 11; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       byMonth.set(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, 0);
     }
-    for (const m of members) {
-      const d = new Date(m.joined_date ?? m.created_at);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      if (byMonth.has(key)) byMonth.set(key, (byMonth.get(key) ?? 0) + 1);
+    for (const r of growthRows) {
+      if (byMonth.has(r.ym)) byMonth.set(r.ym, Number(r.c ?? 0));
     }
 
-    let running = members.filter((m) => {
-      const d = new Date(m.joined_date ?? m.created_at);
-      return d < new Date(now.getFullYear(), now.getMonth() - 11, 1);
-    }).length;
-
+    let running = Number(baselineRow?.c ?? 0);
     const growth = Array.from(byMonth.entries()).map(([key, joined]) => {
       running += joined;
       const [y, mm] = key.split('-');
@@ -63,22 +81,27 @@ router.get(
       };
     });
 
-    const statusCounts = members.reduce((acc, m) => {
-      acc[m.status] = (acc[m.status] ?? 0) + 1;
-      return acc;
-    }, {});
+    const statusCounts = {};
+    let totalMembers = 0;
+    let newThisMonth = 0;
+    for (const r of statusRows) {
+      const cnt = Number(r.c ?? 0);
+      statusCounts[r.status] = cnt;
+      totalMembers += cnt;
+      newThisMonth += Number(r.new_this_month ?? 0);
+    }
 
-    const kycVerified = kyc.filter((k) => k.kyc_status === 'verified').length;
+    const kycVerified = Number(kycRow?.c ?? 0);
 
     res.json({
       stats: {
-        totalMembers: members.length,
+        totalMembers,
         activeMembers: statusCounts['active'] ?? 0,
         inactiveMembers: (statusCounts['inactive'] ?? 0) + (statusCounts['suspended'] ?? 0),
         closedMembers: (statusCounts['closed'] ?? 0) + (statusCounts['deceased'] ?? 0),
-        newThisMonth: members.filter((m) => new Date(m.joined_date ?? m.created_at) >= monthStart).length,
+        newThisMonth,
         kycVerified,
-        kycPending: members.length - kycVerified,
+        kycPending: totalMembers - kycVerified,
       },
       statusCounts,
       growth,

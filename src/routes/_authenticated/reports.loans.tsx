@@ -1,14 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { motion } from "framer-motion";
 import { ArrowLeft, Banknote, FileStack, Percent, TriangleAlert, Users } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { getLoanReport } from "@/lib/reports.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { ReportFilters, periodLabel, usePeriod } from "@/components/report-filters";
 import { ExportActions } from "@/components/export-actions";
-import { FadeIn, Stagger, StatCard, fadeUp } from "@/components/motion";
+import { FadeIn, Stagger, StatCard } from "@/components/motion";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
@@ -226,7 +225,7 @@ export function LoanReports({ exportModule = "reports" }: { exportModule?: strin
               </thead>
               <tbody>
                 {overdue.map((r, i) => (
-                  <motion.tr key={r.id} variants={fadeUp} initial="hidden" animate="show" transition={{ delay: Math.min(i * 0.015, 0.3) }} className="border-t hover:bg-muted/40">
+                  <tr key={r.id} style={{ animationDelay: `${Math.min(i * 0.015, 0.3)}s` }} className="uc-fade-up border-t hover:bg-muted/40">
                     <td className="p-3 font-medium">{r.loan_applications?.application_number}</td>
                     <td className="p-3">{r.loan_applications?.members?.full_name}<div className="text-xs text-muted-foreground">{r.loan_applications?.members?.member_number}</div></td>
                     <td className="p-3">#{r.installment_no}</td>
@@ -235,7 +234,7 @@ export function LoanReports({ exportModule = "reports" }: { exportModule?: strin
                     <td className="p-3 text-right tabular-nums">{formatCurrency(r.paid_amount)}</td>
                     <td className="p-3 text-right font-medium text-destructive tabular-nums">{formatCurrency(r.overdue_amount)}</td>
                     <td className="p-3 text-right tabular-nums">{formatNumber(r.days_overdue)}</td>
-                  </motion.tr>
+                  </tr>
                 ))}
                 {overdue.length === 0 && <tr><td colSpan={8} className="p-10 text-center text-muted-foreground">No overdue installments as of {formatDate(period.to)}.</td></tr>}
               </tbody>

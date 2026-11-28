@@ -1,21 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { motion, type Variants } from "framer-motion";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
-const easeOut = [0.16, 1, 0.3, 1] as const;
+export const fadeUp = {};
+export const stagger = {};
 
-export const fadeUp: Variants = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.4, ease: easeOut } },
-};
-
-export const stagger: Variants = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.06, delayChildren: 0.04 } },
-};
-
-/** Fades and rises content into view once. */
+/** Fades and rises content into view once using lightweight CSS animation. */
 export function FadeIn({
   children,
   className,
@@ -26,32 +16,22 @@ export function FadeIn({
   delay?: number;
 }) {
   return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: easeOut, delay }}
+    <div
+      className={cn("uc-fade-up", className)}
+      style={delay ? { animationDelay: `${delay}s` } : undefined}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }
 
 /** Staggers direct children (wrap each in <StaggerItem>). */
 export function Stagger({ children, className }: { children: React.ReactNode; className?: string }) {
-  return (
-    <motion.div className={className} variants={stagger} initial="hidden" animate="show">
-      {children}
-    </motion.div>
-  );
+  return <div className={cn("uc-stagger", className)}>{children}</div>;
 }
 
 export function StaggerItem({ children, className }: { children: React.ReactNode; className?: string }) {
-  return (
-    <motion.div variants={fadeUp} className={className}>
-      {children}
-    </motion.div>
-  );
+  return <div className={cn("uc-fade-up", className)}>{children}</div>;
 }
 
 /** Animates a number from its previous value to the next one. */
@@ -79,7 +59,6 @@ export function useCountUp(value: number, duration = 700) {
 
   return display;
 }
-
 
 export type StatTone = "default" | "primary" | "success" | "warning" | "danger";
 
@@ -109,7 +88,7 @@ export function StatCard({
 }) {
   const animated = useCountUp(value);
   return (
-    <motion.div variants={fadeUp} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
+    <div className="uc-fade-up transition-transform duration-200 hover:-translate-y-[3px]">
       <Card className={cn("h-full transition-shadow hover:shadow-md", toneClass[tone])}>
         <CardContent className="flex items-start gap-3 p-4">
           {Icon && (
@@ -124,6 +103,6 @@ export function StatCard({
           </div>
         </CardContent>
       </Card>
-    </motion.div>
+    </div>
   );
 }

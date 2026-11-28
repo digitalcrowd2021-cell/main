@@ -6,7 +6,7 @@ import { forbidden, unauthorized } from './http.js';
 const MEMBER_TOKEN_TYPE = 'member';
 
 export function signMemberToken(member) {
-  return jwt.sign({ sub: member.id, typ: MEMBER_TOKEN_TYPE, mobile: member.mobile }, config.jwt.secret, {
+  return jwt.sign({ sub: member.id, typ: MEMBER_TOKEN_TYPE, mobile: member.mobile }, config.jwt.memberSecret, {
     expiresIn: config.jwt.expiresIn,
   });
 }
@@ -20,7 +20,7 @@ export async function requireMemberAuth(req, _res, next) {
 
     let payload;
     try {
-      payload = jwt.verify(token, config.jwt.secret);
+      payload = jwt.verify(token, config.jwt.memberSecret);
     } catch {
       throw unauthorized('Session expired, please sign in again');
     }

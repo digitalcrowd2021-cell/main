@@ -74,8 +74,11 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
 
           <div className="grid size-15 shrink-0 place-items-center rounded-md  text-sm font-bold text-primary-foreground">
             <img
-    src="../../public/Cslogo.jpeg"
+    src="/Cslogo.webp"
     alt="Logo"
+    width={36}
+    height={36}
+    decoding="async"
     className="size-9 object-contain "
   />                                            
           </div>

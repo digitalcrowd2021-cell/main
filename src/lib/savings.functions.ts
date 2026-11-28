@@ -25,7 +25,7 @@ export type SavingsTxnValues = z.input<typeof savingsTxnSchema>;
 
 export const listSavingsAccounts = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ search: z.string().optional(), status: z.string().optional() }).parse(input ?? {}),
   )
   .handler(async ({ data, context }) => {
@@ -34,7 +34,7 @@ export const listSavingsAccounts = createServerFn({ method: "POST" })
 
 export const getSavingsStatement = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({ accountId: z.string().uuid(), from: z.string().optional(), to: z.string().optional() })
       .parse(input),
@@ -48,14 +48,14 @@ export const CREDIT_TYPES = ["deposit", "interest", "transfer_in", "reversal_cre
 
 export const openSavingsAccount = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => openSavingsSchema.parse(input))
+  .validator((input: unknown) => openSavingsSchema.parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ id: string; account_number: string }>("/savings/open", data);
   });
 
 export const postSavingsTransaction = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => savingsTxnSchema.parse(input))
+  .validator((input: unknown) => savingsTxnSchema.parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ id: string; txn_number: string; receipt_number: string; balance: number }>(
       "/savings/transaction",

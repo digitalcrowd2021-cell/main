@@ -18,7 +18,7 @@ export type LedgerRow = {
  */
 export const getMemberLedger = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ memberId: z.string().uuid(), from: z.string(), to: z.string() }).parse(input),
   )
   .handler(async ({ data, context }) => context.api.post("/ledger/member", data));

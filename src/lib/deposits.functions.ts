@@ -8,7 +8,7 @@ export const listDepositProducts = createServerFn({ method: "GET" })
 
 export const saveDepositProduct = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         id: z.string().uuid().optional(),
@@ -32,7 +32,7 @@ export const saveDepositProduct = createServerFn({ method: "POST" })
 
 export const listDepositAccounts = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         type: z.enum(["all", "daily", "fixed", "recurring"]).default("all"),
@@ -45,14 +45,14 @@ export const listDepositAccounts = createServerFn({ method: "POST" })
 
 export const getDepositStatement = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ accountId: z.string().uuid(), from: z.string().optional(), to: z.string().optional() }).parse(input),
   )
   .handler(async ({ data, context }) => context.api.post("/deposits/accounts/statement", data));
 
 export const openDepositAccount = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         member_id: z.string().uuid(),
@@ -76,7 +76,7 @@ export const openDepositAccount = createServerFn({ method: "POST" })
 
 export const postDepositTransaction = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         deposit_account_id: z.string().uuid(),
@@ -99,7 +99,7 @@ export const postDepositTransaction = createServerFn({ method: "POST" })
 
 export const reverseDepositTransaction = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         transaction_id: z.string().uuid(),

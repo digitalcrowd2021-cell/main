@@ -13,7 +13,7 @@ export type ReversalValues = z.input<typeof reversalSchema>;
 /** Authorized reversal of a savings transaction — contra entry, contra voucher, audit log. */
 export const reverseSavingsTransaction = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => reversalSchema.parse(input))
+  .validator((input: unknown) => reversalSchema.parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ id: string; txn_number: string; receipt_number: string; balance: number }>(
       "/savings/reverse",
@@ -24,7 +24,7 @@ export const reverseSavingsTransaction = createServerFn({ method: "POST" })
 /** Authorized reversal of a share transaction — restores holding, cancels certificates. */
 export const reverseShareTransaction = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => reversalSchema.parse(input))
+  .validator((input: unknown) => reversalSchema.parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ id: string; txn_number: string; balance_shares: number }>("/shares/reverse", data);
   });
@@ -32,7 +32,7 @@ export const reverseShareTransaction = createServerFn({ method: "POST" })
 /** Authorized reversal of a fixed/recurring/daily deposit transaction. */
 export const reverseDepositTransaction = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => reversalSchema.parse(input))
+  .validator((input: unknown) => reversalSchema.parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ id: string; txn_number: string; receipt_number: string; balance: number }>(
       "/deposits/reverse",
@@ -56,7 +56,7 @@ type CorrectionRow = {
 /** Every correction made across savings, share capital, deposits and loan repayments, newest first. */
 export const listCorrections = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ from: z.string().optional(), to: z.string().optional() }).parse(input ?? {}),
   )
   .handler(async ({ data, context }) => {

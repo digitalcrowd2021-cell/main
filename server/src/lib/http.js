@@ -31,8 +31,12 @@ export function errorHandler(err, req, res, _next) {
   if (status >= 500) {
     console.error(`[api] ${req.method} ${req.originalUrl} ->`, err);
   }
+  const message =
+    status >= 500 && process.env.NODE_ENV === 'production'
+      ? 'Unexpected server error'
+      : err.message || 'Unexpected server error';
   res.status(status).json({
-    error: err.message || 'Unexpected server error',
-    ...(err.details ? { details: err.details } : {}),
+    error: message,
+    ...(status < 500 && err.details ? { details: err.details } : {}),
   });
 }

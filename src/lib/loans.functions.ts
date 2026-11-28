@@ -50,33 +50,33 @@ export const listLoanProducts = createServerFn({ method: "GET" })
 
 export const saveLoanProduct = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ id: z.string().uuid().optional(), values: loanProductSchema }).parse(input),
   )
   .handler(async ({ data, context }) => context.api.post("/loans/products/save", data));
 
 export const listLoanApplications = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ status: z.string().optional(), search: z.string().optional() }).parse(input ?? {}),
   )
   .handler(async ({ data, context }) => context.api.post("/loans/applications/list", data));
 
 export const getLoanApplication = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
+  .validator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => context.api.post("/loans/applications/get", data));
 
 export const createLoanApplication = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => loanApplicationSchema.parse(input))
+  .validator((input: unknown) => loanApplicationSchema.parse(input))
   .handler(async ({ data, context }) =>
     context.api.post<{ id: string; application_number: string }>("/loans/applications/create", data),
   );
 
 export const decideLoanApplication = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         application_id: z.string().uuid(),
@@ -91,7 +91,7 @@ export const decideLoanApplication = createServerFn({ method: "POST" })
 
 export const disburseLoan = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         application_id: z.string().uuid(),
@@ -112,7 +112,7 @@ export const disburseLoan = createServerFn({ method: "POST" })
 
 export const resolveLoanDisbursement = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         disbursement_id: z.string().uuid(),
@@ -128,7 +128,7 @@ export const resolveLoanDisbursement = createServerFn({ method: "POST" })
 
 export const recordLoanRepayment = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         application_id: z.string().uuid(),
@@ -151,12 +151,12 @@ export const recordLoanRepayment = createServerFn({ method: "POST" })
 
 export const listLoanRepayments = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) => z.object({ application_id: z.string().uuid().optional() }).parse(input ?? {}))
+  .validator((input: unknown) => z.object({ application_id: z.string().uuid().optional() }).parse(input ?? {}))
   .handler(async ({ data, context }) => context.api.post("/loans/repayments/list", data));
 
 export const toggleLoanDocument = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ id: z.string().uuid(), is_received: z.boolean() }).parse(input),
   )
   .handler(async ({ data, context }) => context.api.post("/loans/documents/toggle", data));

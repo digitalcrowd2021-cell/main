@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import compression from 'compression';
+import helmet from 'helmet';
 import { config } from './config.js';
 import { assertDatabaseReachable } from './db.js';
 import { errorHandler, wrap } from './lib/http.js';
@@ -32,9 +34,18 @@ import { initializeBackupScheduler } from './services/backup.service.js';
 
 const app = express();
 
+app.disable('x-powered-by');
+app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(compression());
 app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : true, credentials: false }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
+app.use('/api', (req, res, next) => {
+  if (req.path !== '/health') {
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
+  next();
+});
 
 app.get(
   '/api/health',

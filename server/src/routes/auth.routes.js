@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { query, queryOne, execute, transaction } from '../db.js';
@@ -8,6 +9,14 @@ import { clientIp, newId, parseJson } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
 const router = Router();
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many authentication attempts. Please try again later.' },
+});
 
 const credentials = z.object({
   email: z.string().email(),
@@ -37,6 +46,7 @@ const publicUser = (user) => ({
 
 router.post(
   '/login',
+  authLimiter,
   wrap(async (req, res) => {
     const data = parse(credentials, req.body);
     const { maxFailedLogins, lockoutMinutes } = await securitySettings();

@@ -25,6 +25,7 @@ export const Route = createFileRoute("/contact")({
           "Get in touch with Unity Mutually Aided Thrift & Credit Co-operative Society Ltd. Find our contact details, location, and office hours.",
       },
     ],
+    links: [{ rel: "canonical", href: "https://unitycredit.in/contact" }],
   }),
   component: ContactPage,
 });

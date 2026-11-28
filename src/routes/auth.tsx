@@ -29,6 +29,7 @@ export const Route = createFileRoute("/auth")({
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
+    links: [{ rel: "canonical", href: "https://unitycredit.in/auth" }],
   }),
   component: AuthPage,
 });
@@ -80,8 +81,11 @@ function AuthPage() {
         <Link to="/" className="flex items-center gap-3">
           <div className="grid size-9 place-items-center rounded-md overflow-hidden">
   <img
-    src="../../public/Cslogo.jpeg"
+    src="/Cslogo.webp"
     alt="Logo"
+    width={28}
+    height={28}
+    decoding="async"
     className="size-7 object-contain"
   />
 </div>  
@@ -104,7 +108,9 @@ function AuthPage() {
       <div className="flex items-center justify-center p-6">
         <Card className="w-full max-w-md">
           <CardHeader>
-            <CardTitle>{mode === "signin" ? "Staff sign in" : "Create the first account"}</CardTitle>
+            <CardTitle>
+              <h1 className="text-inherit font-inherit">{mode === "signin" ? "Staff sign in" : "Create the first account"}</h1>
+            </CardTitle>
             <CardDescription>
               {mode === "signin"
                 ? "Use your society email and password."

@@ -4,7 +4,7 @@ import { z } from "zod";
 
 export const listAuditLogs = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         search: z.string().optional(),
@@ -23,7 +23,7 @@ export const listAuditLogs = createServerFn({ method: "POST" })
 
 export const logClientAudit = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         action: z.string().min(1),

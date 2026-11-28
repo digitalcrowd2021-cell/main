@@ -61,7 +61,34 @@ export default {
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(request, response);
+      const normalized = await normalizeCatastrophicSsrResponse(request, response);
+      const pathname = new URL(request.url).pathname;
+
+      const headers = new Headers(normalized.headers);
+      if (!headers.has("x-frame-options")) headers.set("X-Frame-Options", "SAMEORIGIN");
+      if (!headers.has("x-content-type-options")) headers.set("X-Content-Type-Options", "nosniff");
+      if (!headers.has("referrer-policy")) headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+      if (!headers.has("permissions-policy")) headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+
+      if (normalized.status === 200 && !headers.has("cache-control")) {
+        if (pathname.startsWith("/assets/")) {
+          headers.set("Cache-Control", "public, max-age=31536000, immutable");
+        } else if (
+          pathname.startsWith("/ads/") ||
+          pathname.endsWith(".webp") ||
+          pathname.endsWith(".jpeg") ||
+          pathname.endsWith(".jpg") ||
+          pathname.endsWith(".png") ||
+          pathname === "/favicon.ico"
+        ) {
+          headers.set("Cache-Control", "public, max-age=604800, stale-while-revalidate=86400");
+        }
+      }
+      return new Response(normalized.body, {
+        status: normalized.status,
+        statusText: normalized.statusText,
+        headers,
+      });
     } catch (error) {
       const diagnostic = await makeRequestDiagnostic(request, "ssr");
       const line = logServerDiagnostic("error", diagnostic, {

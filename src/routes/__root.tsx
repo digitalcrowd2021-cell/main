@@ -11,7 +11,6 @@ import { useEffect, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { onAuthTokenChange } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { DiagnosticsPanel } from "@/components/diagnostics-panel";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -38,19 +37,20 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   console.error(error);
   const router = useRouter();
+  const errObj = error instanceof Error ? error : new Error(String(error ?? "Unknown error"));
   useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
+    reportLovableError(errObj, { boundary: "tanstack_root_error_component" });
+  }, [errObj]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">This page didn't load</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          {error.message || "Something went wrong. You can try refreshing or head back home."}
+          {errObj.message || "Something went wrong. You can try refreshing or head back home."}
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <Button
@@ -65,9 +65,9 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
             <a href="/">Go home</a>
           </Button>
         </div>
-        {import.meta.env.DEV && error.stack && (
+        {import.meta.env.DEV && errObj.stack && (
           <pre className="mt-6 max-h-72 overflow-auto rounded-lg border bg-muted p-3 text-left text-xs text-muted-foreground">
-            {error.stack}
+            {errObj.stack}
           </pre>
         )}
       </div>

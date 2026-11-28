@@ -49,7 +49,9 @@ function ForgotPassword() {
     <main className="grid min-h-screen place-items-center bg-muted/40 p-6">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Forgot password</CardTitle>
+          <CardTitle>
+            <h1 className="text-inherit font-inherit">Forgot password</h1>
+          </CardTitle>
           <CardDescription>
             Passwords are reset by society staff after they verify your identity — no OTP is sent.
           </CardDescription>

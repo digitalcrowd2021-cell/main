@@ -4,7 +4,7 @@ import { z } from "zod";
 
 export const listCollections = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         from: z.string().optional(),

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { execute, queryOne, transaction } from '../db.js';
 import { parse, wrap, badRequest, forbidden, unauthorized, notFound } from '../lib/http.js';
@@ -12,6 +13,14 @@ import { writeAudit } from '../services/core.js';
  * There is deliberately no OTP endpoint of any kind in this application.
  */
 const router = Router();
+
+const memberAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many attempts. Please try again in a few minutes.' },
+});
 
 const MAX_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
@@ -28,6 +37,7 @@ const publicMember = (m) => ({
 
 router.post(
   '/login',
+  memberAuthLimiter,
   wrap(async (req, res) => {
     const data = parse(
       z.object({
@@ -77,6 +87,7 @@ router.post(
  */
 router.post(
   '/forgot-password',
+  memberAuthLimiter,
   wrap(async (req, res) => {
     const data = parse(
       z.object({
@@ -86,11 +97,16 @@ router.post(
       req.body,
     );
 
+    const genericMessage =
+      'If the mobile number and member number match our records, your request has been sent to the society office.';
+
     const member = await queryOne(
       'SELECT * FROM members WHERE mobile = ? AND member_number = ? AND deleted_at IS NULL LIMIT 1',
       [data.mobile, data.member_number.trim()],
     );
-    if (!member) throw notFound('No member matches that mobile number and member number');
+    if (!member) {
+      return res.json({ ok: true, message: genericMessage });
+    }
 
     await transaction(async (tx) => {
       const open = await tx.queryOne(
@@ -115,8 +131,7 @@ router.post(
 
     res.json({
       ok: true,
-      message:
-        'Your request has been sent to the society office. Staff will verify your details and issue a new password.',
+      message: genericMessage,
     });
   }),
 );

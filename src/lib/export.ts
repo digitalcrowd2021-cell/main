@@ -74,7 +74,10 @@ export function exportToPdf<T>(meta: ReportMeta, columns: ExportColumn<T>[], row
 </body></html>`;
 
   const w = window.open("", "_blank", "width=1024,height=768");
-  if (!w) return;
+  if (!w) {
+    import("sonner").then(({ toast }) => toast.error("Please allow popups in your browser to print or save as PDF."));
+    return;
+  }
   w.document.write(html);
   w.document.close();
 }

@@ -11,7 +11,7 @@ export const getSociety = createServerFn({ method: "GET" })
 
 export const updateSociety = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({ id: z.string().uuid(), values: societySchema }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -20,7 +20,7 @@ export const updateSociety = createServerFn({ method: "POST" })
 
 export const updateNumberingSeries = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z
       .object({
         id: z.string().uuid(),

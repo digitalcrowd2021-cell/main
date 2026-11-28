@@ -61,7 +61,6 @@ function open(title: string, body: string, extraCss = "") {
  * and downloads a crisp multi-page A4 PDF via jsPDF + html2canvas.
  */
 async function downloadHtmlAsPdf(filename: string, title: string, body: string, extraCss = "") {
-  // @ts-ignore html2canvas is loaded at runtime but has no resolvable local type declarations.
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
 
   const pdfCss = `

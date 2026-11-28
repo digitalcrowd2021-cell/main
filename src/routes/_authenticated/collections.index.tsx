@@ -2,13 +2,12 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { motion } from "framer-motion";
 import { Banknote, Landmark, Scale, WalletCards, ArrowLeftRight, Sigma } from "lucide-react";
 import { listCollections } from "@/lib/collections.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { ReportFilters, periodLabel, usePeriod } from "@/components/report-filters";
 import { ExportActions } from "@/components/export-actions";
-import { FadeIn, Stagger, StatCard, fadeUp } from "@/components/motion";
+import { FadeIn, Stagger, StatCard } from "@/components/motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -95,7 +94,7 @@ function CollectionsPage() {
               </thead>
               <tbody>
                 {rows.map((r, i) => (
-                  <motion.tr key={r.id} variants={fadeUp} initial="hidden" animate="show" transition={{ delay: Math.min(i * 0.015, 0.3) }} className="border-t hover:bg-muted/40">
+                  <tr key={r.id} style={{ animationDelay: `${Math.min(i * 0.015, 0.3)}s` }} className="uc-fade-up border-t hover:bg-muted/40">
                     <td className="p-3">{formatDate(r.txn_date)}</td>
                     <td className="p-3 font-medium">{r.receipt_number}</td>
                     <td className="p-3"><Badge variant="outline">{r.module}</Badge></td>
@@ -103,7 +102,7 @@ function CollectionsPage() {
                     <td className="p-3 text-muted-foreground">{r.account}</td>
                     <td className="p-3 capitalize">{r.payment_mode}</td>
                     <td className="p-3 text-right font-medium tabular-nums">{formatCurrency(r.amount)}</td>
-                  </motion.tr>
+                  </tr>
                 ))}
                 {rows.length === 0 && <tr><td colSpan={7} className="p-10 text-center text-muted-foreground"><WalletCards className="mx-auto mb-2 size-7" /> No collections in this range.</td></tr>}
               </tbody>
