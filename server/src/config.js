@@ -35,7 +35,7 @@ export const config = {
   },
   corsOrigins: (
     process.env.CORS_ORIGIN ||
-    'http://localhost:8080,http://localhost:5173,https://unitycredit.in,https://www.unitycredit.in'
+    'http://localhost:8080,http://localhost:5173,https://unitycredit.in,https://www.unitycredit.in,https://unity.digitalcrowdtech.in'
   )
     .split(',')
     .map((o) => o.trim())

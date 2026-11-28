@@ -16,6 +16,7 @@ export default defineConfig({
         "www.unitycredit.in",
         "api.unitycredit.in",
         "apps.unitycredit.in",
+        "unity.digitalcrowdtech.in",
       ],
       proxy: {
         "/api": {
