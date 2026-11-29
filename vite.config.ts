@@ -35,6 +35,12 @@ export default defineConfig({
                 const safeName = chunkInfo.name.replace(/api/gi, "svc");
                 return `assets/${safeName}-[hash].js`;
               },
+              manualChunks: (id) => {
+                if (id.includes("node_modules/jspdf")) return "vendor-jspdf";
+                if (id.includes("node_modules/html2canvas")) return "vendor-html2canvas";
+                if (id.includes("node_modules/recharts")) return "vendor-recharts";
+                return undefined;
+              },
             },
           },
         },

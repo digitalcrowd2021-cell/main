@@ -7,10 +7,11 @@ import {
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
-import { Toaster } from "@/components/ui/sonner";
+import { Suspense, lazy, useEffect, type ReactNode } from "react";
 import { onAuthTokenChange } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+
+const Toaster = lazy(() => import("@/components/ui/sonner").then((m) => ({ default: m.Toaster })));
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -133,7 +134,9 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <Outlet />
-      <Toaster richColors position="top-right" />
+      <Suspense fallback={null}>
+        <Toaster richColors position="top-right" />
+      </Suspense>
       {/* <DiagnosticsPanel /> */}
     </QueryClientProvider>
   );
