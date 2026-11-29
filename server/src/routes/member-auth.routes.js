@@ -138,6 +138,7 @@ router.post(
 
 router.post(
   '/change-password',
+  memberAuthLimiter,
   requireMemberAuth,
   wrap(async (req, res) => {
     const data = parse(

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { query, queryOne } from '../db.js';
 import { parse, wrap } from '../lib/http.js';
@@ -63,15 +64,24 @@ router.post(
   }),
 );
 
+const auditLogLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many audit log requests. Please slow down.' },
+});
+
 router.post(
   '/log',
+  auditLogLimiter,
   wrap(async (req, res) => {
     const data = parse(
       z.object({
-        action: z.string().min(1),
-        module: z.string().min(1),
-        description: z.string().min(1),
-        recordId: z.string().optional(),
+        action: z.string().min(1).max(40),
+        module: z.string().min(1).max(40),
+        description: z.string().min(1).max(500),
+        recordId: z.string().max(64).optional(),
       }),
       req.body,
     );

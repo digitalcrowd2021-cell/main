@@ -101,6 +101,7 @@ router.post(
  */
 router.post(
   '/register',
+  authLimiter,
   wrap(async (req, res) => {
     const data = parse(
       credentials.extend({ full_name: z.string().min(2), password: z.string().min(8) }),
@@ -163,6 +164,7 @@ router.get(
 
 router.post(
   '/change-password',
+  authLimiter,
   requireAuth,
   wrap(async (req, res) => {
     const data = parse(

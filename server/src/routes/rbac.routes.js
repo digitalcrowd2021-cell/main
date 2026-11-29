@@ -1,12 +1,22 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
-import { parse, wrap, badRequest } from '../lib/http.js';
+import { parse, wrap, badRequest, forbidden } from '../lib/http.js';
 import { hashPassword, requirePermission } from '../lib/auth.js';
 import { clientIp, newId } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
 const router = Router();
+
+const isSuperAdmin = (req) => Array.isArray(req.access?.roles) && req.access.roles.includes('super_admin');
+
+async function targetHasSuperAdmin(userId) {
+  const row = await queryOne(
+    `SELECT 1 FROM user_roles WHERE user_id = ? AND role_code = 'super_admin' LIMIT 1`,
+    [userId],
+  );
+  return !!row;
+}
 
 router.get(
   '/roles-permissions',
@@ -110,6 +120,9 @@ router.post(
 
     const role = await queryOne('SELECT code FROM roles WHERE code = ?', [data.role_code]);
     if (!role) throw badRequest('Unknown role');
+    if (data.role_code === 'super_admin' && !isSuperAdmin(req)) {
+      throw forbidden('Only a Super Admin can create a Super Admin account');
+    }
 
     const id = newId();
     const passwordHash = await hashPassword(data.password);
@@ -159,6 +172,9 @@ router.post(
     );
     const user = await queryOne('SELECT id, email FROM users WHERE id = ?', [data.userId]);
     if (!user) throw badRequest('Staff account not found');
+    if ((await targetHasSuperAdmin(data.userId)) && !isSuperAdmin(req)) {
+      throw forbidden('Only a Super Admin can reset a Super Admin password');
+    }
 
     const passwordHash = await hashPassword(data.password);
     await transaction(async (tx) => {
@@ -188,6 +204,9 @@ router.post(
       req.body,
     );
 
+    if (data.roleCode === 'super_admin' && !isSuperAdmin(req)) {
+      throw forbidden('Only a Super Admin can assign or remove the Super Admin role');
+    }
     if (data.userId === req.user.id && data.roleCode === 'super_admin' && !data.assigned) {
       throw badRequest('You cannot remove your own Super Admin role');
     }
@@ -231,6 +250,9 @@ router.post(
   requirePermission('users', 'manage'),
   wrap(async (req, res) => {
     const data = parse(z.object({ userId: z.string().min(1), isActive: z.boolean() }), req.body);
+    if ((await targetHasSuperAdmin(data.userId)) && !isSuperAdmin(req)) {
+      throw forbidden('Only a Super Admin can activate or deactivate a Super Admin account');
+    }
 
     await transaction(async (tx) => {
       await tx.execute('UPDATE users SET is_active = ? WHERE id = ?', [data.isActive ? 1 : 0, data.userId]);
