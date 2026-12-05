@@ -79,11 +79,12 @@ function buildReceiptHtml(receipt: MembershipFeeReceiptPayload, autoPrint = fals
     </div>
 
     <div class="grid">
-      <div class="field"><span class="field-label">Receipt Date</span><span class="field-val">${esc(formatDate(receipt.collection_date))}</span></div>
-      <div class="field"><span class="field-label">Payment Mode</span><span class="field-val">CASH</span></div>
+      <div class="field"><span class="field-label">Payment Date</span><span class="field-val">${esc(formatDate(receipt.collection_date))}</span></div>
+      <div class="field"><span class="field-label">Payment Mode</span><span class="field-val">${esc(receipt.payment_mode || "CASH")}</span></div>
       <div class="field"><span class="field-label">Member Name</span><span class="field-val">${esc(receipt.member_name)}</span></div>
       <div class="field"><span class="field-label">Membership No.</span><span class="field-val">${esc(receipt.member_number)}</span></div>
       <div class="field"><span class="field-label">Contact Number</span><span class="field-val">${esc(receipt.member_mobile || "—")}</span></div>
+      <div class="field"><span class="field-label">Transaction Ref.</span><span class="field-val">${esc(receipt.payment_reference || "—")}</span></div>
       <div class="field"><span class="field-label">Collected By</span><span class="field-val">${esc(receipt.collected_by_name)}</span></div>
     </div>
 
@@ -92,13 +93,15 @@ function buildReceiptHtml(receipt: MembershipFeeReceiptPayload, autoPrint = fals
         <tr>
           <th>Description</th>
           <th>Payment Mode</th>
+          <th>Transaction Ref.</th>
           <th class="num">Amount (₹)</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td>Membership Fee Received</td>
-          <td>CASH</td>
+          <td>${esc(receipt.payment_mode || "CASH")}</td>
+          <td>${esc(receipt.payment_reference || "—")}</td>
           <td class="num">₹100.00</td>
         </tr>
       </tbody>
@@ -192,7 +195,7 @@ export function MembershipFeeReceiptDialog({
     txnNumber: receipt.voucher_number,
     txnDate: receipt.collected_at || receipt.collection_date,
     txnType: "membership_fee",
-    paymentMode: "cash",
+    paymentMode: receipt.payment_mode?.toLowerCase() || "cash",
     amount: 100,
     newBalance: 100,
     accountNumber: "MEMBERSHIP",
@@ -250,12 +253,12 @@ export function MembershipFeeReceiptDialog({
 
             <div className="grid gap-2 sm:grid-cols-2">
               <div className="flex justify-between border-b border-dashed py-1">
-                <span className="text-muted-foreground">Receipt Date</span>
+                <span className="text-muted-foreground">Payment Date</span>
                 <span className="font-medium">{formatDate(receipt.collection_date)}</span>
               </div>
               <div className="flex justify-between border-b border-dashed py-1">
                 <span className="text-muted-foreground">Payment Mode</span>
-                <span className="font-semibold">CASH</span>
+                <span className="font-semibold">{receipt.payment_mode || "CASH"}</span>
               </div>
               <div className="flex justify-between border-b border-dashed py-1">
                 <span className="text-muted-foreground">Member Name</span>
@@ -270,6 +273,10 @@ export function MembershipFeeReceiptDialog({
                 <span className="font-medium">{receipt.member_mobile || "—"}</span>
               </div>
               <div className="flex justify-between border-b border-dashed py-1">
+                <span className="text-muted-foreground">Transaction Reference</span>
+                <span className="font-mono font-medium">{receipt.payment_reference || "—"}</span>
+              </div>
+              <div className="flex justify-between border-b border-dashed py-1 sm:col-span-2">
                 <span className="text-muted-foreground">Collected By</span>
                 <span className="font-medium">{receipt.collected_by_name}</span>
               </div>

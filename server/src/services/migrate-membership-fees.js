@@ -1,4 +1,4 @@
-import { execute, query } from '../db.js';
+import { execute, query, queryOne } from '../db.js';
 
 export async function migrateMembershipFees() {
   console.log('[migrate] checking membership fees schema & seeds...');
@@ -13,6 +13,7 @@ export async function migrateMembershipFees() {
       payment_status        VARCHAR(20)     NOT NULL DEFAULT 'pending',
       active_member_id      CHAR(36)        GENERATED ALWAYS AS (IF(payment_status IN ('pending', 'paid'), member_id, NULL)) VIRTUAL,
       receipt_number        VARCHAR(50)     DEFAULT NULL,
+      payment_reference     VARCHAR(120)    DEFAULT NULL,
       idempotency_key       VARCHAR(120)    DEFAULT NULL,
       collected_by          CHAR(36)        DEFAULT NULL,
       collected_at          DATETIME(6)     DEFAULT NULL,
@@ -32,6 +33,7 @@ export async function migrateMembershipFees() {
       PRIMARY KEY (id),
       UNIQUE KEY uq_membership_fees_active_member (active_member_id),
       UNIQUE KEY uq_membership_fees_receipt (society_id, receipt_number),
+      UNIQUE KEY uq_membership_fees_reference (society_id, payment_reference),
       UNIQUE KEY uq_membership_fees_idempotency (idempotency_key),
       KEY ix_membership_fees_society (society_id),
       KEY ix_membership_fees_member (member_id),
@@ -47,6 +49,26 @@ export async function migrateMembershipFees() {
       CONSTRAINT fk_mf_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  // Add payment_reference column & unique index if upgrading from an earlier schema
+  const refCol = await queryOne(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'membership_fees' AND COLUMN_NAME = 'payment_reference'`,
+  );
+  if (!refCol) {
+    await execute(
+      `ALTER TABLE membership_fees ADD COLUMN payment_reference VARCHAR(120) DEFAULT NULL AFTER receipt_number`,
+    );
+  }
+  const refIdx = await queryOne(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'membership_fees' AND INDEX_NAME = 'uq_membership_fees_reference'`,
+  );
+  if (!refIdx) {
+    await execute(
+      `ALTER TABLE membership_fees ADD UNIQUE KEY uq_membership_fees_reference (society_id, payment_reference)`,
+    );
+  }
 
   // Ensure "Membership Fee" income account head exists without creating duplicates
   await execute(`

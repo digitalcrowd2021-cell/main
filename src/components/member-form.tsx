@@ -44,6 +44,13 @@ function Field({ label, children, error }: { label: string; children: React.Reac
   );
 }
 
+export type MembershipFeeFormMeta = {
+  paymentMode: "cash" | "upi" | "bank";
+  collectionDate: string;
+  paymentReference: string;
+  remarks: string;
+};
+
 export function MemberForm({
   initial,
   submitLabel,
@@ -53,7 +60,7 @@ export function MemberForm({
 }: {
   initial: MemberFormValues;
   submitLabel: string;
-  onSubmit: (values: MemberFormValues) => void | Promise<void>;
+  onSubmit: (values: MemberFormValues, feeMeta?: MembershipFeeFormMeta) => void | Promise<void>;
   busy?: boolean;
   /** On "create" Aadhaar and a portal password are mandatory. */
   mode?: "create" | "edit";
@@ -61,6 +68,12 @@ export function MemberForm({
   const { session } = useSession();
   const [values, setValues] = useState<MemberFormValues>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [feeMeta, setFeeMeta] = useState<MembershipFeeFormMeta>({
+    paymentMode: "cash",
+    collectionDate: new Date().toISOString().slice(0, 10),
+    paymentReference: "",
+    remarks: "",
+  });
 
   const set = (patch: Partial<MemberFormValues>) => setValues((v) => ({ ...v, ...patch }));
   const setKyc = (patch: Partial<NonNullable<MemberFormValues["kyc"]>>) =>
@@ -101,8 +114,13 @@ export function MemberForm({
       toast.error(`Nominee shares must total 100% (currently ${nomineeTotal}%)`);
       return;
     }
+    if (mode === "create" && (feeMeta.paymentMode === "upi" || feeMeta.paymentMode === "bank") && !feeMeta.paymentReference.trim()) {
+      setErrors({ "fee.paymentReference": "Transaction reference is required for UPI / Bank Transfer" });
+      toast.error("Please enter a transaction reference for UPI / Bank Transfer");
+      return;
+    }
     setErrors({});
-    void onSubmit(parsed.data as MemberFormValues);
+    void onSubmit(parsed.data as MemberFormValues, mode === "create" ? feeMeta : undefined);
   }
 
   return (
@@ -330,29 +348,57 @@ export function MemberForm({
       {mode === "create" && (
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-3">
-            <CardTitle className="text-base">Membership Fee (Mandatory)</CardTitle>
+            <CardTitle className="text-base">Membership Fee (Mandatory — ₹100)</CardTitle>
             <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning">
               Pending Payment
             </Badge>
           </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-5">
+          <CardContent className="grid gap-4 md:grid-cols-3">
             <Field label="Membership Fee">
               <Input value="₹100.00" readOnly disabled className="font-semibold" />
             </Field>
-            <Field label="Payment Mode">
-              <Input value="CASH ONLY" readOnly disabled className="font-medium" />
+            <Field label="Payment Mode *">
+              <select
+                className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                value={feeMeta.paymentMode}
+                onChange={(e) =>
+                  setFeeMeta((f) => ({ ...f, paymentMode: e.target.value as "cash" | "upi" | "bank" }))
+                }
+              >
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="bank">Bank Transfer</option>
+              </select>
             </Field>
-            <Field label="Payment Status">
-              <Input value="Pending" readOnly disabled />
+            <Field label="Payment Date *">
+              <Input
+                type="date"
+                value={feeMeta.collectionDate}
+                onChange={(e) => setFeeMeta((f) => ({ ...f, collectionDate: e.target.value }))}
+              />
             </Field>
-            <Field label="Collection Date">
-              <Input value={formatDate(new Date())} readOnly disabled />
+            <Field
+              label={feeMeta.paymentMode === "cash" ? "Payment Reference (optional)" : "Transaction Reference *"}
+              error={errors["fee.paymentReference"]}
+            >
+              <Input
+                placeholder={feeMeta.paymentMode === "cash" ? "Optional voucher/slip ref" : "UTR / UPI Transaction ID"}
+                value={feeMeta.paymentReference}
+                onChange={(e) => setFeeMeta((f) => ({ ...f, paymentReference: e.target.value }))}
+              />
             </Field>
             <Field label="Collected By">
               <Input value={session?.profile?.full_name || "Current Staff"} readOnly disabled />
             </Field>
-            <p className="text-xs text-muted-foreground md:col-span-5">
-              Membership remains <strong>Pending Payment</strong> upon registration until physical cash of ₹100 is confirmed on the next step.
+            <Field label="Collection Details / Remarks">
+              <Input
+                placeholder="e.g. Received at counter"
+                value={feeMeta.remarks}
+                onChange={(e) => setFeeMeta((f) => ({ ...f, remarks: e.target.value }))}
+              />
+            </Field>
+            <p className="text-xs text-muted-foreground md:col-span-3">
+              Registration creates the member as <strong>Pending Payment</strong>. Confirm fee receipt on the next step to post the ₹100 accounting entry and generate the receipt.
             </p>
           </CardContent>
         </Card>

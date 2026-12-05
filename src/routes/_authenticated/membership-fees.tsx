@@ -81,6 +81,11 @@ function MembershipFeesPage() {
 
   const [actionTarget, setActionTarget] = useState<{ type: "cancel" | "reverse"; row: MembershipFeeRecord } | null>(null);
   const [reason, setReason] = useState("");
+  const [collectTarget, setCollectTarget] = useState<MembershipFeeRecord | null>(null);
+  const [collectMode, setCollectMode] = useState<"cash" | "upi" | "bank">("cash");
+  const [collectDate, setCollectDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [collectRef, setCollectRef] = useState("");
+  const [collectRemarks, setCollectRemarks] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const query = useQuery({
@@ -112,9 +117,12 @@ function MembershipFeesPage() {
     pendingMembershipFees: 0,
     todayCollection: 0,
     monthCollection: 0,
+    yearCollection: 0,
   };
   const staffOptions = query.data?.staffOptions ?? [];
   const staffWise = reportsQuery.data?.staffWise ?? [];
+  const yearly = reportsQuery.data?.yearly ?? [];
+  const byMode = reportsQuery.data?.byMode ?? [];
 
   async function refreshAll() {
     await Promise.all([
@@ -155,18 +163,34 @@ function MembershipFeesPage() {
     }
   }
 
-  async function handleConfirmCash(row: MembershipFeeRecord) {
-    if (busyId) return;
-    setBusyId(row.id);
+  function openCollectDialog(row: MembershipFeeRecord) {
+    setCollectTarget(row);
+    setCollectMode((row.payment_mode as "cash" | "upi" | "bank") || "cash");
+    setCollectDate(row.collection_date || new Date().toISOString().slice(0, 10));
+    setCollectRef(row.payment_reference || "");
+    setCollectRemarks(row.remarks || "");
+  }
+
+  async function handleConfirmCollect() {
+    if (!collectTarget || busyId) return;
+    if ((collectMode === "upi" || collectMode === "bank") && !collectRef.trim()) {
+      toast.error("Please enter a transaction reference for UPI / Bank Transfer");
+      return;
+    }
+    setBusyId(collectTarget.id);
     try {
       const res = await collectMembershipFee({
-        member_id: row.member_id,
+        member_id: collectTarget.member_id,
         amount: 100,
-        payment_mode: "cash",
-        idempotency_key: `mf_admin_${row.id}`,
+        payment_mode: collectMode,
+        payment_reference: collectRef.trim() || undefined,
+        collection_date: collectDate || undefined,
+        remarks: collectRemarks.trim() || undefined,
+        idempotency_key: `mf_admin_${collectTarget.id}_${Date.now()}`,
       });
+      setCollectTarget(null);
       await refreshAll();
-      toast.success(`₹100 cash received! Receipt ${res.fee.receipt_number}`);
+      toast.success(`₹100 fee received! Receipt ${res.fee.receipt_number}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to collect fee");
     } finally {
@@ -203,7 +227,8 @@ function MembershipFeesPage() {
     { header: "Member Name", value: (r) => r.member_name || "—" },
     { header: "Member No", value: (r) => r.member_number || "—" },
     { header: "Amount", value: (r) => Number(r.fee_amount) },
-    { header: "Mode", value: (r) => r.payment_mode.toUpperCase() },
+    { header: "Mode", value: (r) => (r.payment_mode === "bank" ? "BANK TRANSFER" : r.payment_mode.toUpperCase()) },
+    { header: "Reference", value: (r) => r.payment_reference || "—" },
     { header: "Collection Date", value: (r) => (r.collection_date ? formatDate(r.collection_date) : "—") },
     { header: "Collected By", value: (r) => r.collected_by_name || "—" },
     { header: "Status", value: (r) => r.payment_status.toUpperCase() },
@@ -213,7 +238,7 @@ function MembershipFeesPage() {
     <>
       <PageHeader
         title="Membership Fee Collections"
-        description="Mandatory ₹100 cash-only membership fee register, receipts & accounting integration."
+        description="Mandatory ₹100 membership fee register (Cash, UPI & Bank Transfer), receipts & accounting integration."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => exportToCsv("membership-fees", exportColumns, rows)}>
@@ -240,7 +265,7 @@ function MembershipFeesPage() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
         <Card>
           <CardContent className="flex items-center gap-3 p-4">
             <div className="grid size-10 place-items-center rounded-lg bg-success/10 text-success">
@@ -280,7 +305,7 @@ function MembershipFeesPage() {
               <Calendar className="size-5" />
             </div>
             <div>
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">Collection Today</p>
+              <p className="text-xs uppercase tracking-wide text-muted-foreground">Today</p>
               <p className="tabular text-xl font-semibold">{formatCurrency(summary.todayCollection)}</p>
             </div>
           </CardContent>
@@ -293,6 +318,17 @@ function MembershipFeesPage() {
             <div>
               <p className="text-xs uppercase tracking-wide text-muted-foreground">This Month</p>
               <p className="tabular text-xl font-semibold">{formatCurrency(summary.monthCollection)}</p>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="flex items-center gap-3 p-4">
+            <div className="grid size-10 place-items-center rounded-lg bg-accent/10 text-accent">
+              <Calendar className="size-5" />
+            </div>
+            <div>
+              <p className="text-xs uppercase tracking-wide text-muted-foreground">This Year</p>
+              <p className="tabular text-xl font-semibold">{formatCurrency(summary.yearCollection)}</p>
             </div>
           </CardContent>
         </Card>
@@ -329,6 +365,7 @@ function MembershipFeesPage() {
                 <SelectItem value="yesterday">Yesterday</SelectItem>
                 <SelectItem value="week">This Week</SelectItem>
                 <SelectItem value="month">This Month</SelectItem>
+                <SelectItem value="year">This Year</SelectItem>
                 <SelectItem value="custom">Custom Range</SelectItem>
               </SelectContent>
             </Select>
@@ -399,6 +436,7 @@ function MembershipFeesPage() {
                   <th className="py-2.5 pr-3">Member #</th>
                   <th className="py-2.5 pr-3 text-right">Amount</th>
                   <th className="py-2.5 pr-3">Mode</th>
+                  <th className="py-2.5 pr-3">Reference</th>
                   <th className="py-2.5 pr-3">Collection Date</th>
                   <th className="py-2.5 pr-3">Collected By</th>
                   <th className="py-2.5 pr-3">Status</th>
@@ -423,7 +461,10 @@ function MembershipFeesPage() {
                       <td className="py-2.5 pr-3 text-right tabular font-semibold">
                         {formatCurrency(Number(r.fee_amount))}
                       </td>
-                      <td className="py-2.5 pr-3 uppercase text-xs font-medium">{r.payment_mode}</td>
+                      <td className="py-2.5 pr-3 uppercase text-xs font-medium">
+                        {r.payment_mode === "bank" ? "BANK TRANSFER" : r.payment_mode}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono text-xs">{r.payment_reference || "—"}</td>
                       <td className="py-2.5 pr-3 text-xs">
                         {r.collection_date ? formatDate(r.collection_date) : "—"}
                       </td>
@@ -441,7 +482,7 @@ function MembershipFeesPage() {
                               variant="default"
                               className="h-7 px-2 text-xs"
                               disabled={busyId === r.id}
-                              onClick={() => handleConfirmCash(r)}
+                              onClick={() => openCollectDialog(r)}
                             >
                               <Banknote className="mr-1 size-3" /> Collect ₹100
                             </Button>
@@ -530,6 +571,71 @@ function MembershipFeesPage() {
           </div>
         </CardContent>
       </Card>
+
+      {(yearly.length > 0 || byMode.length > 0) && (
+        <div className="grid gap-4 md:grid-cols-2">
+          {yearly.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Yearly Collection Summary</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                      <th className="py-2 pr-4">Year</th>
+                      <th className="py-2 pr-4 text-right">Paid Memberships</th>
+                      <th className="py-2 text-right">Total Collected</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {yearly.map((y) => (
+                      <tr key={y.year} className="border-b last:border-0">
+                        <td className="py-2 pr-4 font-medium">{y.year}</td>
+                        <td className="py-2 pr-4 text-right tabular">{y.paid_count}</td>
+                        <td className="py-2 text-right tabular font-semibold">
+                          {formatCurrency(Number(y.total_amount))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </CardContent>
+            </Card>
+          )}
+          {byMode.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Collection by Payment Mode</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                      <th className="py-2 pr-4">Payment Mode</th>
+                      <th className="py-2 pr-4 text-right">Paid Count</th>
+                      <th className="py-2 text-right">Total Collected</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {byMode.map((m) => (
+                      <tr key={m.payment_mode} className="border-b last:border-0">
+                        <td className="py-2 pr-4 font-medium uppercase">
+                          {m.payment_mode === "bank" ? "Bank Transfer" : m.payment_mode}
+                        </td>
+                        <td className="py-2 pr-4 text-right tabular">{m.paid_count}</td>
+                        <td className="py-2 text-right tabular font-semibold">
+                          {formatCurrency(Number(m.total_amount))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
 
       {staffWise.length > 0 && (
         <Card>
@@ -623,6 +729,59 @@ function MembershipFeesPage() {
           ) : (
             <p className="text-sm text-muted-foreground">No accounting entry posted for this record.</p>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!collectTarget} onOpenChange={(o) => !o && setCollectTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Collect Membership Fee (₹100)</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-3 text-sm">
+            <p className="text-muted-foreground">
+              Member: <strong>{collectTarget?.member_name}</strong> ({collectTarget?.member_number})
+            </p>
+            <div className="space-y-1">
+              <Label>Payment Mode *</Label>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                value={collectMode}
+                onChange={(e) => setCollectMode(e.target.value as "cash" | "upi" | "bank")}
+              >
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="bank">Bank Transfer</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label>Payment Date *</Label>
+              <Input type="date" value={collectDate} onChange={(e) => setCollectDate(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label>{collectMode === "cash" ? "Transaction Reference (optional)" : "Transaction Reference *"}</Label>
+              <Input
+                placeholder={collectMode === "cash" ? "Optional slip ref" : "UTR / UPI Transaction ID"}
+                value={collectRef}
+                onChange={(e) => setCollectRef(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Collection Notes</Label>
+              <Input
+                placeholder="Optional collection details"
+                value={collectRemarks}
+                onChange={(e) => setCollectRemarks(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCollectTarget(null)}>
+              Cancel
+            </Button>
+            <Button onClick={handleConfirmCollect} disabled={!!busyId}>
+              {busyId ? "Recording..." : "Confirm Payment (₹100)"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

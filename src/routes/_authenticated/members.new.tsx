@@ -11,11 +11,13 @@ import {
   type MembershipFeeReceiptPayload,
   type MembershipFeeRecord,
 } from "@/lib/membership-fees.functions";
-import { MemberForm, emptyMember } from "@/components/member-form";
+import { MemberForm, emptyMember, type MembershipFeeFormMeta } from "@/components/member-form";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { MembershipFeeReceiptDialog } from "@/components/membership-fee-receipt-dialog";
 import { useSession } from "@/hooks/use-session";
 import { formatDate } from "@/lib/format";
@@ -52,17 +54,30 @@ function NewMember() {
   const [busy, setBusy] = useState(false);
   const [collecting, setCollecting] = useState(false);
   const [registered, setRegistered] = useState<RegisteredMemberState | null>(null);
+  const [feeMeta, setFeeMeta] = useState<MembershipFeeFormMeta>({
+    paymentMode: "cash",
+    collectionDate: new Date().toISOString().slice(0, 10),
+    paymentReference: "",
+    remarks: "",
+  });
   const [receipt, setReceipt] = useState<MembershipFeeReceiptPayload | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
 
-  async function handleConfirmCash() {
+  async function handleConfirmPayment() {
     if (!registered || collecting) return;
+    if ((feeMeta.paymentMode === "upi" || feeMeta.paymentMode === "bank") && !feeMeta.paymentReference.trim()) {
+      toast.error("Please enter a transaction reference for UPI / Bank Transfer");
+      return;
+    }
     setCollecting(true);
     try {
       const res = await collectMembershipFee({
         member_id: registered.id,
         amount: 100,
-        payment_mode: "cash",
+        payment_mode: feeMeta.paymentMode,
+        payment_reference: feeMeta.paymentReference.trim() || undefined,
+        collection_date: feeMeta.collectionDate || undefined,
+        remarks: feeMeta.remarks.trim() || undefined,
         idempotency_key: registered.idempotencyKey,
       });
       setRegistered((prev) => (prev ? { ...prev, fee: res.fee } : prev));
@@ -73,11 +88,11 @@ function NewMember() {
         queryClient.invalidateQueries({ queryKey: ["trial-balance"] }),
         queryClient.invalidateQueries({ queryKey: ["wallet"] }),
       ]);
-      toast.success(`₹100 cash received! Receipt ${res.fee.receipt_number} generated.`);
+      toast.success(`₹100 membership fee recorded! Receipt ${res.fee.receipt_number} generated.`);
       const r = await getMembershipFeeReceipt(res.fee.id);
       setReceipt(r);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not record cash collection");
+      toast.error(err instanceof Error ? err.message : "Could not record fee payment");
     } finally {
       setCollecting(false);
     }
@@ -110,7 +125,7 @@ function NewMember() {
                   Member {registered.member_number} Registered
                 </CardTitle>
                 <CardDescription>
-                  {registered.full_name} · Confirm physical ₹100 cash collection to post accounting &amp; generate receipt.
+                  {registered.full_name} · Confirm ₹100 membership fee collection to post accounting &amp; generate receipt.
                 </CardDescription>
               </div>
               {registered.fee?.payment_status === "paid" ? (
@@ -123,68 +138,118 @@ function NewMember() {
             </div>
           </CardHeader>
           <CardContent className="space-y-5">
-            <div className="grid gap-3 rounded-md border bg-muted/30 p-4 text-sm sm:grid-cols-2">
-              <div className="flex justify-between sm:block">
-                <span className="text-muted-foreground">Membership Fee</span>
-                <p className="font-semibold text-base">₹100.00</p>
-              </div>
-              <div className="flex justify-between sm:block">
-                <span className="text-muted-foreground">Payment Mode</span>
-                <p className="font-semibold">CASH ONLY</p>
-              </div>
-              <div className="flex justify-between sm:block">
-                <span className="text-muted-foreground">Collection Date</span>
-                <p className="font-medium">
-                  {formatDate(registered.fee?.collection_date || new Date())}
-                </p>
-              </div>
-              <div className="flex justify-between sm:block">
-                <span className="text-muted-foreground">Collected By</span>
-                <p className="font-medium">{session?.profile?.full_name || "Staff"}</p>
-              </div>
-              {registered.fee?.receipt_number && (
-                <div className="flex justify-between sm:col-span-2 sm:border-t sm:pt-2">
-                  <span className="text-muted-foreground">Receipt Number</span>
-                  <span className="font-mono font-semibold text-primary">
-                    {registered.fee.receipt_number}
-                  </span>
-                </div>
-              )}
-            </div>
-
             {registered.fee?.payment_status === "paid" ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-success/30 bg-success/10 p-4">
-                <div className="flex items-center gap-2 text-sm font-medium text-success">
-                  <CheckCircle2 className="size-4" />
-                  Cash ₹100 recorded &amp; posted to Cash Book / General Ledger.
+              <>
+                <div className="grid gap-3 rounded-md border bg-muted/30 p-4 text-sm sm:grid-cols-2">
+                  <div>
+                    <span className="text-muted-foreground">Membership Fee</span>
+                    <p className="font-semibold text-base">₹100.00</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Payment Mode</span>
+                    <p className="font-semibold uppercase">
+                      {registered.fee.payment_mode === "bank" ? "Bank Transfer" : registered.fee.payment_mode}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Payment Date</span>
+                    <p className="font-medium">{formatDate(registered.fee.collection_date)}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Transaction Reference</span>
+                    <p className="font-mono font-medium">{registered.fee.payment_reference || "—"}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Collected By</span>
+                    <p className="font-medium">{session?.profile?.full_name || "Staff"}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Receipt Number</span>
+                    <p className="font-mono font-semibold text-primary">{registered.fee.receipt_number}</p>
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" onClick={handleOpenReceipt}>
-                    <Receipt className="mr-1.5 size-4" /> View / Print Receipt
-                  </Button>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-success/30 bg-success/10 p-4">
+                  <div className="flex items-center gap-2 text-sm font-medium text-success">
+                    <CheckCircle2 className="size-4" />
+                    ₹100 Membership Fee recorded &amp; posted to General Ledger.
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" onClick={handleOpenReceipt}>
+                      <Receipt className="mr-1.5 size-4" /> View / Print Receipt
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => navigate({ to: "/members/$id", params: { id: registered.id } })}
+                    >
+                      Member Profile <ArrowRight className="ml-1.5 size-4" />
+                    </Button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="grid gap-4 rounded-md border bg-muted/30 p-4 text-sm sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Membership Fee</Label>
+                    <Input value="₹100.00" readOnly disabled className="font-semibold" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Payment Mode *</Label>
+                    <select
+                      className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                      value={feeMeta.paymentMode}
+                      onChange={(e) =>
+                        setFeeMeta((f) => ({ ...f, paymentMode: e.target.value as "cash" | "upi" | "bank" }))
+                      }
+                    >
+                      <option value="cash">Cash</option>
+                      <option value="upi">UPI</option>
+                      <option value="bank">Bank Transfer</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Payment Date *</Label>
+                    <Input
+                      type="date"
+                      value={feeMeta.collectionDate}
+                      onChange={(e) => setFeeMeta((f) => ({ ...f, collectionDate: e.target.value }))}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">
+                      {feeMeta.paymentMode === "cash" ? "Transaction Reference (optional)" : "Transaction Reference *"}
+                    </Label>
+                    <Input
+                      placeholder={feeMeta.paymentMode === "cash" ? "Optional slip ref" : "UTR / UPI Transaction ID"}
+                      value={feeMeta.paymentReference}
+                      onChange={(e) => setFeeMeta((f) => ({ ...f, paymentReference: e.target.value }))}
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <Label className="text-xs">Collection Details / Remarks</Label>
+                    <Input
+                      placeholder="Optional collection notes"
+                      value={feeMeta.remarks}
+                      onChange={(e) => setFeeMeta((f) => ({ ...f, remarks: e.target.value }))}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <Button
                     type="button"
+                    variant="outline"
                     onClick={() => navigate({ to: "/members/$id", params: { id: registered.id } })}
+                    disabled={collecting}
                   >
-                    Member Profile <ArrowRight className="ml-1.5 size-4" />
+                    Keep Pending &amp; View Profile
+                  </Button>
+                  <Button type="button" onClick={handleConfirmPayment} disabled={collecting}>
+                    <Banknote className="mr-1.5 size-4" />
+                    {collecting ? "Recording Payment..." : "Confirm Payment Received (₹100)"}
                   </Button>
                 </div>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => navigate({ to: "/members/$id", params: { id: registered.id } })}
-                  disabled={collecting}
-                >
-                  Keep Pending &amp; View Profile
-                </Button>
-                <Button type="button" onClick={handleConfirmCash} disabled={collecting}>
-                  <Banknote className="mr-1.5 size-4" />
-                  {collecting ? "Recording Cash..." : "Confirm Cash Received (₹100)"}
-                </Button>
-              </div>
+              </>
             )}
           </CardContent>
         </Card>
@@ -193,11 +258,12 @@ function NewMember() {
           initial={emptyMember}
           submitLabel="Register member"
           busy={busy}
-          onSubmit={async (values) => {
+          onSubmit={async (values, meta) => {
             setBusy(true);
             try {
               const res = await submit({ data: values });
               await queryClient.invalidateQueries({ queryKey: ["members"] });
+              if (meta) setFeeMeta(meta);
               toast.success(`Member ${res.member_number} registered (Membership fee pending)`);
               setRegistered({
                 id: res.id,
@@ -209,19 +275,20 @@ function NewMember() {
                   society_id: "",
                   member_id: res.id,
                   fee_amount: 100,
-                  payment_mode: "cash",
+                  payment_mode: meta?.paymentMode || "cash",
                   payment_status: "pending",
                   receipt_number: null,
+                  payment_reference: meta?.paymentReference || null,
                   collected_by: null,
                   collected_at: null,
-                  collection_date: null,
+                  collection_date: meta?.collectionDate || null,
                   journal_entry_id: null,
                   reversal_journal_id: null,
                   reversed_at: null,
                   reversal_reason: null,
                   cancelled_at: null,
                   cancellation_reason: null,
-                  remarks: null,
+                  remarks: meta?.remarks || null,
                   created_at: new Date().toISOString(),
                 },
               });

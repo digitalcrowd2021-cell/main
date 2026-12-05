@@ -26,6 +26,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MEMBER_STATUSES, KYC_STATUSES } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -67,6 +70,11 @@ function MemberDetail() {
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [collectingFee, setCollectingFee] = useState(false);
+  const [collectOpen, setCollectOpen] = useState(false);
+  const [feeMode, setFeeMode] = useState<"cash" | "upi" | "bank">("cash");
+  const [feeDate, setFeeDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [feeRef, setFeeRef] = useState("");
+  const [feeRemarks, setFeeRemarks] = useState("");
   const [receipt, setReceipt] = useState<MembershipFeeReceiptPayload | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
 
@@ -129,18 +137,26 @@ function MemberDetail() {
 
   async function handleCollectFee() {
     if (collectingFee) return;
+    if ((feeMode === "upi" || feeMode === "bank") && !feeRef.trim()) {
+      toast.error("Please enter a transaction reference for UPI / Bank Transfer");
+      return;
+    }
     setCollectingFee(true);
     try {
       const res = await collectMembershipFee({
         member_id: id,
         amount: 100,
-        payment_mode: "cash",
-        idempotency_key: `mf_profile_${id}`,
+        payment_mode: feeMode,
+        payment_reference: feeRef.trim() || undefined,
+        collection_date: feeDate || undefined,
+        remarks: feeRemarks.trim() || undefined,
+        idempotency_key: `mf_profile_${id}_${Date.now()}`,
       });
+      setCollectOpen(false);
       await refresh();
-      toast.success(`₹100 cash received! Receipt ${res.fee.receipt_number}`);
+      toast.success(`₹100 membership fee recorded! Receipt ${res.fee.receipt_number}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not record cash collection");
+      toast.error(err instanceof Error ? err.message : "Could not record fee collection");
     } finally {
       setCollectingFee(false);
     }
@@ -237,7 +253,7 @@ function MemberDetail() {
 
           <Card className="lg:col-span-2">
             <CardHeader className="flex flex-row items-center justify-between gap-2">
-              <CardTitle>Membership Fee (₹100 Cash Only)</CardTitle>
+              <CardTitle>Membership Fee (₹100)</CardTitle>
               {feeRecord ? (
                 <Badge
                   variant={feeRecord.payment_status === "paid" ? "default" : "outline"}
@@ -258,18 +274,24 @@ function MemberDetail() {
             <CardContent className="space-y-3">
               {feeRecord ? (
                 <>
-                  <div className="grid gap-4 sm:grid-cols-4 text-sm">
+                  <div className="grid gap-4 sm:grid-cols-5 text-sm">
                     <div>
                       <span className="text-muted-foreground">Amount</span>
                       <p className="font-semibold">₹{Number(feeRecord.fee_amount).toFixed(2)}</p>
                     </div>
                     <div>
                       <span className="text-muted-foreground">Payment Mode</span>
-                      <p className="font-semibold uppercase">{feeRecord.payment_mode}</p>
+                      <p className="font-semibold uppercase">
+                        {feeRecord.payment_mode === "bank" ? "Bank Transfer" : feeRecord.payment_mode}
+                      </p>
                     </div>
                     <div>
                       <span className="text-muted-foreground">Receipt Number</span>
                       <p className="font-mono font-medium">{feeRecord.receipt_number || "—"}</p>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Transaction Ref.</span>
+                      <p className="font-mono font-medium">{feeRecord.payment_reference || "—"}</p>
                     </div>
                     <div>
                       <span className="text-muted-foreground">Collected By</span>
@@ -280,9 +302,9 @@ function MemberDetail() {
                   </div>
                   <div className="flex flex-wrap gap-2 pt-2">
                     {feeRecord.payment_status === "pending" && (
-                      <Button type="button" size="sm" onClick={handleCollectFee} disabled={collectingFee}>
+                      <Button type="button" size="sm" onClick={() => setCollectOpen(true)}>
                         <Banknote className="mr-1.5 size-4" />
-                        {collectingFee ? "Confirming..." : "Confirm Cash Received (₹100)"}
+                        Collect Membership Fee (₹100)
                       </Button>
                     )}
                     {feeRecord.payment_status === "paid" && (
@@ -445,6 +467,55 @@ function MemberDetail() {
         </TabsContent>
       </Tabs>
       <MembershipFeeReceiptDialog open={receiptOpen} onOpenChange={setReceiptOpen} receipt={receipt} />
+      <Dialog open={collectOpen} onOpenChange={setCollectOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Collect Membership Fee (₹100)</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-3 text-sm">
+            <div className="space-y-1">
+              <Label>Payment Mode *</Label>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                value={feeMode}
+                onChange={(e) => setFeeMode(e.target.value as "cash" | "upi" | "bank")}
+              >
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="bank">Bank Transfer</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label>Payment Date *</Label>
+              <Input type="date" value={feeDate} onChange={(e) => setFeeDate(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label>{feeMode === "cash" ? "Transaction Reference (optional)" : "Transaction Reference *"}</Label>
+              <Input
+                placeholder={feeMode === "cash" ? "Optional slip ref" : "UTR / UPI Transaction ID"}
+                value={feeRef}
+                onChange={(e) => setFeeRef(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Collection Notes</Label>
+              <Input
+                placeholder="Optional collection details"
+                value={feeRemarks}
+                onChange={(e) => setFeeRemarks(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCollectOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleCollectFee} disabled={collectingFee}>
+              {collectingFee ? "Recording..." : "Confirm Payment (₹100)"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

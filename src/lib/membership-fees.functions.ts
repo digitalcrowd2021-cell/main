@@ -13,6 +13,7 @@ export type MembershipFeeRecord = {
   payment_mode: string;
   payment_status: MembershipFeeStatus;
   receipt_number: string | null;
+  payment_reference: string | null;
   collected_by: string | null;
   collected_by_name?: string | null;
   collected_at: string | null;
@@ -39,6 +40,7 @@ export type MembershipFeeListResponse = {
     pendingMembershipFees: number;
     todayCollection: number;
     monthCollection: number;
+    yearCollection: number;
   };
   staffOptions: Array<{ id: string; full_name: string }>;
 };
@@ -46,6 +48,7 @@ export type MembershipFeeListResponse = {
 export type MembershipFeeReceiptPayload = {
   id: string;
   receipt_number: string;
+  payment_reference: string | null;
   collection_date: string;
   collected_at: string;
   member_id: string;
@@ -83,7 +86,8 @@ export async function getMemberFeeStatus(memberId: string) {
 export async function collectMembershipFee(payload: {
   member_id: string;
   amount?: number;
-  payment_mode?: string;
+  payment_mode?: "cash" | "upi" | "bank";
+  payment_reference?: string;
   collection_date?: string;
   idempotency_key?: string;
   remarks?: string;
@@ -91,7 +95,7 @@ export async function collectMembershipFee(payload: {
   return api.post<{ ok: boolean; fee: MembershipFeeRecord }>("/membership-fees/collect", {
     ...payload,
     amount: 100,
-    payment_mode: "cash",
+    payment_mode: payload.payment_mode || "cash",
   });
 }
 
@@ -125,6 +129,8 @@ export async function getMembershipFeeReports(params: { from?: string; to?: stri
     totals: Record<string, number>;
     staffWise: Array<{ staff_id: string; staff_name: string; paid_count: number; total_amount: number }>;
     daily: Array<{ collection_date: string; paid_count: number; total_amount: number }>;
+    yearly: Array<{ year: number; paid_count: number; total_amount: number }>;
+    byMode: Array<{ payment_mode: string; paid_count: number; total_amount: number }>;
   }>(`/membership-fees/reports?${qs.toString()}`);
 }
 

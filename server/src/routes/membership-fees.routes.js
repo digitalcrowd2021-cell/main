@@ -6,9 +6,9 @@ import { requireAnyPermission, requirePermission } from '../lib/auth.js';
 import { clientIp, parseJson, today } from '../lib/util.js';
 import {
   MEMBERSHIP_FEE_AMOUNT,
-  MEMBERSHIP_FEE_MODE,
   cancelMembershipFee,
   collectMembershipFee,
+  formatPaymentModeLabel,
   reverseMembershipFee,
 } from '../services/membership-fees.js';
 
@@ -18,12 +18,13 @@ const collectSchema = z.object({
   member_id: z.string().uuid('Valid member ID is required'),
   amount: z.coerce.number().optional(),
   payment_mode: z.string().optional(),
+  payment_reference: z.string().max(120).optional().nullable(),
   collection_date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Collection date must be YYYY-MM-DD')
     .optional(),
   idempotency_key: z.string().max(120).optional(),
-  remarks: z.string().max(500).optional(),
+  remarks: z.string().max(500).optional().nullable(),
 });
 
 const reasonSchema = z.object({
@@ -54,6 +55,10 @@ function resolveDateRange(dateRange, from, to) {
   if (dateRange === 'month') {
     const m = new Date(now.getFullYear(), now.getMonth(), 1);
     return { from: fmt(m), to: fmt(now) };
+  }
+  if (dateRange === 'year') {
+    const y = new Date(now.getFullYear(), 0, 1);
+    return { from: fmt(y), to: fmt(now) };
   }
   if (dateRange === 'custom') {
     return { from: from || null, to: to || null };
@@ -99,6 +104,7 @@ async function fetchReceiptPayload(feeId) {
   return {
     id: row.id,
     receipt_number: row.receipt_number,
+    payment_reference: row.payment_reference || null,
     collection_date: row.collection_date,
     collected_at: row.collected_at,
     member_id: row.member_id,
@@ -108,9 +114,10 @@ async function fetchReceiptPayload(feeId) {
     description: 'Membership Fee Received',
     amount: Number(row.fee_amount),
     amount_words: 'Rupees One Hundred Only',
-    payment_mode: 'CASH',
+    payment_mode: formatPaymentModeLabel(row.payment_mode).toUpperCase(),
     collected_by: row.collected_by,
     collected_by_name: row.collected_by_name || 'Authorized Staff',
+    remarks: row.remarks || null,
     voucher_number: row.voucher_number,
     journal_entry_id: row.journal_entry_id,
     society,
@@ -132,7 +139,7 @@ router.get(
     );
     res.json({
       amount: MEMBERSHIP_FEE_AMOUNT,
-      payment_mode: MEMBERSHIP_FEE_MODE,
+      payment_modes: ['cash', 'upi', 'bank'],
       account_head: head || { code: '4200', name: 'Membership Fee', account_type: 'income' },
     });
   }),
@@ -174,7 +181,7 @@ router.get(
     const from = typeof req.query.from === 'string' && req.query.from ? req.query.from : '1900-01-01';
     const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : '2999-12-31';
 
-    const [totals, staffWise, daily] = await Promise.all([
+    const [totals, staffWise, daily, yearly, byMode] = await Promise.all([
       queryOne(
         `SELECT
            COALESCE(SUM(CASE WHEN payment_status = 'paid' THEN fee_amount ELSE 0 END), 0) AS totalCollected,
@@ -211,9 +218,29 @@ router.get(
           LIMIT 90`,
         [from, to],
       ),
+      query(
+        `SELECT YEAR(mf.collection_date) AS year,
+                COUNT(*) AS paid_count,
+                COALESCE(SUM(mf.fee_amount), 0) AS total_amount
+           FROM membership_fees mf
+          WHERE mf.payment_status = 'paid'
+            AND mf.collection_date IS NOT NULL
+          GROUP BY YEAR(mf.collection_date)
+          ORDER BY year DESC`,
+      ),
+      query(
+        `SELECT mf.payment_mode,
+                COUNT(*) AS paid_count,
+                COALESCE(SUM(mf.fee_amount), 0) AS total_amount
+           FROM membership_fees mf
+          WHERE mf.payment_status = 'paid'
+            AND mf.collection_date >= ? AND mf.collection_date <= ?
+          GROUP BY mf.payment_mode`,
+        [from, to],
+      ),
     ]);
 
-    res.json({ totals, staffWise, daily });
+    res.json({ totals, staffWise, daily, yearly, byMode });
   }),
 );
 
@@ -290,6 +317,7 @@ router.get(
 
     const todayStr = today();
     const monthStartStr = `${todayStr.slice(0, 7)}-01`;
+    const yearStartStr = `${todayStr.slice(0, 4)}-01-01`;
     const [summaryRow, staffOptions] = await Promise.all([
       queryOne(
         `SELECT
@@ -297,9 +325,10 @@ router.get(
            SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) AS totalPaidMemberships,
            SUM(CASE WHEN payment_status = 'pending' THEN 1 ELSE 0 END) AS pendingMembershipFees,
            COALESCE(SUM(CASE WHEN payment_status = 'paid' AND collection_date = ? THEN fee_amount ELSE 0 END), 0) AS todayCollection,
-           COALESCE(SUM(CASE WHEN payment_status = 'paid' AND collection_date >= ? THEN fee_amount ELSE 0 END), 0) AS monthCollection
+           COALESCE(SUM(CASE WHEN payment_status = 'paid' AND collection_date >= ? THEN fee_amount ELSE 0 END), 0) AS monthCollection,
+           COALESCE(SUM(CASE WHEN payment_status = 'paid' AND collection_date >= ? THEN fee_amount ELSE 0 END), 0) AS yearCollection
          FROM membership_fees`,
-        [todayStr, monthStartStr],
+        [todayStr, monthStartStr, yearStartStr],
       ),
       query(
         `SELECT DISTINCT u.id, u.full_name
@@ -321,6 +350,7 @@ router.get(
         pendingMembershipFees: Number(summaryRow?.pendingMembershipFees ?? 0),
         todayCollection: Number(summaryRow?.todayCollection ?? 0),
         monthCollection: Number(summaryRow?.monthCollection ?? 0),
+        yearCollection: Number(summaryRow?.yearCollection ?? 0),
       },
       staffOptions,
     });
@@ -343,6 +373,7 @@ router.post(
           memberId: data.member_id,
           amount: data.amount,
           paymentMode: data.payment_mode,
+          paymentReference: data.payment_reference,
           collectionDate: data.collection_date,
           idempotencyKey: data.idempotency_key || req.headers['x-idempotency-key'],
           remarks: data.remarks,
@@ -458,6 +489,7 @@ membershipsFeeAliasRouter.post(
           memberId: req.params.id,
           amount: data.amount,
           paymentMode: data.payment_mode,
+          paymentReference: data.payment_reference,
           collectionDate: data.collection_date,
           idempotencyKey: data.idempotency_key || req.headers['x-idempotency-key'],
           remarks: data.remarks,
