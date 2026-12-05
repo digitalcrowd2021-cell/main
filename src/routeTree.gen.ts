@@ -21,6 +21,7 @@ import { Route as AuthenticatedDashboardRouteImport } from './routes/_authentica
 import { Route as AuthenticatedExpensesRouteImport } from './routes/_authenticated/expenses'
 import { Route as AuthenticatedFormsRouteImport } from './routes/_authenticated/forms'
 import { Route as AuthenticatedKycRouteImport } from './routes/_authenticated/kyc'
+import { Route as AuthenticatedMembershipFeesRouteImport } from './routes/_authenticated/membership-fees'
 import { Route as AuthenticatedRolesRouteImport } from './routes/_authenticated/roles'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedSocietyRouteImport } from './routes/_authenticated/society'
@@ -119,6 +120,12 @@ const AuthenticatedKycRoute = AuthenticatedKycRouteImport.update({
   path: '/kyc',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedMembershipFeesRoute =
+  AuthenticatedMembershipFeesRouteImport.update({
+    id: '/membership-fees',
+    path: '/membership-fees',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedRolesRoute = AuthenticatedRolesRouteImport.update({
   id: '/roles',
   path: '/roles',
@@ -339,6 +346,7 @@ export interface FileRoutesByFullPath {
   '/expenses': typeof AuthenticatedExpensesRoute
   '/forms': typeof AuthenticatedFormsRoute
   '/kyc': typeof AuthenticatedKycRoute
+  '/membership-fees': typeof AuthenticatedMembershipFeesRoute
   '/roles': typeof AuthenticatedRolesRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/society': typeof AuthenticatedSocietyRoute
@@ -390,6 +398,7 @@ export interface FileRoutesByTo {
   '/expenses': typeof AuthenticatedExpensesRoute
   '/forms': typeof AuthenticatedFormsRoute
   '/kyc': typeof AuthenticatedKycRoute
+  '/membership-fees': typeof AuthenticatedMembershipFeesRoute
   '/roles': typeof AuthenticatedRolesRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/society': typeof AuthenticatedSocietyRoute
@@ -443,6 +452,7 @@ export interface FileRoutesById {
   '/_authenticated/expenses': typeof AuthenticatedExpensesRoute
   '/_authenticated/forms': typeof AuthenticatedFormsRoute
   '/_authenticated/kyc': typeof AuthenticatedKycRoute
+  '/_authenticated/membership-fees': typeof AuthenticatedMembershipFeesRoute
   '/_authenticated/roles': typeof AuthenticatedRolesRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/society': typeof AuthenticatedSocietyRoute
@@ -496,6 +506,7 @@ export interface FileRouteTypes {
     | '/expenses'
     | '/forms'
     | '/kyc'
+    | '/membership-fees'
     | '/roles'
     | '/settings'
     | '/society'
@@ -547,6 +558,7 @@ export interface FileRouteTypes {
     | '/expenses'
     | '/forms'
     | '/kyc'
+    | '/membership-fees'
     | '/roles'
     | '/settings'
     | '/society'
@@ -599,6 +611,7 @@ export interface FileRouteTypes {
     | '/_authenticated/expenses'
     | '/_authenticated/forms'
     | '/_authenticated/kyc'
+    | '/_authenticated/membership-fees'
     | '/_authenticated/roles'
     | '/_authenticated/settings'
     | '/_authenticated/society'
@@ -735,6 +748,13 @@ declare module '@tanstack/react-router' {
       path: '/kyc'
       fullPath: '/kyc'
       preLoaderRoute: typeof AuthenticatedKycRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/membership-fees': {
+      id: '/_authenticated/membership-fees'
+      path: '/membership-fees'
+      fullPath: '/membership-fees'
+      preLoaderRoute: typeof AuthenticatedMembershipFeesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/roles': {
@@ -1013,6 +1033,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedExpensesRoute: typeof AuthenticatedExpensesRoute
   AuthenticatedFormsRoute: typeof AuthenticatedFormsRoute
   AuthenticatedKycRoute: typeof AuthenticatedKycRoute
+  AuthenticatedMembershipFeesRoute: typeof AuthenticatedMembershipFeesRoute
   AuthenticatedRolesRoute: typeof AuthenticatedRolesRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedSocietyRoute: typeof AuthenticatedSocietyRoute
@@ -1049,6 +1070,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedExpensesRoute: AuthenticatedExpensesRoute,
   AuthenticatedFormsRoute: AuthenticatedFormsRoute,
   AuthenticatedKycRoute: AuthenticatedKycRoute,
+  AuthenticatedMembershipFeesRoute: AuthenticatedMembershipFeesRoute,
   AuthenticatedRolesRoute: AuthenticatedRolesRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedSocietyRoute: AuthenticatedSocietyRoute,

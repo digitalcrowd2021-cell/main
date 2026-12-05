@@ -2,6 +2,7 @@ import { badRequest, notFound } from '../lib/http.js';
 import { hashPassword } from '../lib/auth.js';
 import { newId, orNull, today } from '../lib/util.js';
 import { defaultSocietyId, nextSeriesNumber, writeAudit } from './core.js';
+import { createPendingMembershipFee } from './membership-fees.js';
 
 /** create_member(): member + KYC + nominees in one transaction. */
 export async function createMember(tx, actor, payload, ip) {
@@ -90,6 +91,13 @@ export async function createMember(tx, actor, payload, ip) {
     throw badRequest(`Nominee share percentages must total 100 (got ${total})`);
   }
 
+  const membershipFee = await createPendingMembershipFee(
+    tx,
+    actor,
+    { societyId, memberId },
+    ip,
+  );
+
   await writeAudit(tx, actor, {
     action: 'create',
     module: 'members',
@@ -99,7 +107,7 @@ export async function createMember(tx, actor, payload, ip) {
     ip,
   });
 
-  return { id: memberId, member_number: memberNumber };
+  return { id: memberId, member_number: memberNumber, membership_fee: membershipFee };
 }
 
 export async function getMemberOrFail(tx, memberId) {

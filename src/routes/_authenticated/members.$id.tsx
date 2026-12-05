@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { ArrowLeft, Printer } from "lucide-react";
+import { ArrowLeft, Banknote, Printer, Receipt } from "lucide-react";
 import {
   getMember,
   updateMember,
@@ -11,6 +11,13 @@ import {
   setKycStatus,
   setMemberPortalPassword,
 } from "@/lib/members.functions";
+import {
+  collectMembershipFee,
+  getMemberFeeStatus,
+  getMembershipFeeReceipt,
+  type MembershipFeeReceiptPayload,
+} from "@/lib/membership-fees.functions";
+import { MembershipFeeReceiptDialog } from "@/components/membership-fee-receipt-dialog";
 import { MemberForm } from "@/components/member-form";
 import { MemberPhotoPanel } from "@/components/member-photo-panel";
 
@@ -59,10 +66,18 @@ function MemberDetail() {
   const setPortalPassword = useServerFn(setMemberPortalPassword);
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [collectingFee, setCollectingFee] = useState(false);
+  const [receipt, setReceipt] = useState<MembershipFeeReceiptPayload | null>(null);
+  const [receiptOpen, setReceiptOpen] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ["member", id],
     queryFn: () => fetchMember({ data: { id } }),
+  });
+
+  const feeQuery = useQuery({
+    queryKey: ["member-fee", id],
+    queryFn: () => getMemberFeeStatus(id),
   });
 
   if (isLoading || !data) return <Skeleton className="h-96 w-full" />;
@@ -106,6 +121,40 @@ function MemberDetail() {
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: ["member", id] });
     await queryClient.invalidateQueries({ queryKey: ["members"] });
+    await queryClient.invalidateQueries({ queryKey: ["member-fee", id] });
+    await queryClient.invalidateQueries({ queryKey: ["membership-fees"] });
+  }
+
+  const feeRecord = feeQuery.data?.current ?? null;
+
+  async function handleCollectFee() {
+    if (collectingFee) return;
+    setCollectingFee(true);
+    try {
+      const res = await collectMembershipFee({
+        member_id: id,
+        amount: 100,
+        payment_mode: "cash",
+        idempotency_key: `mf_profile_${id}`,
+      });
+      await refresh();
+      toast.success(`₹100 cash received! Receipt ${res.fee.receipt_number}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not record cash collection");
+    } finally {
+      setCollectingFee(false);
+    }
+  }
+
+  async function handleViewReceipt() {
+    if (!feeRecord?.id) return;
+    try {
+      const r = await getMembershipFeeReceipt(feeRecord.id);
+      setReceipt(r);
+      setReceiptOpen(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to load receipt");
+    }
   }
 
   return (
@@ -183,6 +232,71 @@ function MemberDetail() {
                 }
               />
               <Row label="Last updated" value={formatDateTime(member.updated_at)} />
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-2">
+            <CardHeader className="flex flex-row items-center justify-between gap-2">
+              <CardTitle>Membership Fee (₹100 Cash Only)</CardTitle>
+              {feeRecord ? (
+                <Badge
+                  variant={feeRecord.payment_status === "paid" ? "default" : "outline"}
+                  className={
+                    feeRecord.payment_status === "paid"
+                      ? "bg-success text-success-foreground capitalize"
+                      : feeRecord.payment_status === "pending"
+                        ? "border-warning/40 bg-warning/10 text-warning capitalize"
+                        : "capitalize"
+                  }
+                >
+                  {feeRecord.payment_status}
+                </Badge>
+              ) : (
+                <Badge variant="secondary">Historical / No Fee</Badge>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {feeRecord ? (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-4 text-sm">
+                    <div>
+                      <span className="text-muted-foreground">Amount</span>
+                      <p className="font-semibold">₹{Number(feeRecord.fee_amount).toFixed(2)}</p>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Payment Mode</span>
+                      <p className="font-semibold uppercase">{feeRecord.payment_mode}</p>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Receipt Number</span>
+                      <p className="font-mono font-medium">{feeRecord.receipt_number || "—"}</p>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Collected By</span>
+                      <p className="font-medium">
+                        {feeRecord.collected_by_name || (feeRecord.payment_status === "paid" ? "Staff" : "—")}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    {feeRecord.payment_status === "pending" && (
+                      <Button type="button" size="sm" onClick={handleCollectFee} disabled={collectingFee}>
+                        <Banknote className="mr-1.5 size-4" />
+                        {collectingFee ? "Confirming..." : "Confirm Cash Received (₹100)"}
+                      </Button>
+                    )}
+                    {feeRecord.payment_status === "paid" && (
+                      <Button type="button" size="sm" variant="outline" onClick={handleViewReceipt}>
+                        <Receipt className="mr-1.5 size-4" /> View / Print Receipt
+                      </Button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Historical member record — no automatic membership fee generated.
+                </p>
+              )}
             </CardContent>
           </Card>
 
@@ -330,6 +444,7 @@ function MemberDetail() {
           />
         </TabsContent>
       </Tabs>
+      <MembershipFeeReceiptDialog open={receiptOpen} onOpenChange={setReceiptOpen} receipt={receipt} />
     </>
   );
 }

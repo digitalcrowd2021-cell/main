@@ -51,6 +51,7 @@ const NAV: NavGroup[] = [
     items: [
       { label: "All Members", to: "/members", permission: ["members", "view"] },
       { label: "Register Member", to: "/members/new", permission: ["members", "create"] },
+      { label: "Membership Fees", to: "/membership-fees", permission: ["membership_fee", "view"] },
       { label: "KYC", to: "/kyc", permission: ["kyc", "view"] },
       { label: "Application Forms", to: "/forms", permission: ["members", "view"] },
       { label: "Member Ledger", to: "/members", permission: ["reports", "view"] },

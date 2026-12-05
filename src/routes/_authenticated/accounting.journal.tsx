@@ -133,6 +133,7 @@ function JournalPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All modules</SelectItem>
+              <SelectItem value="membership_fee">Membership fee</SelectItem>
               <SelectItem value="share_capital">Share capital</SelectItem>
               <SelectItem value="savings">Savings</SelectItem>
               <SelectItem value="loans">Loans</SelectItem>

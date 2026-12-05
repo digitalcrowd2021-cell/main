@@ -5,6 +5,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { useSession } from "@/hooks/use-session";
+import { formatDate } from "@/lib/format";
 import { GENDERS, INDIAN_STATES, KYC_STATUSES, MEMBER_STATUSES, RELATIONSHIPS } from "@/lib/constants";
 import { memberSchema, type MemberFormValues } from "@/lib/schemas";
 import { toast } from "sonner";
@@ -55,6 +58,7 @@ export function MemberForm({
   /** On "create" Aadhaar and a portal password are mandatory. */
   mode?: "create" | "edit";
 }) {
+  const { session } = useSession();
   const [values, setValues] = useState<MemberFormValues>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -322,6 +326,37 @@ export function MemberForm({
           ))}
         </CardContent>
       </Card>
+
+      {mode === "create" && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-3">
+            <CardTitle className="text-base">Membership Fee (Mandatory)</CardTitle>
+            <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning">
+              Pending Payment
+            </Badge>
+          </CardHeader>
+          <CardContent className="grid gap-4 md:grid-cols-5">
+            <Field label="Membership Fee">
+              <Input value="₹100.00" readOnly disabled className="font-semibold" />
+            </Field>
+            <Field label="Payment Mode">
+              <Input value="CASH ONLY" readOnly disabled className="font-medium" />
+            </Field>
+            <Field label="Payment Status">
+              <Input value="Pending" readOnly disabled />
+            </Field>
+            <Field label="Collection Date">
+              <Input value={formatDate(new Date())} readOnly disabled />
+            </Field>
+            <Field label="Collected By">
+              <Input value={session?.profile?.full_name || "Current Staff"} readOnly disabled />
+            </Field>
+            <p className="text-xs text-muted-foreground md:col-span-5">
+              Membership remains <strong>Pending Payment</strong> upon registration until physical cash of ₹100 is confirmed on the next step.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="space-y-4 pt-6">

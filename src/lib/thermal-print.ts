@@ -66,6 +66,9 @@ function formatInrSymbol(amount: number): string {
 
 export function getReceiptHeading(txnType: string): { title: string; amountLabel: string; signLabel: string } {
   const t = txnType.toLowerCase();
+  if (t === "membership_fee") {
+    return { title: "MEMBERSHIP FEE RECEIPT", amountLabel: "AMOUNT:", signLabel: "Member Sign" };
+  }
   if (t === "deposit") {
     return { title: "CASH DEPOSIT RECEIPT", amountLabel: "DEPOSITED:", signLabel: "Member Sign" };
   }

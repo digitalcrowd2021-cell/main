@@ -26,10 +26,12 @@ import ledgerRoutes from './routes/ledger.routes.js';
 import backupRoutes from "./routes/backup.routes.js";
 import expensesRoutes from './routes/expenses.routes.js';
 import walletRoutes from './routes/wallet.routes.js';
+import membershipFeesRoutes, { membershipsFeeAliasRouter } from './routes/membership-fees.routes.js';
 // import maintenanceRoutes from './routes/maintenance.routes.js';
 import { migrateExpenses } from './services/migrate-expenses.js';
 // import { migrateMaintenance } from './services/migrate-maintenance.js';
 import { migrateLoanDisbursements } from './services/migrate-loan-disbursements.js';
+import { migrateMembershipFees } from './services/migrate-membership-fees.js';
 import { initializeBackupScheduler } from './services/backup.service.js';
 
 const app = express();
@@ -99,6 +101,8 @@ app.use('/api/backups', backupRoutes);
 app.use('/api/expenses', expensesRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/accounting/wallet', walletRoutes);
+app.use('/api/membership-fees', membershipFeesRoutes);
+app.use('/api/memberships', membershipsFeeAliasRouter);
 
 app.use((_req, res) => res.status(404).json({ error: 'Endpoint not found' }));
 app.use(errorHandler);
@@ -109,6 +113,7 @@ async function start() {
     console.log(`[api] connected to MySQL ${config.db.host}:${config.db.port}/${config.db.database}`);
     try { await migrateExpenses(); } catch (e) { console.error('[migrate] expenses error:', e.message); }
     try { await migrateLoanDisbursements(); } catch (e) { console.error('[migrate] loan disbursements error:', e.message); }
+    try { await migrateMembershipFees(); } catch (e) { console.error('[migrate] membership fees error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {
     console.error('[api] could not reach MySQL. Is XAMPP running and the database imported?');
