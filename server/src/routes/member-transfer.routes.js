@@ -21,6 +21,7 @@ import {
   maskAccountNumber,
   previewFundTransfer,
 } from '../services/fund-transfers.js';
+import { dispatchMemberEventNotification } from '../services/notifications.js';
 
 const router = Router();
 router.use(requireMemberAuth);
@@ -171,6 +172,14 @@ router.post(
       ip: clientIp(req),
     });
 
+    void dispatchMemberEventNotification({
+      memberId: req.member.id,
+      eventType: 'mpin_changed',
+      title: 'MPIN Updated',
+      message: 'Your 6-digit Fund Transfer MPIN was changed successfully. Contact the society if you did not do this.',
+      idempotencyBase: `mpin_chg:${req.member.id}:${Date.now()}`,
+    });
+
     res.json({ ok: true, message: 'MPIN updated successfully' });
   }),
 );
@@ -218,6 +227,14 @@ router.post(
       severity: 'warning',
       description: 'Member reset MPIN after identity & portal password verification',
       ip: clientIp(req),
+    });
+
+    void dispatchMemberEventNotification({
+      memberId: req.member.id,
+      eventType: 'mpin_reset',
+      title: 'MPIN Reset Alert',
+      message: 'Your 6-digit Fund Transfer MPIN was reset. If this was not you, contact the society immediately.',
+      idempotencyBase: `mpin_rst:${req.member.id}:${Date.now()}`,
     });
 
     res.json({ ok: true, message: 'MPIN reset successfully' });
@@ -306,6 +323,15 @@ router.post(
         ? [id, req.member.id, data.beneficiary_member_id, data.beneficiary_account_id, data.nickname?.trim() || null, coolingMinutes]
         : [id, req.member.id, data.beneficiary_member_id, data.beneficiary_account_id, data.nickname?.trim() || null],
     );
+
+    void dispatchMemberEventNotification({
+      memberId: req.member.id,
+      eventType: 'beneficiary_added',
+      title: 'New Beneficiary Added',
+      message: 'A new recipient was added to your saved Fund Transfer beneficiaries.',
+      idempotencyBase: `ben_add:${id}`,
+    });
+
     res.status(201).json({ ok: true, id });
   }),
 );

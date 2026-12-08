@@ -4,12 +4,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Bell,
   CheckCircle2,
   Clock,
   Download,
   Eye,
+  FileCheck2,
   Lock,
   Printer,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sliders,
@@ -17,7 +20,12 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { adminTransferApi, type FundTransferSettings } from "@/lib/fund-transfers.functions";
+import {
+  adminComplianceApi,
+  adminNotificationsApi,
+  adminTransferApi,
+  type FundTransferSettings,
+} from "@/lib/fund-transfers.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { useSession } from "@/hooks/use-session";
 import { Badge } from "@/components/ui/badge";
@@ -75,6 +83,14 @@ function AdminFundTransfersPage() {
   const [suspendTarget, setSuspendTarget] = useState<{ memberId: string; name: string } | null>(null);
   const [suspendReason, setSuspendReason] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const [notifChannel, setNotifChannel] = useState("all");
+  const [notifStatus, setNotifStatus] = useState("all");
+  const [reviewDoc, setReviewDoc] = useState<any | null>(null);
+  const [reviewStatus, setReviewStatus] = useState<"pending_review" | "documents_submitted" | "under_legal_review" | "approved" | "rejected" | "expired_approval">("documents_submitted");
+  const [reviewRef, setReviewRef] = useState("");
+  const [reviewReviewer, setReviewReviewer] = useState("");
+  const [reviewNotes, setReviewNotes] = useState("");
 
   const dashQuery = useQuery({ queryKey: ["ft-admin-dash"], queryFn: adminTransferApi.dashboard });
   const listQuery = useQuery({
@@ -251,6 +267,8 @@ function AdminFundTransfersPage() {
           {can("fund_transfer", "security") && <TabsTrigger value="security">Member Security</TabsTrigger>}
           <TabsTrigger value="disputes">Disputes &amp; Reversals</TabsTrigger>
           <TabsTrigger value="reports">Reports</TabsTrigger>
+          {can("notifications", "view") && <TabsTrigger value="notifications">Notifications</TabsTrigger>}
+          {can("compliance", "view") && <TabsTrigger value="compliance">Legal Compliance</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="dashboard" className="space-y-4">
@@ -779,6 +797,34 @@ function AdminFundTransfersPage() {
             </Card>
           </div>
         </TabsContent>
+
+        {can("notifications", "view") && (
+          <TabsContent value="notifications" className="space-y-4">
+            <NotificationsAdminTab
+              channel={notifChannel}
+              setChannel={setNotifChannel}
+              status={notifStatus}
+              setStatus={setNotifStatus}
+              canRetry={can("notifications", "retry")}
+            />
+          </TabsContent>
+        )}
+
+        {can("compliance", "view") && (
+          <TabsContent value="compliance" className="space-y-4">
+            <ComplianceAdminTab
+              canEdit={can("compliance", "submit") || can("compliance", "manage")}
+              canApprove={can("compliance", "approve")}
+              onOpenReview={(doc) => {
+                setReviewDoc(doc);
+                setReviewStatus(doc.status || "documents_submitted");
+                setReviewRef(doc.approval_ref || "");
+                setReviewReviewer(doc.reviewer_name || "");
+                setReviewNotes(doc.review_notes || doc.summary || "");
+              }}
+            />
+          </TabsContent>
+        )}
       </Tabs>
 
       {/* Transaction Detail Modal */}
@@ -854,6 +900,317 @@ function AdminFundTransfersPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Compliance Review Modal */}
+      <Dialog open={!!reviewDoc} onOpenChange={(o) => !o && setReviewDoc(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Update Compliance Deliverable — {reviewDoc?.title}</DialogTitle></DialogHeader>
+          <div className="space-y-3 text-sm">
+            <div className="space-y-1">
+              <Label>Workflow Status</Label>
+              <Select value={reviewStatus} onValueChange={(v: any) => setReviewStatus(v)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="pending_review">pending_review</SelectItem>
+                  <SelectItem value="documents_submitted">documents_submitted</SelectItem>
+                  <SelectItem value="under_legal_review">under_legal_review</SelectItem>
+                  {can("compliance", "approve") && <SelectItem value="approved">approved</SelectItem>}
+                  {can("compliance", "approve") && <SelectItem value="rejected">rejected</SelectItem>}
+                  {can("compliance", "approve") && <SelectItem value="expired_approval">expired_approval</SelectItem>}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label>Documentary Reference # {reviewStatus === "approved" && "*"}</Label>
+              <Input value={reviewRef} onChange={(e) => setReviewRef(e.target.value)} placeholder="e.g. BOARD-RES-2026-01 or ADV-OP-2026" />
+            </div>
+            <div className="space-y-1">
+              <Label>Legal Reviewer / Sign-Off Name {reviewStatus === "approved" && "*"}</Label>
+              <Input value={reviewReviewer} onChange={(e) => setReviewReviewer(e.target.value)} placeholder="Name of Advocate / Compliance Officer" />
+            </div>
+            <div className="space-y-1">
+              <Label>Review Notes</Label>
+              <Input value={reviewNotes} onChange={(e) => setReviewNotes(e.target.value)} placeholder="Optional remarks..." />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReviewDoc(null)}>Cancel</Button>
+            <Button
+              disabled={busy}
+              onClick={async () => {
+                if (!reviewDoc) return;
+                setBusy(true);
+                try {
+                  if (reviewStatus === "approved" || reviewStatus === "rejected" || reviewStatus === "expired_approval" || reviewStatus === "under_legal_review") {
+                    await adminComplianceApi.review(reviewDoc.doc_key, {
+                      status: reviewStatus,
+                      approval_ref: reviewRef,
+                      reviewer_name: reviewReviewer,
+                      review_notes: reviewNotes,
+                    });
+                  } else {
+                    await adminComplianceApi.submit(reviewDoc.doc_key, {
+                      summary: reviewNotes || reviewRef,
+                    });
+                  }
+                  toast.success("Compliance deliverable updated");
+                  setReviewDoc(null);
+                  await queryClient.invalidateQueries({ queryKey: ["admin-compliance"] });
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Failed to update compliance status");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Save Status
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
+  );
+}
+
+function NotificationsAdminTab({
+  channel,
+  setChannel,
+  status,
+  setStatus,
+  canRetry,
+}: {
+  channel: string;
+  setChannel: (v: string) => void;
+  status: string;
+  setStatus: (v: string) => void;
+  canRetry: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const providersQuery = useQuery({ queryKey: ["admin-notif-providers"], queryFn: adminNotificationsApi.providers });
+  const listQuery = useQuery({
+    queryKey: ["admin-notif-list", channel, status],
+    queryFn: () => adminNotificationsApi.list({ channel, status, pageSize: 100 }),
+  });
+
+  const providers = providersQuery.data;
+  const stats = listQuery.data?.stats || {};
+  const items = listQuery.data?.rows || [];
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardContent className="p-4">
+            <p className="text-xs uppercase text-muted-foreground">Email (SMTP)</p>
+            <p className="mt-1 font-semibold">{providers?.email?.configured ? `Configured (${providers.email.provider})` : "Not Configured (Safe No-Op)"}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <p className="text-xs uppercase text-muted-foreground">SMS Provider</p>
+            <p className="mt-1 font-semibold">{providers?.sms?.configured ? `Configured (${providers.sms.provider})` : "Not Configured (Safe No-Op)"}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <p className="text-xs uppercase text-muted-foreground">WhatsApp Business</p>
+            <p className="mt-1 font-semibold">{providers?.whatsapp?.configured ? `Configured (${providers.whatsapp.provider})` : "Optional / Disabled"}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <p className="text-xs uppercase text-muted-foreground">Delivery Queue Stats</p>
+            <p className="mt-1 text-sm font-semibold">
+              Sent: {Number(stats.sent || 0) + Number(stats.delivered || 0)} · Pending: {Number(stats.pending || 0)} · Failed: {Number(stats.failed || 0)}
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base"><Bell className="size-4" /> Notification Outbox &amp; Delivery Reports</CardTitle>
+            <CardDescription>Async queue with exponential backoff retries. Credentials are never exposed.</CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={channel} onValueChange={setChannel}>
+              <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Channels</SelectItem>
+                <SelectItem value="in_app">In-App</SelectItem>
+                <SelectItem value="email">Email</SelectItem>
+                <SelectItem value="sms">SMS</SelectItem>
+                <SelectItem value="whatsapp">WhatsApp</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={status} onValueChange={setStatus}>
+              <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Statuses</SelectItem>
+                <SelectItem value="pending">Pending</SelectItem>
+                <SelectItem value="sent">Sent</SelectItem>
+                <SelectItem value="delivered">Delivered</SelectItem>
+                <SelectItem value="failed">Failed</SelectItem>
+              </SelectContent>
+            </Select>
+            {canRetry && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  const res = await adminNotificationsApi.processQueue();
+                  toast.success(`Processed: ${res?.processed ?? 0} (Sent: ${res?.sent ?? 0})`);
+                  await queryClient.invalidateQueries({ queryKey: ["admin-notif-list"] });
+                }}
+              >
+                <RefreshCw className="mr-1.5 size-3.5" /> Process Queue
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                <th className="py-2">Time</th>
+                <th className="py-2">Channel</th>
+                <th className="py-2">Event</th>
+                <th className="py-2">Member / Target</th>
+                <th className="py-2">Status</th>
+                <th className="py-2">Attempts</th>
+                <th className="py-2 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((n: any) => (
+                <tr key={n.id} className="border-b last:border-0">
+                  <td className="py-2 text-xs text-muted-foreground whitespace-nowrap">{formatDateTime(n.created_at)}</td>
+                  <td className="py-2 uppercase text-xs font-medium">{n.channel}</td>
+                  <td className="py-2 text-xs">{n.event_type || n.title}</td>
+                  <td className="py-2 text-xs">{n.member_name || "—"} {n.recipient_address ? `(${n.recipient_address})` : ""}</td>
+                  <td className="py-2"><Badge variant="outline">{n.status}</Badge></td>
+                  <td className="py-2 text-xs tabular">{n.attempt_count}/{n.max_attempts}</td>
+                  <td className="py-2 text-right">
+                    {canRetry && n.status === "failed" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        onClick={async () => {
+                          await adminNotificationsApi.retry(n.id);
+                          toast.success("Notification queued for retry");
+                          await queryClient.invalidateQueries({ queryKey: ["admin-notif-list"] });
+                        }}
+                      >
+                        Retry
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {items.length === 0 && (
+                <tr><td colSpan={7} className="py-6 text-center text-muted-foreground">No notification records found.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function ComplianceAdminTab({
+  canEdit,
+  canApprove,
+  onOpenReview,
+}: {
+  canEdit: boolean;
+  canApprove: boolean;
+  onOpenReview: (doc: any) => void;
+}) {
+  const compQuery = useQuery({ queryKey: ["admin-compliance"], queryFn: adminComplianceApi.list });
+  const consentsQuery = useQuery({ queryKey: ["admin-compliance-consents"], queryFn: adminComplianceApi.consents });
+
+  const docs = compQuery.data?.documents || [];
+  const summary = compQuery.data?.counts || {};
+  const consents = consentsQuery.data?.rows ?? consentsQuery.data?.consents ?? [];
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base"><FileCheck2 className="size-4" /> Legal &amp; Regulatory Readiness Checklist</CardTitle>
+          <CardDescription>
+            Separate from operational Fund Transfer Settings. Documentary evidence &amp; legal sign-off required before live production activation.
+            Approved: {summary.approved ?? 0}/{docs.length || 10}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                <th className="py-2">Deliverable</th>
+                <th className="py-2">Status</th>
+                <th className="py-2">Reference #</th>
+                <th className="py-2">Reviewer</th>
+                <th className="py-2 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {docs.map((d: any) => (
+                <tr key={d.doc_key} className="border-b last:border-0">
+                  <td className="py-2">
+                    <div className="font-medium">{d.title}</div>
+                    <div className="text-xs text-muted-foreground">{d.summary || d.category}</div>
+                  </td>
+                  <td className="py-2"><Badge variant="outline">{d.effective_status || d.status}</Badge></td>
+                  <td className="py-2 text-xs font-mono">{d.approval_ref || "—"}</td>
+                  <td className="py-2 text-xs">{d.reviewer_name || "—"}</td>
+                  <td className="py-2 text-right">
+                    {(canEdit || canApprove) && (
+                      <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onOpenReview(d)}>
+                        Update / Review
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Recent Member Terms &amp; Privacy Consents ({consents.length})</CardTitle>
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                <th className="py-2">Member</th>
+                <th className="py-2">Consent Type</th>
+                <th className="py-2">Version</th>
+                <th className="py-2">Accepted At</th>
+              </tr>
+            </thead>
+            <tbody>
+              {consents.slice(0, 20).map((c: any) => (
+                <tr key={c.id} className="border-b last:border-0">
+                  <td className="py-2 font-medium">{c.full_name} ({c.member_number})</td>
+                  <td className="py-2 text-xs">{c.consent_type}</td>
+                  <td className="py-2 text-xs font-mono">{c.document_version}</td>
+                  <td className="py-2 text-xs text-muted-foreground">{formatDateTime(c.accepted_at)}</td>
+                </tr>
+              ))}
+              {consents.length === 0 && (
+                <tr><td colSpan={4} className="py-4 text-center text-muted-foreground">No member consents recorded yet.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

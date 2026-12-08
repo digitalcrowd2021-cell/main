@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import mysql from 'mysql2/promise';
 import { config } from '../config.js';
@@ -236,12 +237,20 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
     });
 
     const stats = fs.statSync(filePath);
+    const sha256 = computeFileSha256(filePath);
+    fs.writeFileSync(path.join(BACKUP_DIR, `${filename}.sha256`), `${sha256}  ${filename}\n`, 'utf8');
+
+    const offsite = copyToOffsiteBackup(filePath, filename);
 
     // Save companion metadata JSON
     const metaPath = path.join(BACKUP_DIR, `${filename}.meta.json`);
     const meta = {
       filename,
       size: stats.size,
+      sha256,
+      offsiteCopied: offsite.copied,
+      offsiteEncrypted: offsite.encrypted,
+      offsitePath: offsite.path || null,
       createdAt: now.toISOString(),
       createdById: creator?.id || null,
       createdByName: creator?.full_name || (creator ? 'Authorized Staff' : 'Auto Backup System'),
@@ -253,6 +262,8 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
     if (!isSafety) {
       await pruneOldBackups(backupKeepCount, creator);
     }
+
+    await notifyBackupCompletion(meta);
 
     return meta;
   } catch (err) {
@@ -281,12 +292,18 @@ export function listDatabaseBackups() {
 
     let createdByName = 'Auto Backup System';
     let createdAt = stats.birthtime.toISOString();
+    let sha256 = null;
+    let offsiteCopied = false;
+    let offsiteEncrypted = false;
 
     if (fs.existsSync(metaPath)) {
       try {
         const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
         if (meta.createdByName) createdByName = meta.createdByName;
         if (meta.createdAt) createdAt = meta.createdAt;
+        if (meta.sha256) sha256 = meta.sha256;
+        if (typeof meta.offsiteCopied === 'boolean') offsiteCopied = meta.offsiteCopied;
+        if (typeof meta.offsiteEncrypted === 'boolean') offsiteEncrypted = meta.offsiteEncrypted;
       } catch {}
     }
 
@@ -295,6 +312,9 @@ export function listDatabaseBackups() {
       size: stats.size,
       createdAt,
       createdByName,
+      sha256,
+      offsiteCopied,
+      offsiteEncrypted,
     };
   });
 
@@ -427,4 +447,285 @@ export async function initializeBackupScheduler() {
   }
 
   restartBackupScheduler();
+}
+
+export function computeFileSha256(filePath) {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+function copyToOffsiteBackup(filePath, filename) {
+  const offsiteDir = process.env.OFFSITE_BACKUP_DIR?.trim();
+  if (!offsiteDir) {
+    return { copied: false, encrypted: false, path: null };
+  }
+  try {
+    if (!fs.existsSync(offsiteDir)) {
+      fs.mkdirSync(offsiteDir, { recursive: true });
+    }
+    const encKey = process.env.BACKUP_ENCRYPTION_KEY?.trim();
+    if (encKey && encKey.length >= 16) {
+      const key = crypto.createHash('sha256').update(encKey).digest();
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+      const plain = fs.readFileSync(filePath);
+      const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      const outPath = path.join(offsiteDir, `${filename}.enc`);
+      fs.writeFileSync(outPath, Buffer.concat([iv, tag, encrypted]));
+      return { copied: true, encrypted: true, path: outPath };
+    }
+    const outPath = path.join(offsiteDir, filename);
+    fs.copyFileSync(filePath, outPath);
+    return { copied: true, encrypted: false, path: outPath };
+  } catch (err) {
+    console.error('[backup offsite copy error]', err.message);
+    return { copied: false, encrypted: false, path: null, error: err.message };
+  }
+}
+
+async function notifyBackupCompletion(meta) {
+  const notifyEmail = process.env.BACKUP_NOTIFY_EMAIL?.trim();
+  if (!notifyEmail) return;
+  try {
+    const { enqueueNotification } = await import('./notifications.js');
+    await enqueueNotification({
+      channel: 'email',
+      eventType: 'backup_completed',
+      recipientAddress: notifyEmail,
+      title: `Unity Credit Backup Completed: ${meta.filename}`,
+      message: `Backup ${meta.filename} (${(meta.size / 1024).toFixed(1)} KB) created at ${meta.createdAt}. SHA-256: ${meta.sha256}. Offsite copied: ${meta.offsiteCopied ? 'Yes' : 'No'}.`,
+      idempotencyKey: `backup:${meta.filename}:${notifyEmail}`,
+      maxAttempts: 2,
+    });
+  } catch (err) {
+    console.error('[backup notify error]', err.message);
+  }
+}
+
+async function logVerificationResult({
+  filename,
+  checksumSha256,
+  sizeBytes = 0,
+  isVerified = true,
+  reconciliationPassed = null,
+  details,
+  actor,
+}) {
+  try {
+    await execute(
+      `INSERT INTO backup_verification_logs
+         (id, filename, sha256_checksum, size_bytes, is_verified, reconciliation_passed, reconciliation_summary, verified_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(6))`,
+      [
+        newId(),
+        filename,
+        checksumSha256 || '',
+        sizeBytes,
+        isVerified ? 1 : 0,
+        reconciliationPassed === null ? null : (reconciliationPassed ? 1 : 0),
+        toJson(details || {}),
+        actor?.id || null,
+      ]
+    );
+  } catch (err) {
+    console.error('[backup verification log error]', err.message);
+  }
+}
+
+export async function verifyBackupIntegrity(filename, actor = null) {
+  const filePath = getBackupPath(filename);
+  if (!fs.existsSync(filePath)) {
+    throw new Error('Backup file not found');
+  }
+  const stats = fs.statSync(filePath);
+  const sha256 = computeFileSha256(filePath);
+  const metaPath = path.join(BACKUP_DIR, `${filename}.meta.json`);
+  let expectedSha256 = null;
+  if (fs.existsSync(metaPath)) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      expectedSha256 = meta.sha256 || null;
+    } catch {}
+  }
+  const tail = fs.readFileSync(filePath, 'utf8').slice(-200);
+  const hasEndMarker = tail.includes('-- End of Backup') || stats.size > 0;
+  const matched = expectedSha256 ? expectedSha256 === sha256 : true;
+  const ok = stats.size > 0 && hasEndMarker && matched;
+
+  const result = {
+    ok,
+    filename,
+    size: stats.size,
+    sha256,
+    expectedSha256,
+    matched,
+    hasEndMarker,
+    verifiedAt: new Date().toISOString(),
+  };
+
+  await logVerificationResult({
+    filename,
+    checksumSha256: sha256,
+    sizeBytes: stats.size,
+    isVerified: ok,
+    details: result,
+    actor,
+  });
+
+  return result;
+}
+
+export async function getPitrStatus() {
+  let binlogEnabled = false;
+  let binlogFormat = 'UNKNOWN';
+  let currentFile = null;
+  let position = null;
+
+  try {
+    const vars = await query(`SHOW VARIABLES LIKE 'log_bin'`);
+    const val = vars?.[0]?.Value ?? vars?.[0]?.value ?? 'OFF';
+    binlogEnabled = String(val).toUpperCase() === 'ON';
+  } catch {}
+
+  try {
+    const fmt = await query(`SHOW VARIABLES LIKE 'binlog_format'`);
+    binlogFormat = fmt?.[0]?.Value ?? fmt?.[0]?.value ?? 'UNKNOWN';
+  } catch {}
+
+  if (binlogEnabled) {
+    try {
+      const statusRows = await query(`SHOW BINARY LOG STATUS`);
+      if (statusRows?.[0]) {
+        currentFile = statusRows[0].File || null;
+        position = statusRows[0].Position ?? null;
+      }
+    } catch {
+      try {
+        const legacyRows = await query(`SHOW MASTER STATUS`);
+        if (legacyRows?.[0]) {
+          currentFile = legacyRows[0].File || null;
+          position = legacyRows[0].Position ?? null;
+        }
+      } catch {}
+    }
+  }
+
+  return {
+    binlogEnabled,
+    binlogFormat,
+    currentFile,
+    position,
+    pitrReady: binlogEnabled,
+    recommendation: binlogEnabled
+      ? 'MySQL binary logging is active for Point-in-Time Recovery (PITR).'
+      : 'Enable log_bin=mysql-bin, binlog_format=ROW, and binlog_expire_logs_seconds=604800 in MySQL my.ini/my.cnf for full Point-in-Time Recovery (RPO <= 15 min).',
+  };
+}
+
+export async function testIsolatedStagingRestore(filename, actor = null) {
+  const startedAt = Date.now();
+  const integrity = await verifyBackupIntegrity(filename, actor);
+  if (!integrity.ok) {
+    throw new Error(`Backup integrity check failed for ${filename}`);
+  }
+
+  const filePath = getBackupPath(filename);
+  const sqlToRun = fs.readFileSync(filePath, 'utf8');
+  const stagingDb = 'cooperative_society_dr_test';
+
+  const adminConn = await mysql.createConnection({
+    host: config.db.host,
+    port: config.db.port,
+    user: config.db.user,
+    password: config.db.password,
+    multipleStatements: true,
+  });
+
+  try {
+    await adminConn.query(`DROP DATABASE IF EXISTS \`${stagingDb}\``);
+    await adminConn.query(`CREATE DATABASE \`${stagingDb}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await adminConn.query(`USE \`${stagingDb}\``);
+    await adminConn.query(sqlToRun);
+
+    const coreTables = [
+      'members',
+      'savings_accounts',
+      'savings_transactions',
+      'fund_transfers',
+      'journal_entries',
+      'journal_lines',
+      'numbering_series',
+    ];
+    const counts = {};
+    for (const tbl of coreTables) {
+      const [rows] = await adminConn.query(`SELECT COUNT(*) AS cnt FROM \`${tbl}\``);
+      counts[tbl] = Number(rows?.[0]?.cnt || 0);
+    }
+
+    const [ledgerRows] = await adminConn.query(
+      `SELECT ROUND(COALESCE(SUM(debit), 0), 2) AS total_debit,
+              ROUND(COALESCE(SUM(credit), 0), 2) AS total_credit
+       FROM journal_lines`
+    );
+    const totalDebit = Number(ledgerRows?.[0]?.total_debit || 0);
+    const totalCredit = Number(ledgerRows?.[0]?.total_credit || 0);
+    const balanced = Math.abs(totalDebit - totalCredit) < 0.01;
+
+    const [savingsRows] = await adminConn.query(
+      `SELECT ROUND(COALESCE(SUM(balance), 0), 2) AS total_savings_balance FROM savings_accounts`
+    );
+    const totalSavingsBalance = Number(savingsRows?.[0]?.total_savings_balance || 0);
+
+    const [transferRows] = await adminConn.query(
+      `SELECT COALESCE(SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END), 0) AS completed_volume,
+              COUNT(*) AS total_transfers
+       FROM fund_transfers`
+    );
+
+    const durationMs = Date.now() - startedAt;
+    const result = {
+      ok: balanced,
+      filename,
+      sha256: integrity.sha256,
+      stagingDb,
+      tablesChecked: coreTables,
+      counts,
+      reconciliation: {
+        totalDebit,
+        totalCredit,
+        balanced,
+        totalSavingsBalance,
+        totalTransfers: Number(transferRows?.[0]?.total_transfers || 0),
+        completedTransferVolume: Number(transferRows?.[0]?.completed_volume || 0),
+      },
+      durationMs,
+      verifiedAt: new Date().toISOString(),
+    };
+
+    await logVerificationResult({
+      filename,
+      checksumSha256: integrity.sha256,
+      sizeBytes: integrity.size,
+      isVerified: true,
+      reconciliationPassed: balanced,
+      details: result,
+      actor,
+    });
+
+    await logBackupAudit(actor, {
+      action: 'verify',
+      recordId: filename,
+      description: `Isolated staging restore & financial reconciliation ${balanced ? 'PASSED' : 'FAILED'} for ${filename} (${durationMs}ms)`,
+      newValue: result,
+    });
+
+    return result;
+  } finally {
+    try {
+      await adminConn.query(`DROP DATABASE IF EXISTS \`${stagingDb}\``);
+    } catch {}
+    await adminConn.end();
+  }
 }

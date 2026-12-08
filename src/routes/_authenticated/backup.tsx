@@ -26,6 +26,9 @@ import {
   deleteBackup,
   restoreBackup,
   toggleAutoBackup,
+  getDrStatus,
+  verifyBackup,
+  testStagingRestore,
   type BackupItem,
   type BackupStatus,
 } from "@/lib/backup.functions";
@@ -110,6 +113,44 @@ function BackupPage() {
   const submitDelete = useServerFn(deleteBackup);
   const submitRestore = useServerFn(restoreBackup);
   const submitToggleAuto = useServerFn(toggleAutoBackup);
+  const fetchDrStatus = useServerFn(getDrStatus);
+  const submitVerify = useServerFn(verifyBackup);
+  const submitTestRestore = useServerFn(testStagingRestore);
+
+  const drQuery = useQuery({
+    queryKey: ["backup-dr-status"],
+    queryFn: () => fetchDrStatus(),
+  });
+
+  const verifyMutation = useMutation({
+    mutationFn: (filename: string) => submitVerify({ data: { filename } }),
+    onSuccess: (res) => {
+      const r = res.result;
+      if (r?.ok) {
+        toast.success(`SHA-256 verified for ${r.filename}`);
+      } else {
+        toast.error(`Integrity check failed for ${r?.filename}`);
+      }
+      queryClient.invalidateQueries({ queryKey: ["backup-dr-status"] });
+    },
+    onError: (err: any) => toast.error(err.message || "Integrity verification failed"),
+  });
+
+  const testRestoreMutation = useMutation({
+    mutationFn: (filename: string) => submitTestRestore({ data: { filename } }),
+    onSuccess: (res) => {
+      const r = res.result;
+      if (r?.ok) {
+        toast.success(
+          `Staging restore passed (${r.durationMs}ms): Debit ${r.reconciliation?.totalDebit} = Credit ${r.reconciliation?.totalCredit}`,
+        );
+      } else {
+        toast.error(`Staging restore reconciliation failed for ${r?.filename}`);
+      }
+      queryClient.invalidateQueries({ queryKey: ["backup-dr-status"] });
+    },
+    onError: (err: any) => toast.error(err.message || "Staging restore failed"),
+  });
 
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["backups"],
@@ -455,6 +496,19 @@ function BackupPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
+              {drQuery.data && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className={drQuery.data.pitr.pitrReady ? "border-success/40 text-success" : "border-warning/40 text-warning"}>
+                      MySQL PITR (log_bin): {drQuery.data.pitr.pitrReady ? "ON" : "OFF"}
+                    </Badge>
+                    <Badge variant="outline">
+                      Offsite Copy: {drQuery.data.offsiteConfigured ? (drQuery.data.encryptionConfigured ? "AES-256-GCM" : "Plain") : "Not Configured"}
+                    </Badge>
+                  </div>
+                  <span className="text-muted-foreground">{drQuery.data.pitr.recommendation}</span>
+                </div>
+              )}
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b bg-muted/40 text-xs font-semibold uppercase text-muted-foreground">
@@ -500,6 +554,32 @@ function BackupPage() {
                             <Download className="mr-1 size-3.5 text-primary" />
                             Download
                           </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-2.5 text-xs"
+                            disabled={verifyMutation.isPending}
+                            onClick={() => verifyMutation.mutate(item.filename)}
+                            title="Verify SHA-256 checksum and SQL archive integrity"
+                          >
+                            <CheckCircle2 className="mr-1 size-3.5 text-success" />
+                            Verify
+                          </Button>
+
+                          {canManage && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-8 px-2.5 text-xs"
+                              disabled={testRestoreMutation.isPending}
+                              onClick={() => testRestoreMutation.mutate(item.filename)}
+                              title="Restore into isolated staging DB and reconcile double-entry ledger"
+                            >
+                              <RefreshCw className="mr-1 size-3.5 text-primary" />
+                              Test Restore
+                            </Button>
+                          )}
 
                           {isSuperAdmin && (
                             <Button

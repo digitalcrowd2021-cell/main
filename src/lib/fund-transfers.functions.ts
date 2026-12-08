@@ -187,6 +187,18 @@ export const memberTransferApi = {
       body: {},
       token: getMemberToken(),
     }),
+  getConsent: () =>
+    apiRequest<{
+      accepted: boolean;
+      version: string;
+      accepted_at: string | null;
+    }>("/member/transfer/consent", { token: getMemberToken() }),
+  acceptConsent: () =>
+    apiRequest<{ ok: boolean; accepted: boolean; version: string }>("/member/transfer/consent", {
+      method: "POST",
+      body: { accepted: true },
+      token: getMemberToken(),
+    }),
 };
 
 /* ------------------------------------------------------------- Admin Panel */
@@ -234,4 +246,34 @@ export const adminTransferApi = {
     if (to) qs.set("to", to);
     return api.get(`/admin/transfers/reports?${qs.toString()}`);
   },
+};
+
+export const adminNotificationsApi = {
+  providers: () => api.get<any>("/admin/notifications/providers"),
+  list: (params: { channel?: string; status?: string; pageSize?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.channel && params.channel !== "all") qs.set("channel", params.channel);
+    if (params.status && params.status !== "all") qs.set("status", params.status);
+    if (params.pageSize) qs.set("pageSize", String(params.pageSize));
+    return api.get<{ total: number; rows: any[]; stats: any }>(`/admin/notifications?${qs.toString()}`);
+  },
+  processQueue: () => api.post<{ processed: number; sent: number; retried: number; failed: number }>("/admin/notifications/process", {}),
+  retry: (id: string) => api.post<{ ok: boolean }>(`/admin/notifications/${encodeURIComponent(id)}/retry`, {}),
+};
+
+export const adminComplianceApi = {
+  list: () => api.get<{ documents: any[]; counts: any; is_legally_cleared: boolean }>("/admin/compliance"),
+  submit: (docKey: string, payload: { version?: string; summary?: string; document_path?: string }) =>
+    api.post<{ ok: boolean }>(`/admin/compliance/${encodeURIComponent(docKey)}/submit`, payload),
+  review: (
+    docKey: string,
+    payload: {
+      status: "pending_review" | "documents_submitted" | "under_legal_review" | "approved" | "rejected" | "expired_approval";
+      reviewer_name?: string;
+      approval_ref?: string;
+      expires_at?: string;
+      review_notes?: string;
+    },
+  ) => api.post<{ ok: boolean }>(`/admin/compliance/${encodeURIComponent(docKey)}/review`, payload),
+  consents: () => api.get<{ rows?: any[]; consents?: any[] }>("/admin/compliance/consents"),
 };

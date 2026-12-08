@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { execute, queryOne } from '../db.js';
 import { badRequest, forbidden, unauthorized } from './http.js';
 import { newId, toJson } from './util.js';
+import { dispatchMemberEventNotification } from '../services/notifications.js';
 
 export const MAX_MPIN_ATTEMPTS = 5;
 export const MPIN_LOCK_MINUTES = 15;
@@ -136,6 +137,13 @@ export async function verifyMemberMpin(memberId, pin, ip = null) {
     });
 
     if (locked) {
+      void dispatchMemberEventNotification({
+        memberId,
+        eventType: 'suspicious_activity',
+        title: 'Security Alert: MPIN Locked',
+        message: `Your 6-digit MPIN was temporarily locked for ${MPIN_LOCK_MINUTES} minutes after ${MAX_MPIN_ATTEMPTS} failed attempts.`,
+        idempotencyBase: `mpin_lock:${memberId}:${Date.now()}`,
+      });
       throw forbidden(`MPIN locked for ${MPIN_LOCK_MINUTES} minutes after ${MAX_MPIN_ATTEMPTS} failed attempts.`);
     }
     throw unauthorized(`Incorrect MPIN. ${MAX_MPIN_ATTEMPTS - attempts} attempt(s) remaining.`);

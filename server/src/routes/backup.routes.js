@@ -13,7 +13,11 @@ import {
   isValidBackupFilename,
   getBackupStatus,
   setAutoBackupConfig,
+  verifyBackupIntegrity,
+  getPitrStatus,
+  testIsolatedStagingRestore,
 } from '../services/backup.service.js';
+import { query } from '../db.js';
 
 const router = express.Router();
 
@@ -66,6 +70,60 @@ router.get(
   wrap(async (_req, res) => {
     const status = getBackupStatus();
     res.json({ ok: true, status });
+  }),
+);
+
+router.get(
+  '/dr-status',
+  requirePermission('backup', 'view'),
+  wrap(async (_req, res) => {
+    const pitr = await getPitrStatus();
+    const recentVerifications = await query(
+      `SELECT id, filename, sha256_checksum, size_bytes, is_verified, reconciliation_passed, reconciliation_summary, verified_by, created_at
+       FROM backup_verification_logs
+       ORDER BY created_at DESC
+       LIMIT 20`
+    );
+    res.json({
+      ok: true,
+      pitr,
+      offsiteConfigured: Boolean(process.env.OFFSITE_BACKUP_DIR?.trim()),
+      encryptionConfigured: Boolean(process.env.BACKUP_ENCRYPTION_KEY?.trim() && process.env.BACKUP_ENCRYPTION_KEY.trim().length >= 16),
+      notifyConfigured: Boolean(process.env.BACKUP_NOTIFY_EMAIL?.trim()),
+      recentVerifications,
+    });
+  }),
+);
+
+router.post(
+  '/verify/:file',
+  requireAnyPermission([
+    ['backup', 'view'],
+    ['backup', 'manage'],
+  ]),
+  wrap(async (req, res) => {
+    const filename = req.params.file;
+    if (!isValidBackupFilename(filename)) {
+      throw badRequest('Invalid backup filename');
+    }
+    const result = await verifyBackupIntegrity(filename, req.user);
+    res.json({ ok: true, result });
+  }),
+);
+
+router.post(
+  '/test-restore/:file',
+  requireAnyPermission([
+    ['backup', 'manage'],
+    ['backup', 'create'],
+  ]),
+  wrap(async (req, res) => {
+    const filename = req.params.file;
+    if (!isValidBackupFilename(filename)) {
+      throw badRequest('Invalid backup filename');
+    }
+    const result = await testIsolatedStagingRestore(filename, req.user);
+    res.json({ ok: true, result });
   }),
 );
 

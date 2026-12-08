@@ -52,6 +52,7 @@ function MemberFundTransferPage() {
   const beneficiariesQuery = useQuery({ queryKey: ["member-beneficiaries"], queryFn: memberTransferApi.listBeneficiaries });
   const historyQuery = useQuery({ queryKey: ["member-transfer-history"], queryFn: () => memberTransferApi.history(1, 25) });
   const notifQuery = useQuery({ queryKey: ["member-notifications"], queryFn: memberTransferApi.notifications });
+  const consentQuery = useQuery({ queryKey: ["member-transfer-consent"], queryFn: memberTransferApi.getConsent });
 
   const [tab, setTab] = useState("transfer");
   const [searchType, setSearchType] = useState<"mobile" | "account">("mobile");
@@ -88,6 +89,20 @@ function MemberFundTransferPage() {
   const historyRows = historyQuery.data?.rows ?? [];
   const notifications = notifQuery.data ?? [];
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const hasConsent = Boolean(consentQuery.data?.accepted);
+
+  async function handleAcceptConsent() {
+    setBusy(true);
+    try {
+      await memberTransferApi.acceptConsent();
+      await queryClient.invalidateQueries({ queryKey: ["member-transfer-consent"] });
+      toast.success("Transfer Terms & Privacy Notice accepted.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not record consent");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function refreshAll() {
     await Promise.all([
@@ -163,6 +178,10 @@ function MemberFundTransferPage() {
   async function handleExecute(e: React.FormEvent) {
     e.preventDefault();
     if (!preview || busy) return;
+    if (!hasConsent) {
+      toast.error("Please accept the Fund Transfer Terms & Privacy Notice before transferring funds.");
+      return;
+    }
     if (preview.require_mpin && !/^\d{6}$/.test(mpinInput)) {
       toast.error("Enter your 6-digit MPIN");
       return;
@@ -317,6 +336,21 @@ function MemberFundTransferPage() {
       </div>
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+        {!consentQuery.isLoading && !hasConsent && (
+          <Card className="border-warning/40 bg-warning/5">
+            <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold">Consent Required: Fund Transfer Terms &amp; Privacy Notice (v{consentQuery.data?.version || "1.0"})</p>
+                <p className="text-xs text-muted-foreground">
+                  By accepting, you acknowledge member-to-member transfer limits, MPIN security responsibilities, and transaction alert notifications.
+                </p>
+              </div>
+              <Button size="sm" onClick={handleAcceptConsent} disabled={busy}>
+                Accept Terms &amp; Privacy Notice
+              </Button>
+            </CardContent>
+          </Card>
+        )}
         <TabsList>
           <TabsTrigger value="transfer">Transfer Money</TabsTrigger>
           <TabsTrigger value="beneficiaries">Beneficiaries ({beneficiaries.length})</TabsTrigger>

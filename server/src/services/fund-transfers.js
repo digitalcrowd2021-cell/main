@@ -3,6 +3,7 @@ import { badRequest, forbidden, notFound } from '../lib/http.js';
 import { consumeTransferAuthorization, logSecurityEvent, verifyMemberMpin } from '../lib/mpin.js';
 import { money, newId, orNull, today } from '../lib/util.js';
 import { defaultSocietyId, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { dispatchMemberEventNotification } from './notifications.js';
 
 export function maskAccountNumber(accountNumber) {
   if (!accountNumber) return '****';
@@ -526,33 +527,35 @@ export async function executeFundTransfer({
       metadata: { receiver_member_id: receiverMemberId, amount },
       ip,
     });
+    void dispatchMemberEventNotification({
+      memberId: senderMemberId,
+      eventType: 'transfer_failed',
+      title: 'Fund Transfer Failed',
+      message: `Your fund transfer of ₹${Number(amount || 0).toFixed(2)} could not be completed: ${err.message}`,
+      idempotencyBase: `fail:${senderMemberId}:${idem}`,
+    });
     throw err;
   }
 
   // Post-commit notifications: failure here must NEVER reverse the committed transfer
   if (postCommitNotifications) {
-    try {
-      const n = postCommitNotifications;
-      await execute(
-        `INSERT INTO transaction_notifications (id, member_id, transfer_id, channel, title, message, status)
-         VALUES (?, ?, ?, 'in_app', ?, ?, 'sent'),
-                (?, ?, ?, 'in_app', ?, ?, 'sent')`,
-        [
-          newId(),
-          n.senderMemberId,
-          n.transferId,
-          `₹${n.totalDebit.toFixed(2)} Debited (${n.referenceNumber})`,
-          `₹${n.amount.toFixed(2)} transferred to ${n.receiverName} (${n.receiverMaskedAcct}). Ref: ${n.referenceNumber}. Available balance: ₹${n.senderNewBalance.toFixed(2)}.`,
-          newId(),
-          n.receiverMemberId,
-          n.transferId,
-          `₹${n.amount.toFixed(2)} Credited (${n.referenceNumber})`,
-          `Received ₹${n.amount.toFixed(2)} from ${n.senderName} (${n.senderMaskedAcct}). Ref: ${n.referenceNumber}.`,
-        ],
-      );
-    } catch (notifErr) {
-      console.error('[notifications] failed to queue transfer notifications:', notifErr.message);
-    }
+    const n = postCommitNotifications;
+    void dispatchMemberEventNotification({
+      memberId: n.senderMemberId,
+      transferId: n.transferId,
+      eventType: 'transfer_debit',
+      title: `₹${n.totalDebit.toFixed(2)} Debited (${n.referenceNumber})`,
+      message: `₹${n.amount.toFixed(2)} transferred to ${n.receiverName} (${n.receiverMaskedAcct}). Ref: ${n.referenceNumber}. Available balance: ₹${n.senderNewBalance.toFixed(2)}.`,
+      idempotencyBase: `debit:${n.transferId}`,
+    });
+    void dispatchMemberEventNotification({
+      memberId: n.receiverMemberId,
+      transferId: n.transferId,
+      eventType: 'transfer_credit',
+      title: `₹${n.amount.toFixed(2)} Credited (${n.referenceNumber})`,
+      message: `Received ₹${n.amount.toFixed(2)} from ${n.senderName} (${n.senderMaskedAcct}). Ref: ${n.referenceNumber}.`,
+      idempotencyBase: `credit:${n.transferId}`,
+    });
   }
 
   return { transfer: committed, idempotent: false };
@@ -690,5 +693,25 @@ export async function reverseFundTransfer(tx, adminUser, { transferId, reason, d
     ip,
   });
 
-  return await tx.queryOne(`SELECT * FROM fund_transfers WHERE id = ?`, [ft.id]);
+  const reversedRow = await tx.queryOne(`SELECT * FROM fund_transfers WHERE id = ?`, [ft.id]);
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: ft.sender_member_id,
+      transferId: ft.id,
+      eventType: 'transfer_reversed',
+      title: `Transfer Reversed (${ft.reference_number})`,
+      message: `₹${Number(ft.total_debit).toFixed(2)} has been credited back to your account for reversed transfer ${ft.reference_number}.`,
+      idempotencyBase: `rev_s:${ft.id}`,
+    });
+    void dispatchMemberEventNotification({
+      memberId: ft.receiver_member_id,
+      transferId: ft.id,
+      eventType: 'transfer_reversed',
+      title: `Transfer Reversed (${ft.reference_number})`,
+      message: `Transfer ${ft.reference_number} of ₹${Number(ft.amount).toFixed(2)} was reversed by society administration.`,
+      idempotencyBase: `rev_r:${ft.id}`,
+    });
+  });
+
+  return reversedRow;
 }

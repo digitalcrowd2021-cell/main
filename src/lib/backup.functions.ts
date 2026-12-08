@@ -7,6 +7,9 @@ export type BackupItem = {
   size: number;
   createdAt: string;
   createdByName: string;
+  sha256?: string | null;
+  offsiteCopied?: boolean;
+  offsiteEncrypted?: boolean;
 };
 
 export type BackupStatus = {
@@ -81,4 +84,38 @@ export const restoreBackup = createServerFn({ method: "POST" })
       message: string;
       result: { success: boolean; safetyBackup: string; restoredFrom: string };
     }>("/backup/restore", data);
+  });
+
+export const getDrStatus = createServerFn({ method: "GET" })
+  .middleware([requireApiAuth])
+  .handler(async ({ context }) => {
+    return context.api.get<{
+      ok: boolean;
+      pitr: {
+        binlogEnabled: boolean;
+        binlogFormat: string;
+        currentFile: string | null;
+        position: number | null;
+        pitrReady: boolean;
+        recommendation: string;
+      };
+      offsiteConfigured: boolean;
+      encryptionConfigured: boolean;
+      notifyConfigured: boolean;
+      recentVerifications: any[];
+    }>("/backup/dr-status");
+  });
+
+export const verifyBackup = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) => z.object({ filename: z.string().min(1) }).parse(input))
+  .handler(async ({ data, context }) => {
+    return context.api.post<{ ok: boolean; result: any }>(`/backup/verify/${encodeURIComponent(data.filename)}`, {});
+  });
+
+export const testStagingRestore = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) => z.object({ filename: z.string().min(1) }).parse(input))
+  .handler(async ({ data, context }) => {
+    return context.api.post<{ ok: boolean; result: any }>(`/backup/test-restore/${encodeURIComponent(data.filename)}`, {});
   });
