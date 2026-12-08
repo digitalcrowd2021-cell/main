@@ -27,11 +27,14 @@ import backupRoutes from "./routes/backup.routes.js";
 import expensesRoutes from './routes/expenses.routes.js';
 import walletRoutes from './routes/wallet.routes.js';
 import membershipFeesRoutes, { membershipsFeeAliasRouter } from './routes/membership-fees.routes.js';
+import memberTransferRoutes from './routes/member-transfer.routes.js';
+import adminTransfersRoutes from './routes/admin-transfers.routes.js';
 // import maintenanceRoutes from './routes/maintenance.routes.js';
 import { migrateExpenses } from './services/migrate-expenses.js';
 // import { migrateMaintenance } from './services/migrate-maintenance.js';
 import { migrateLoanDisbursements } from './services/migrate-loan-disbursements.js';
 import { migrateMembershipFees } from './services/migrate-membership-fees.js';
+import { migrateFundTransfers } from './services/migrate-fund-transfers.js';
 import { initializeBackupScheduler } from './services/backup.service.js';
 
 const app = express();
@@ -77,6 +80,7 @@ app.use('/api/auth', authRoutes);
 // Member portal (mobile + password, no OTP) — its own JWT audience.
 app.use('/api/member-auth', memberAuthRoutes);
 app.use('/api/member', memberPortalRoutes);
+app.use('/api/member', memberTransferRoutes);
 
 // Server maintenance status (public) and configuration (admin)
 // app.use('/api/maintenance', maintenanceRoutes);
@@ -103,6 +107,7 @@ app.use('/api/wallet', walletRoutes);
 app.use('/api/accounting/wallet', walletRoutes);
 app.use('/api/membership-fees', membershipFeesRoutes);
 app.use('/api/memberships', membershipsFeeAliasRouter);
+app.use('/api/admin', adminTransfersRoutes);
 
 app.use((_req, res) => res.status(404).json({ error: 'Endpoint not found' }));
 app.use(errorHandler);
@@ -114,6 +119,7 @@ async function start() {
     try { await migrateExpenses(); } catch (e) { console.error('[migrate] expenses error:', e.message); }
     try { await migrateLoanDisbursements(); } catch (e) { console.error('[migrate] loan disbursements error:', e.message); }
     try { await migrateMembershipFees(); } catch (e) { console.error('[migrate] membership fees error:', e.message); }
+    try { await migrateFundTransfers(); } catch (e) { console.error('[migrate] fund transfers error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {
     console.error('[api] could not reach MySQL. Is XAMPP running and the database imported?');

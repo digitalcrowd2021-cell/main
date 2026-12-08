@@ -6,6 +6,7 @@ import {
   Wallet,
   Repeat,
   Banknote,
+  ArrowLeftRight,
   ReceiptText,
   UserRound,
   Settings,
@@ -29,6 +30,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { to: "/member/dashboard", label: "Dashboard", icon: LayoutDashboard, primary: true },
   { to: "/member/savings", label: "Savings", icon: WalletMinimal, primary: true },
+  { to: "/member/fund-transfer", label: "Fund Transfer", icon: ArrowLeftRight, primary: true },
   { to: "/member/fd", label: "Fixed Deposit", icon: Wallet, primary: false },
   { to: "/member/rd", label: "RD Account", icon: Repeat, primary: true },
   { to: "/member/loan", label: "Loan", icon: Banknote, primary: true },

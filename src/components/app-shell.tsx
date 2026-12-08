@@ -98,6 +98,13 @@ const NAV: NavGroup[] = [
       { label: "Corrections Register", to: "/accounting/corrections", permission: ["accounting", "view"] },
     ],
   },
+  {
+    label: "Fund Transfer Management",
+    icon: ArrowLeftRight,
+    items: [
+      { label: "Transfers & Controls", to: "/fund-transfers", permission: ["fund_transfer", "view"] },
+    ],
+  },
 
   {
     label: "Reports",

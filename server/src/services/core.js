@@ -28,6 +28,7 @@ export async function nextSeriesNumber(tx, societyId, seriesKey) {
       collection_batch: { label: 'Collection Batches', prefix: 'COL-', padding: 6 },
       loan_repayment: { label: 'Loan Repayments', prefix: 'LRC-', padding: 6 },
       loan_disbursement: { label: 'Loan Disbursements', prefix: 'LDB-', padding: 6 },
+      fund_transfer: { label: 'Fund Transfer Reference', prefix: 'FT-', padding: 6 },
     };
 
     const def = DEFAULTS[seriesKey];

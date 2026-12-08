@@ -1,0 +1,736 @@
+import { useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  Bell,
+  BookmarkPlus,
+  CheckCircle2,
+  KeyRound,
+  Receipt,
+  Search,
+  Send,
+  ShieldAlert,
+  Trash2,
+  UserCheck,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  memberTransferApi,
+  type MemberTransferItem,
+  type RecipientLookup,
+  type TransferPreview,
+  type TransferReceiptPayload,
+} from "@/lib/fund-transfers.functions";
+import { useMemberSavings } from "@/hooks/use-member-portal";
+import { MpinDialog, type MpinDialogMode } from "@/components/member/mpin-dialog";
+import { TransferReceiptDialog } from "@/components/member/transfer-receipt-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { formatCurrency, formatDateTime } from "@/lib/format";
+
+export const Route = createFileRoute("/member/_portal/fund-transfer")({
+  head: () => ({
+    meta: [
+      { title: "Fund Transfer | Member Portal" },
+      { name: "description", content: "Transfer funds securely between eligible Unity Credit member accounts using your 6-digit MPIN." },
+    ],
+  }),
+  component: MemberFundTransferPage,
+});
+
+function MemberFundTransferPage() {
+  const queryClient = useQueryClient();
+  const savings = useMemberSavings();
+  const mpinStatusQuery = useQuery({ queryKey: ["member-mpin-status"], queryFn: memberTransferApi.mpinStatus });
+  const beneficiariesQuery = useQuery({ queryKey: ["member-beneficiaries"], queryFn: memberTransferApi.listBeneficiaries });
+  const historyQuery = useQuery({ queryKey: ["member-transfer-history"], queryFn: () => memberTransferApi.history(1, 25) });
+  const notifQuery = useQuery({ queryKey: ["member-notifications"], queryFn: memberTransferApi.notifications });
+
+  const [tab, setTab] = useState("transfer");
+  const [searchType, setSearchType] = useState<"mobile" | "account">("mobile");
+  const [searchValue, setSearchValue] = useState("");
+  const [recipient, setRecipient] = useState<RecipientLookup | null>(null);
+  const [recipientConfirmed, setRecipientConfirmed] = useState(false);
+
+  const [amount, setAmount] = useState("");
+  const [description, setDescription] = useState("");
+  const [preview, setPreview] = useState<TransferPreview | null>(null);
+  const [mpinInput, setMpinInput] = useState("");
+  const [idemKey, setIdemKey] = useState(() => `ft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+
+  const [busy, setBusy] = useState(false);
+  const [transferResult, setTransferResult] = useState<{
+    ok: boolean;
+    transfer?: MemberTransferItem;
+    error?: string;
+  } | null>(null);
+
+  const [mpinDialogOpen, setMpinDialogOpen] = useState(false);
+  const [mpinMode, setMpinMode] = useState<MpinDialogMode>("setup");
+
+  const [receipt, setReceipt] = useState<TransferReceiptPayload | null>(null);
+  const [receiptOpen, setReceiptOpen] = useState(false);
+
+  const [disputeTarget, setDisputeTarget] = useState<MemberTransferItem | null>(null);
+  const [disputeReason, setDisputeReason] = useState("");
+
+  const activeSavings = (savings.data?.accounts ?? []).find((a: any) => a.status === "active");
+  const availableBalance = Number(activeSavings?.balance ?? 0);
+  const mpinStatus = mpinStatusQuery.data;
+  const beneficiaries = beneficiariesQuery.data ?? [];
+  const historyRows = historyQuery.data?.rows ?? [];
+  const notifications = notifQuery.data ?? [];
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  async function refreshAll() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["member-savings"] }),
+      queryClient.invalidateQueries({ queryKey: ["member-mpin-status"] }),
+      queryClient.invalidateQueries({ queryKey: ["member-beneficiaries"] }),
+      queryClient.invalidateQueries({ queryKey: ["member-transfer-history"] }),
+      queryClient.invalidateQueries({ queryKey: ["member-notifications"] }),
+    ]);
+  }
+
+  async function handleSearchRecipient(e: React.FormEvent) {
+    e.preventDefault();
+    if (!searchValue.trim() || busy) return;
+    setBusy(true);
+    setPreview(null);
+    setRecipientConfirmed(false);
+    setTransferResult(null);
+    try {
+      const found = await memberTransferApi.findRecipient(searchType, searchValue.trim());
+      setRecipient(found);
+      toast.success(`Verified: ${found.member_name}`);
+    } catch (err) {
+      setRecipient(null);
+      toast.error(err instanceof Error ? err.message : "Recipient not found");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveBeneficiary() {
+    if (!recipient || busy) return;
+    setBusy(true);
+    try {
+      await memberTransferApi.addBeneficiary({
+        beneficiary_member_id: recipient.member_id,
+        beneficiary_account_id: recipient.account_id,
+        nickname: recipient.member_name,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["member-beneficiaries"] });
+      toast.success("Beneficiary saved");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save beneficiary");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePreview(e: React.FormEvent) {
+    e.preventDefault();
+    if (!recipient || !recipientConfirmed || busy) return;
+    const amt = Number(amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast.error("Enter a valid transfer amount");
+      return;
+    }
+    setBusy(true);
+    try {
+      const p = await memberTransferApi.previewTransfer({
+        receiver_member_id: recipient.member_id,
+        receiver_account_id: recipient.account_id,
+        amount: amt,
+      });
+      setPreview(p);
+      setIdemKey(`ft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Cannot preview transfer");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExecute(e: React.FormEvent) {
+    e.preventDefault();
+    if (!preview || busy) return;
+    if (preview.require_mpin && !/^\d{6}$/.test(mpinInput)) {
+      toast.error("Enter your 6-digit MPIN");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      let authToken: string | undefined;
+      if (preview.require_mpin) {
+        const v = await memberTransferApi.verifyMpin({
+          mpin: mpinInput,
+          receiver_member_id: preview.receiver_member_id,
+          receiver_account_id: preview.receiver_account_id,
+          amount: preview.amount,
+        });
+        authToken = v.authorization_token;
+      }
+
+      const res = await memberTransferApi.executeTransfer({
+        receiver_member_id: preview.receiver_member_id,
+        receiver_account_id: preview.receiver_account_id,
+        amount: preview.amount,
+        authorization_token: authToken,
+        idempotency_key: idemKey,
+        description: description.trim() || undefined,
+      });
+
+      setTransferResult({ ok: true, transfer: res.transfer });
+      setMpinInput("");
+      setPreview(null);
+      setAmount("");
+      setDescription("");
+      await refreshAll();
+      toast.success(`Transfer ${res.transfer.reference_number} successful!`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Transfer failed";
+      setTransferResult({ ok: false, error: msg });
+      setMpinInput("");
+      await queryClient.invalidateQueries({ queryKey: ["member-mpin-status"] });
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleOpenReceipt(transferId: string) {
+    try {
+      const r = await memberTransferApi.receipt(transferId);
+      setReceipt(r);
+      setReceiptOpen(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not load receipt");
+    }
+  }
+
+  async function handleRaiseDispute() {
+    if (!disputeTarget || disputeReason.trim().length < 5) {
+      toast.error("Please describe the issue (min 5 characters)");
+      return;
+    }
+    setBusy(true);
+    try {
+      await memberTransferApi.raiseDispute(disputeTarget.id, disputeReason.trim());
+      setDisputeTarget(null);
+      setDisputeReason("");
+      await refreshAll();
+      toast.success("Dispute submitted for review");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not submit dispute");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold sm:text-2xl">Fund Transfer</h1>
+          <p className="text-sm text-muted-foreground">
+            Instant member-to-member transfers secured by your 6-digit MPIN.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {mpinStatus?.is_set ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => { setMpinMode("change"); setMpinDialogOpen(true); }}
+              >
+                <KeyRound className="mr-1.5 size-4" /> Change MPIN
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => { setMpinMode("reset"); setMpinDialogOpen(true); }}
+              >
+                Forgot MPIN?
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              onClick={() => { setMpinMode("setup"); setMpinDialogOpen(true); }}
+            >
+              <KeyRound className="mr-1.5 size-4" /> Set Up 6-Digit MPIN
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Balance & Security Banner */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card>
+          <CardContent className="flex items-center justify-between p-4">
+            <div>
+              <p className="text-xs uppercase text-muted-foreground">Current Available Balance</p>
+              <p className="tabular text-2xl font-bold">{formatCurrency(availableBalance)}</p>
+              <p className="text-xs text-muted-foreground">
+                Account: {activeSavings?.account_number || "No active savings account"}
+              </p>
+            </div>
+            <ArrowLeftRight className="size-8 text-primary/70" />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="flex items-center justify-between p-4">
+            <div>
+              <p className="text-xs uppercase text-muted-foreground">MPIN Security Status</p>
+              {mpinStatus?.is_transfer_suspended ? (
+                <p className="font-semibold text-destructive">Transfers Suspended</p>
+              ) : mpinStatus?.is_locked ? (
+                <p className="font-semibold text-destructive">MPIN Temporarily Locked</p>
+              ) : mpinStatus?.is_set ? (
+                <p className="font-semibold text-success">6-Digit MPIN Active</p>
+              ) : (
+                <p className="font-semibold text-warning">MPIN Setup Required</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Independent of portal password · Max 5 failed attempts
+              </p>
+            </div>
+            {mpinStatus?.is_set && !mpinStatus.is_locked && !mpinStatus.is_transfer_suspended ? (
+              <CheckCircle2 className="size-8 text-success" />
+            ) : (
+              <ShieldAlert className="size-8 text-warning" />
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="transfer">Transfer Money</TabsTrigger>
+          <TabsTrigger value="beneficiaries">Beneficiaries ({beneficiaries.length})</TabsTrigger>
+          <TabsTrigger value="history">History ({historyRows.length})</TabsTrigger>
+          <TabsTrigger value="notifications">
+            Alerts {unreadCount > 0 && <Badge className="ml-1.5 h-5 px-1.5">{unreadCount}</Badge>}
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="transfer" className="space-y-4">
+          {transferResult && (
+            <Card className={transferResult.ok ? "border-success/40 bg-success/5" : "border-destructive/40 bg-destructive/5"}>
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <div className="flex items-center gap-3">
+                  {transferResult.ok ? (
+                    <CheckCircle2 className="size-6 text-success" />
+                  ) : (
+                    <AlertCircle className="size-6 text-destructive" />
+                  )}
+                  <div>
+                    <p className="font-semibold">
+                      {transferResult.ok
+                        ? `Transfer Successful · ${transferResult.transfer?.reference_number}`
+                        : "Transfer Failed"}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      {transferResult.ok
+                        ? `${formatCurrency(transferResult.transfer?.amount ?? 0)} debited successfully.`
+                        : transferResult.error}
+                    </p>
+                  </div>
+                </div>
+                {transferResult.ok && transferResult.transfer && (
+                  <Button variant="outline" size="sm" onClick={() => handleOpenReceipt(transferResult.transfer!.id)}>
+                    <Receipt className="mr-1.5 size-4" /> View Receipt
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {!mpinStatus?.is_set && (
+            <Card className="border-warning/40 bg-warning/5">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+                <span>Please set up your 6-digit MPIN before initiating an internal fund transfer.</span>
+                <Button size="sm" onClick={() => { setMpinMode("setup"); setMpinDialogOpen(true); }}>
+                  Set Up MPIN Now
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            {/* Step 1: Recipient Search */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">1. Find &amp; Verify Recipient</CardTitle>
+                <CardDescription>Search by registered mobile number or Unity Credit savings account number.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <form onSubmit={handleSearchRecipient} className="space-y-3">
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={searchType === "mobile" ? "default" : "outline"}
+                      onClick={() => setSearchType("mobile")}
+                    >
+                      Mobile Number
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={searchType === "account" ? "default" : "outline"}
+                      onClick={() => setSearchType("account")}
+                    >
+                      Account Number
+                    </Button>
+                  </div>
+                  <div className="flex gap-2">
+                    <Input
+                      placeholder={searchType === "mobile" ? "10-digit mobile number" : "e.g. SB-000001"}
+                      value={searchValue}
+                      onChange={(e) => setSearchValue(e.target.value)}
+                    />
+                    <Button type="submit" disabled={busy}>
+                      <Search className="mr-1.5 size-4" /> Verify
+                    </Button>
+                  </div>
+                </form>
+
+                {beneficiaries.length > 0 && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Or Select Saved Beneficiary</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {beneficiaries.map((b) => (
+                        <Button
+                          key={b.id}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!b.is_eligible}
+                          onClick={() => {
+                            setRecipient({
+                              member_id: b.member_id,
+                              member_name: b.member_name,
+                              account_id: b.account_id,
+                              masked_account_number: b.masked_account_number,
+                            });
+                            setRecipientConfirmed(false);
+                            setPreview(null);
+                          }}
+                        >
+                          {b.nickname || b.member_name} ({b.masked_account_number})
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {recipient && (
+                  <div className="space-y-3 rounded-md border bg-muted/40 p-3 text-sm">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <UserCheck className="size-4 text-success" />
+                        <div>
+                          <p className="font-semibold">{recipient.member_name}</p>
+                          <p className="font-mono text-xs text-muted-foreground">
+                            Account: {recipient.masked_account_number}
+                          </p>
+                        </div>
+                      </div>
+                      <Button type="button" size="sm" variant="ghost" onClick={handleSaveBeneficiary} disabled={busy}>
+                        <BookmarkPlus className="mr-1 size-4" /> Save
+                      </Button>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs font-medium">
+                      <input
+                        type="checkbox"
+                        checked={recipientConfirmed}
+                        onChange={(e) => {
+                          setRecipientConfirmed(e.target.checked);
+                          setPreview(null);
+                        }}
+                      />
+                      I confirm this is the correct recipient name and masked account number.
+                    </label>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Step 2: Amount & MPIN Confirmation */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">2. Transfer Amount &amp; MPIN Confirmation</CardTitle>
+                <CardDescription>Review charges and authorize with your 6-digit MPIN.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {!preview ? (
+                  <form onSubmit={handlePreview} className="space-y-3">
+                    <div className="space-y-1">
+                      <Label>Amount (₹)</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="1"
+                        placeholder="0.00"
+                        value={amount}
+                        onChange={(e) => setAmount(e.target.value)}
+                        disabled={!recipientConfirmed}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Description / Remarks (optional)</Label>
+                      <Input
+                        placeholder="e.g. Family support"
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        disabled={!recipientConfirmed}
+                      />
+                    </div>
+                    <Button type="submit" className="w-full" disabled={!recipientConfirmed || busy}>
+                      Review Transfer Summary
+                    </Button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleExecute} className="space-y-4">
+                    <div className="space-y-1.5 rounded-md border bg-muted/40 p-3 text-sm">
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Recipient</span>
+                        <span className="font-semibold">
+                          {preview.receiver_name} ({preview.receiver_masked_account})
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Transfer Amount</span>
+                        <span className="tabular font-medium">{formatCurrency(preview.amount)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Transfer Charges</span>
+                        <span className="tabular font-medium">{formatCurrency(preview.fee_amount)}</span>
+                      </div>
+                      <div className="flex justify-between border-t pt-1.5 font-semibold">
+                        <span>Total Debit</span>
+                        <span className="tabular">{formatCurrency(preview.total_debit)}</span>
+                      </div>
+                    </div>
+
+                    {preview.require_mpin && (
+                      <div className="space-y-1">
+                        <Label>Enter 6-Digit MPIN</Label>
+                        <Input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={6}
+                          pattern="\d{6}"
+                          placeholder="••••••"
+                          value={mpinInput}
+                          onChange={(e) => setMpinInput(e.target.value.replace(/\D/g, ""))}
+                          required
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <Button type="button" variant="outline" onClick={() => setPreview(null)} disabled={busy}>
+                        Back
+                      </Button>
+                      <Button type="submit" className="flex-1" disabled={busy}>
+                        <Send className="mr-1.5 size-4" />
+                        {busy ? "Processing..." : `Confirm & Send ${formatCurrency(preview.amount)}`}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="beneficiaries">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Saved Beneficiaries</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {beneficiaries.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No saved beneficiaries yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {beneficiaries.map((b) => (
+                    <div key={b.id} className="flex items-center justify-between rounded-md border p-3 text-sm">
+                      <div>
+                        <p className="font-medium">{b.member_name}</p>
+                        <p className="font-mono text-xs text-muted-foreground">{b.masked_account_number}</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setRecipient({
+                              member_id: b.member_id,
+                              member_name: b.member_name,
+                              account_id: b.account_id,
+                              masked_account_number: b.masked_account_number,
+                            });
+                            setRecipientConfirmed(true);
+                            setTab("transfer");
+                          }}
+                        >
+                          Send Money
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive"
+                          onClick={async () => {
+                            await memberTransferApi.deleteBeneficiary(b.id);
+                            await queryClient.invalidateQueries({ queryKey: ["member-beneficiaries"] });
+                            toast.success("Beneficiary removed");
+                          }}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="history">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Transfer History</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {historyRows.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No transfers recorded yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {historyRows.map((t) => (
+                    <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
+                      <div>
+                        <p className="font-medium">
+                          {t.direction === "debit"
+                            ? `Sent to ${t.receiver_name} (${t.receiver_masked_account})`
+                            : `Received from ${t.sender_name} (${t.sender_masked_account})`}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {t.reference_number} · {formatDateTime(t.created_at)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className={`tabular font-semibold ${t.direction === "debit" ? "text-destructive" : "text-success"}`}>
+                          {t.direction === "debit" ? "-" : "+"}
+                          {formatCurrency(t.direction === "debit" ? t.total_debit : t.amount)}
+                        </span>
+                        <Badge variant="outline">{t.status}</Badge>
+                        <Button size="sm" variant="outline" onClick={() => handleOpenReceipt(t.id)}>
+                          <Receipt className="size-3.5" />
+                        </Button>
+                        {t.status === "SUCCESS" && (
+                          <Button size="sm" variant="ghost" onClick={() => setDisputeTarget(t)}>
+                            Dispute
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="notifications">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Bell className="size-4" /> Transfer Notifications
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {notifications.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No notifications yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`flex items-start justify-between gap-3 rounded-md border p-3 text-sm ${
+                        !n.is_read ? "bg-primary/5 border-primary/30" : ""
+                      }`}
+                    >
+                      <div>
+                        <p className="font-semibold">{n.title}</p>
+                        <p className="text-xs text-muted-foreground">{n.message}</p>
+                        <p className="mt-1 text-[11px] text-muted-foreground">{formatDateTime(n.created_at)}</p>
+                      </div>
+                      {!n.is_read && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={async () => {
+                            await memberTransferApi.markNotificationRead(n.id);
+                            await queryClient.invalidateQueries({ queryKey: ["member-notifications"] });
+                          }}
+                        >
+                          Mark read
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      <MpinDialog
+        open={mpinDialogOpen}
+        onOpenChange={setMpinDialogOpen}
+        mode={mpinMode}
+        onSuccess={() => queryClient.invalidateQueries({ queryKey: ["member-mpin-status"] })}
+      />
+
+      <TransferReceiptDialog open={receiptOpen} onOpenChange={setReceiptOpen} receipt={receipt} />
+
+      <Dialog open={!!disputeTarget} onOpenChange={(o) => !o && setDisputeTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Report Issue — {disputeTarget?.reference_number}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 text-sm">
+            <Label>Describe the issue *</Label>
+            <Input
+              placeholder="Explain why you are disputing this transfer..."
+              value={disputeReason}
+              onChange={(e) => setDisputeReason(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDisputeTarget(null)}>Cancel</Button>
+            <Button variant="destructive" onClick={handleRaiseDispute} disabled={busy}>Submit Dispute</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

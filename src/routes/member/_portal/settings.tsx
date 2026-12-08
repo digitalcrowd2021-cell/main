@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Eye, EyeOff, LogOut } from "lucide-react";
+import { Eye, EyeOff, KeyRound, LogOut } from "lucide-react";
+import { memberTransferApi } from "@/lib/fund-transfers.functions";
+import { MpinDialog, type MpinDialogMode } from "@/components/member/mpin-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +42,10 @@ function MemberSettings() {
   const [next, setNext] = useState("");
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [mpinOpen, setMpinOpen] = useState(false);
+  const [mpinMode, setMpinMode] = useState<MpinDialogMode>("setup");
+  const queryClient = useQueryClient();
+  const mpinStatus = useQuery({ queryKey: ["member-mpin-status"], queryFn: memberTransferApi.mpinStatus });
   const signOut = useMemberSignOut();
 
   async function submit(e: React.FormEvent) {
@@ -107,6 +114,38 @@ function MemberSettings() {
           </form>
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Fund Transfer 6-Digit MPIN</CardTitle>
+          <CardDescription>
+            Independent 6-digit MPIN used to authorize member-to-member fund transfers.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          {mpinStatus.data?.is_set ? (
+            <>
+              <Button variant="outline" onClick={() => { setMpinMode("change"); setMpinOpen(true); }}>
+                <KeyRound className="mr-1.5 size-4" /> Change MPIN
+              </Button>
+              <Button variant="ghost" onClick={() => { setMpinMode("reset"); setMpinOpen(true); }}>
+                Forgot / Reset MPIN
+              </Button>
+            </>
+          ) : (
+            <Button onClick={() => { setMpinMode("setup"); setMpinOpen(true); }}>
+              <KeyRound className="mr-1.5 size-4" /> Set Up 6-Digit MPIN
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
+      <MpinDialog
+        open={mpinOpen}
+        onOpenChange={setMpinOpen}
+        mode={mpinMode}
+        onSuccess={() => queryClient.invalidateQueries({ queryKey: ["member-mpin-status"] })}
+      />
 
       <Card>
         <CardHeader className="pb-3">
