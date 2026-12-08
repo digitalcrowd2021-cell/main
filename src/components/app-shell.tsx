@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Lock,
   UserCog,
+  ArrowLeftRight,
 } from "lucide-react";
 import { signOut } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
