@@ -323,6 +323,41 @@ function AdminFundTransfersPage() {
             </Card>
           </div>
 
+          {dashQuery.data?.minimumBalanceLock && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center justify-between text-base">
+                  <span className="flex items-center gap-2">
+                    <Lock className="size-4 text-primary" /> Minimum Balance Lock Policy
+                  </span>
+                  <Badge variant="outline" className={dashQuery.data.minimumBalanceLock.enabled ? "border-success/40 text-success" : "text-muted-foreground"}>
+                    {dashQuery.data.minimumBalanceLock.enabled ? "Enabled" : "Disabled"}
+                  </Badge>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <p className="text-xs uppercase text-muted-foreground">Configured Minimum (INR)</p>
+                  <p className="tabular text-lg font-semibold">
+                    {formatCurrency(dashQuery.data.minimumBalanceLock.amount)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs uppercase text-muted-foreground">Members At / Below Minimum</p>
+                  <p className="tabular text-lg font-semibold text-warning">
+                    {formatNumber(dashQuery.data.minimumBalanceLock.membersAtOrBelowMinBalance)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs uppercase text-muted-foreground">Members With Transferable Balance</p>
+                  <p className="tabular text-lg font-semibold text-success">
+                    {formatNumber(dashQuery.data.minimumBalanceLock.membersWithTransferableBalance)}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -585,6 +620,33 @@ function AdminFundTransfersPage() {
                       checked={activeSettings.require_mpin}
                       onCheckedChange={(v) => setSettingsDraft({ ...activeSettings, require_mpin: v })}
                     />
+                  </div>
+                  <div className="rounded-md border p-4 sm:col-span-2 lg:col-span-3 space-y-3 bg-muted/20">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="font-semibold text-sm">Minimum Balance Lock (INR)</p>
+                        <p className="text-xs text-muted-foreground">
+                          Members must retain at least this locked balance in their savings account after any fund transfer (including fees).
+                        </p>
+                      </div>
+                      <Switch
+                        checked={activeSettings.min_balance_lock_enabled ?? true}
+                        onCheckedChange={(v) => setSettingsDraft({ ...activeSettings, min_balance_lock_enabled: v })}
+                      />
+                    </div>
+                    <div className="max-w-xs space-y-1">
+                      <Label className="text-xs">Minimum Locked Amount (INR)</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step="1"
+                        disabled={!(activeSettings.min_balance_lock_enabled ?? true)}
+                        value={activeSettings.min_balance_lock_amount ?? 500}
+                        onChange={(e) =>
+                          setSettingsDraft({ ...activeSettings, min_balance_lock_amount: Number(e.target.value) })
+                        }
+                      />
+                    </div>
                   </div>
                   <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
                     <Button onClick={handleSaveSettings} disabled={busy}>

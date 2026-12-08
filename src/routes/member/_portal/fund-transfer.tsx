@@ -83,8 +83,20 @@ function MemberFundTransferPage() {
   const [disputeReason, setDisputeReason] = useState("");
 
   const activeSavings = (savings.data?.accounts ?? []).find((a: any) => a.status === "active");
-  const availableBalance = Number(activeSavings?.balance ?? 0);
-  const mpinStatus = mpinStatusQuery.data;
+  const availableBalance = Number(activeSavings?.balance ?? mpinStatus?.account_balance ?? 0);
+  const minLockEnabled = mpinStatus?.min_balance_lock_enabled ?? true;
+  const minLockAmount = minLockEnabled ? Number(mpinStatus?.min_balance_lock_amount ?? 500) : 0;
+  const availableTransferableBalance = Math.max(0, Number((availableBalance - minLockAmount).toFixed(2)));
+  const enteredAmount = Number(amount || 0);
+  const estimatedFee =
+    enteredAmount > 0 && Number(mpinStatus?.charge_value || 0) > 0
+      ? mpinStatus?.charge_type === "percent"
+        ? Number(((enteredAmount * Number(mpinStatus.charge_value)) / 100).toFixed(2))
+        : Number(mpinStatus?.charge_value || 0)
+      : 0;
+  const estimatedTotalDebit = Number((enteredAmount + estimatedFee).toFixed(2));
+  const estimatedRemainingBalance = Number((availableBalance - estimatedTotalDebit).toFixed(2));
+  const exceedsTransferableLimit = enteredAmount > 0 && estimatedTotalDebit > availableTransferableBalance;
   const beneficiaries = beneficiariesQuery.data ?? [];
   const historyRows = historyQuery.data?.rows ?? [];
   const notifications = notifQuery.data ?? [];
@@ -297,15 +309,29 @@ function MemberFundTransferPage() {
       {/* Balance & Security Banner */}
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
-          <CardContent className="flex items-center justify-between p-4">
-            <div>
-              <p className="text-xs uppercase text-muted-foreground">Current Available Balance</p>
-              <p className="tabular text-2xl font-bold">{formatCurrency(availableBalance)}</p>
-              <p className="text-xs text-muted-foreground">
-                Account: {activeSavings?.account_number || "No active savings account"}
-              </p>
+          <CardContent className="space-y-2 p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs uppercase text-muted-foreground">Account Balance</p>
+                <p className="tabular text-2xl font-bold">{formatCurrency(availableBalance)}</p>
+                <p className="text-xs text-muted-foreground">
+                  Account: {activeSavings?.account_number || "No active savings account"}
+                </p>
+              </div>
+              <ArrowLeftRight className="size-8 text-primary/70" />
             </div>
-            <ArrowLeftRight className="size-8 text-primary/70" />
+            {minLockEnabled && (
+              <div className="space-y-1 border-t pt-2 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Minimum Locked Balance</span>
+                  <span className="tabular font-medium">{formatCurrency(minLockAmount)}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-primary">
+                  <span>Available to Transfer</span>
+                  <span className="tabular">{formatCurrency(availableTransferableBalance)}</span>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -510,6 +536,11 @@ function MemberFundTransferPage() {
                 <CardDescription>Review charges and authorize with your 6-digit MPIN.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                {minLockEnabled && (
+                  <div className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-foreground">
+                    You must maintain a minimum balance of {formatCurrency(minLockAmount)} in your account. Only the balance exceeding {formatCurrency(minLockAmount)} is available for transfer.
+                  </div>
+                )}
                 {!preview ? (
                   <form onSubmit={handlePreview} className="space-y-3">
                     <div className="space-y-1">
@@ -525,6 +556,31 @@ function MemberFundTransferPage() {
                         required
                       />
                     </div>
+                    {enteredAmount > 0 && (
+                      <div className="space-y-1 rounded-md border bg-muted/30 p-2.5 text-xs">
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Transfer Amount</span>
+                          <span className="tabular font-medium">{formatCurrency(enteredAmount)}</span>
+                        </div>
+                        {estimatedFee > 0 && (
+                          <div className="flex justify-between">
+                            <span className="text-muted-foreground">Estimated Fee</span>
+                            <span className="tabular font-medium">{formatCurrency(estimatedFee)}</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between font-medium">
+                          <span className="text-muted-foreground">Remaining Balance After Transfer</span>
+                          <span className={exceedsTransferableLimit ? "tabular text-destructive" : "tabular text-success"}>
+                            {formatCurrency(estimatedRemainingBalance)}
+                          </span>
+                        </div>
+                        {exceedsTransferableLimit && (
+                          <p className="text-destructive pt-1">
+                            Exceeds available transferable balance ({formatCurrency(availableTransferableBalance)}).
+                          </p>
+                        )}
+                      </div>
+                    )}
                     <div className="space-y-1">
                       <Label>Description / Remarks (optional)</Label>
                       <Input
@@ -534,7 +590,7 @@ function MemberFundTransferPage() {
                         disabled={!recipientConfirmed}
                       />
                     </div>
-                    <Button type="submit" className="w-full" disabled={!recipientConfirmed || busy}>
+                    <Button type="submit" className="w-full" disabled={!recipientConfirmed || busy || exceedsTransferableLimit}>
                       Review Transfer Summary
                     </Button>
                   </form>
@@ -558,6 +614,10 @@ function MemberFundTransferPage() {
                       <div className="flex justify-between border-t pt-1.5 font-semibold">
                         <span>Total Debit</span>
                         <span className="tabular">{formatCurrency(preview.total_debit)}</span>
+                      </div>
+                      <div className="flex justify-between text-xs text-muted-foreground">
+                        <span>Remaining Balance After Transfer</span>
+                        <span className="tabular font-medium">{formatCurrency(preview.remaining_balance)}</span>
                       </div>
                     </div>
 

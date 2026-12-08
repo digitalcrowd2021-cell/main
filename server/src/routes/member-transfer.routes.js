@@ -17,6 +17,7 @@ import { clientIp, newId } from '../lib/util.js';
 import {
   executeFundTransfer,
   findEligibleRecipient,
+  getAvailableTransferableBalance,
   getEffectiveSettings,
   maskAccountNumber,
   previewFundTransfer,
@@ -49,12 +50,20 @@ const pinSchema = z.string().regex(/^\d{6}$/, 'MPIN must be exactly 6 digits');
 router.get(
   '/mpin/status',
   wrap(async (req, res) => {
-    const row = await queryOne(
-      `SELECT id, failed_attempts, locked_until, is_transfer_suspended, suspension_reason, last_verified_at, updated_at
-         FROM member_mpin WHERE member_id = ? LIMIT 1`,
-      [req.member.id],
-    );
+    const [row, acct, settings] = await Promise.all([
+      queryOne(
+        `SELECT id, failed_attempts, locked_until, is_transfer_suspended, suspension_reason, last_verified_at, updated_at
+           FROM member_mpin WHERE member_id = ? LIMIT 1`,
+        [req.member.id],
+      ),
+      queryOne(
+        `SELECT balance FROM savings_accounts WHERE member_id = ? AND status = 'active' ORDER BY opened_date ASC LIMIT 1`,
+        [req.member.id],
+      ),
+      getEffectiveSettings(null, req.member.society_id, req.member.id),
+    ]);
     const isLocked = !!(row?.locked_until && new Date(row.locked_until).getTime() > Date.now());
+    const lockInfo = getAvailableTransferableBalance(acct?.balance ?? 0, settings);
     res.json({
       is_set: !!row,
       is_locked: isLocked,
@@ -62,6 +71,12 @@ router.get(
       failed_attempts: Number(row?.failed_attempts ?? 0),
       is_transfer_suspended: !!row?.is_transfer_suspended,
       suspension_reason: row?.suspension_reason ?? null,
+      account_balance: lockInfo.balance,
+      min_balance_lock_enabled: lockInfo.lockEnabled,
+      min_balance_lock_amount: lockInfo.lockAmount,
+      available_transferable_balance: lockInfo.availableTransferable,
+      charge_type: settings.charge_type,
+      charge_value: Number(settings.charge_value || 0),
     });
   }),
 );

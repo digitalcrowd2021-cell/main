@@ -56,6 +56,8 @@ export async function migrateFundTransfers() {
       require_mpin                TINYINT(1)     NOT NULL DEFAULT 1,
       beneficiary_cooling_minutes INT            NOT NULL DEFAULT 0,
       high_risk_threshold         DECIMAL(19,2)  NOT NULL DEFAULT 25000.00,
+      min_balance_lock_enabled    TINYINT(1)     NOT NULL DEFAULT 1,
+      min_balance_lock_amount     DECIMAL(19,2)  NOT NULL DEFAULT 500.00,
       updated_by                  CHAR(36)       DEFAULT NULL,
       created_at                  DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
       updated_at                  DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
@@ -212,9 +214,25 @@ export async function migrateFundTransfers() {
   `);
 
   // Default transfer settings per society
+  // Additive columns for minimum balance lock on existing installations
+  const lockCols = [
+    ['min_balance_lock_enabled', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER high_risk_threshold'],
+    ['min_balance_lock_amount', 'DECIMAL(19,2) NOT NULL DEFAULT 500.00 AFTER min_balance_lock_enabled'],
+  ];
+  for (const [colName, colDef] of lockCols) {
+    const existingCol = await query(
+      `SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'fund_transfer_settings' AND COLUMN_NAME = ?`,
+      [colName],
+    );
+    if (existingCol.length === 0) {
+      await execute(`ALTER TABLE fund_transfer_settings ADD COLUMN \`${colName}\` ${colDef}`);
+    }
+  }
+
   await execute(`
-    INSERT INTO fund_transfer_settings (id, society_id, is_enabled, min_amount, max_amount, daily_limit, monthly_limit, daily_txn_limit, monthly_txn_limit, charge_type, charge_value, require_mpin, beneficiary_cooling_minutes, high_risk_threshold)
-    SELECT UUID(), s.id, 1, 1.00, 50000.00, 100000.00, 500000.00, 10, 100, 'flat', 0.00, 1, 0, 25000.00
+    INSERT INTO fund_transfer_settings (id, society_id, is_enabled, min_amount, max_amount, daily_limit, monthly_limit, daily_txn_limit, monthly_txn_limit, charge_type, charge_value, require_mpin, beneficiary_cooling_minutes, high_risk_threshold, min_balance_lock_enabled, min_balance_lock_amount)
+    SELECT UUID(), s.id, 1, 1.00, 50000.00, 100000.00, 500000.00, 10, 100, 'flat', 0.00, 1, 0, 25000.00, 1, 500.00
       FROM societies s
      WHERE NOT EXISTS (SELECT 1 FROM fund_transfer_settings fts WHERE fts.society_id = s.id)
   `);

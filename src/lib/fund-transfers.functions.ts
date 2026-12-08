@@ -10,6 +10,12 @@ export type MpinStatus = {
   failed_attempts: number;
   is_transfer_suspended: boolean;
   suspension_reason: string | null;
+  account_balance?: number;
+  min_balance_lock_enabled?: boolean;
+  min_balance_lock_amount?: number;
+  available_transferable_balance?: number;
+  charge_type?: "flat" | "percent";
+  charge_value?: number;
 };
 
 export type RecipientLookup = {
@@ -34,6 +40,10 @@ export type TransferPreview = {
   sender_account_id: string;
   sender_masked_account: string;
   available_balance: number;
+  min_balance_lock_enabled: boolean;
+  min_balance_lock_amount: number;
+  available_transferable_balance: number;
+  remaining_balance: number;
   receiver_member_id: string;
   receiver_name: string;
   receiver_account_id: string;
@@ -216,6 +226,9 @@ export type FundTransferSettings = {
   require_mpin: boolean;
   beneficiary_cooling_minutes: number;
   high_risk_threshold: number;
+  min_balance_lock_enabled: boolean;
+  min_balance_lock_amount: number;
+  currency?: string;
 };
 
 export const adminTransferApi = {

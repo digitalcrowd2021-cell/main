@@ -16,7 +16,7 @@ router.get(
   '/transfers/dashboard',
   requirePermission('fund_transfer', 'view'),
   wrap(async (_req, res) => {
-    const [stats, recentAlerts] = await Promise.all([
+    const [stats, recentAlerts, settingsRow] = await Promise.all([
       queryOne(`
         SELECT
           COUNT(*) AS totalTransactions,
@@ -36,7 +36,20 @@ router.get(
          ORDER BY tsl.created_at DESC
          LIMIT 15
       `),
+      queryOne(`SELECT min_balance_lock_enabled, min_balance_lock_amount FROM fund_transfer_settings LIMIT 1`),
     ]);
+
+    const lockEnabled = settingsRow?.min_balance_lock_enabled === undefined ? true : !!settingsRow.min_balance_lock_enabled;
+    const lockAmount = Number(settingsRow?.min_balance_lock_amount ?? 500);
+    const lockStats = await queryOne(
+      `SELECT
+         SUM(CASE WHEN sa.balance <= ? THEN 1 ELSE 0 END) AS at_or_below,
+         SUM(CASE WHEN sa.balance > ? THEN 1 ELSE 0 END) AS transferable
+       FROM savings_accounts sa
+       JOIN members m ON m.id = sa.member_id
+      WHERE sa.status = 'active' AND m.status = 'active' AND m.deleted_at IS NULL`,
+      [lockAmount, lockAmount],
+    );
 
     res.json({
       stats: {
@@ -47,6 +60,13 @@ router.get(
         pendingTransactions: Number(stats?.pendingTransactions ?? 0),
         underReviewTransactions: Number(stats?.underReviewTransactions ?? 0),
         reversedTransactions: Number(stats?.reversedTransactions ?? 0),
+      },
+      minimumBalanceLock: {
+        enabled: lockEnabled,
+        amount: lockAmount,
+        currency: 'INR',
+        membersAtOrBelowMinBalance: Number(lockStats?.at_or_below ?? 0),
+        membersWithTransferableBalance: Number(lockStats?.transferable ?? 0),
       },
       suspiciousAlerts: recentAlerts,
     });
@@ -593,6 +613,9 @@ router.get(
             monthly_limit: Number(row.monthly_limit),
             charge_value: Number(row.charge_value),
             high_risk_threshold: Number(row.high_risk_threshold),
+            min_balance_lock_enabled: row.min_balance_lock_enabled === undefined ? true : !!row.min_balance_lock_enabled,
+            min_balance_lock_amount: Number(row.min_balance_lock_amount ?? 500),
+            currency: 'INR',
           }
         : null,
     );
@@ -617,6 +640,8 @@ router.put(
         require_mpin: z.boolean(),
         beneficiary_cooling_minutes: z.coerce.number().int().min(0),
         high_risk_threshold: z.coerce.number().min(1),
+        min_balance_lock_enabled: z.boolean().optional().default(true),
+        min_balance_lock_amount: z.coerce.number().min(0).optional().default(500),
       }),
       req.body,
     );
@@ -630,6 +655,7 @@ router.put(
 
     await transaction(async (tx) => {
       const societyId = await defaultSocietyId(tx);
+      const oldSettings = await tx.queryOne(`SELECT * FROM fund_transfer_settings WHERE society_id = ? LIMIT 1`, [societyId]);
       await tx.execute(
         `UPDATE fund_transfer_settings
             SET is_enabled = ?,
@@ -644,6 +670,8 @@ router.put(
                 require_mpin = ?,
                 beneficiary_cooling_minutes = ?,
                 high_risk_threshold = ?,
+                min_balance_lock_enabled = ?,
+                min_balance_lock_amount = ?,
                 updated_by = ?
           WHERE society_id = ?`,
         [
@@ -659,6 +687,8 @@ router.put(
           data.require_mpin ? 1 : 0,
           data.beneficiary_cooling_minutes,
           data.high_risk_threshold,
+          data.min_balance_lock_enabled ? 1 : 0,
+          data.min_balance_lock_amount,
           req.user.id,
           societyId,
         ],
@@ -668,7 +698,8 @@ router.put(
         action: 'update',
         module: 'fund_transfer',
         recordId: societyId,
-        description: 'Updated fund transfer policy & limits',
+        description: `Updated fund transfer policy & minimum balance lock (enabled=${data.min_balance_lock_enabled}, amount=₹${data.min_balance_lock_amount})`,
+        oldValue: oldSettings || null,
         newValue: data,
         ip: clientIp(req),
       });

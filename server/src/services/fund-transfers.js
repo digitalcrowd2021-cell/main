@@ -30,6 +30,8 @@ export async function getEffectiveSettings(dbOrTx, societyId, memberId = null) {
     require_mpin: 1,
     beneficiary_cooling_minutes: 0,
     high_risk_threshold: 25000,
+    min_balance_lock_enabled: 1,
+    min_balance_lock_amount: 500,
   };
 
   if (!memberId) return base;
@@ -45,6 +47,19 @@ export async function getEffectiveSettings(dbOrTx, societyId, memberId = null) {
     monthly_txn_limit: override.monthly_txn_limit !== null ? Number(override.monthly_txn_limit) : Number(base.monthly_txn_limit),
     is_member_suspended: !!override.is_suspended,
     member_suspension_reason: override.suspension_reason,
+  };
+}
+
+export function getAvailableTransferableBalance(accountBalance, settings) {
+  const balance = money(Number(accountBalance || 0));
+  const lockEnabled = settings?.min_balance_lock_enabled === undefined ? true : Boolean(Number(settings.min_balance_lock_enabled));
+  const lockAmount = lockEnabled ? money(Math.max(0, Number(settings?.min_balance_lock_amount ?? 500))) : 0;
+  const availableTransferable = Math.max(0, money(balance - lockAmount));
+  return {
+    balance,
+    lockEnabled,
+    lockAmount,
+    availableTransferable,
   };
 }
 
@@ -180,8 +195,17 @@ export async function validateTransferRules(dbOrTx, { senderMemberId, senderAcco
   }
 
   const { feeAmount, totalDebit } = calculateTransferCharge(settings, amt);
-  if (Number(senderAccount.balance) < totalDebit) {
-    throw badRequest(`Insufficient balance. Available: ₹${Number(senderAccount.balance).toFixed(2)}, Required: ₹${totalDebit.toFixed(2)}`);
+  const { balance, lockEnabled, lockAmount, availableTransferable } = getAvailableTransferableBalance(senderAccount.balance, settings);
+  const remainingBalance = money(balance - totalDebit);
+
+  if (lockEnabled) {
+    if (remainingBalance < lockAmount) {
+      throw badRequest(
+        `Minimum balance lock of ₹${lockAmount.toFixed(2)} applies. Account balance: ₹${balance.toFixed(2)}, Available to transfer: ₹${availableTransferable.toFixed(2)}, Required debit (including fees): ₹${totalDebit.toFixed(2)}`,
+      );
+    }
+  } else if (balance < totalDebit) {
+    throw badRequest(`Insufficient balance. Available: ₹${balance.toFixed(2)}, Required: ₹${totalDebit.toFixed(2)}`);
   }
 
   const qOne = dbOrTx?.queryOne ? dbOrTx.queryOne.bind(dbOrTx) : queryOne;
@@ -235,11 +259,16 @@ export async function previewFundTransfer({ senderMemberId, receiverMemberId, re
     amount,
     settings,
   });
+  const lockInfo = getAvailableTransferableBalance(senderAccount.balance, settings);
 
   return {
     sender_account_id: senderAccount.id,
     sender_masked_account: maskAccountNumber(senderAccount.account_number),
     available_balance: Number(senderAccount.balance),
+    min_balance_lock_enabled: lockInfo.lockEnabled,
+    min_balance_lock_amount: lockInfo.lockAmount,
+    available_transferable_balance: lockInfo.availableTransferable,
+    remaining_balance: money(lockInfo.balance - totalDebit),
     receiver_member_id: receiverMember.id,
     receiver_name: receiverMember.full_name,
     receiver_account_id: receiverAccount.id,
