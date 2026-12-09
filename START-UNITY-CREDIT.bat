@@ -15,8 +15,8 @@ start "UNITY CREDIT - BACKEND" cmd /k "cd /d "%SERVER%" && node src/index.js"
 
 timeout /t 3 /nobreak >nul
 
-echo [2/3] Building and Starting Production Frontend on port 8080...
-start "UNITY CREDIT - FRONTEND (PROD)" cmd /k "cd /d "%PROJECT%" && npm run build && set HOST=0.0.0.0 && set PORT=8080 && set NITRO_HOST=0.0.0.0 && set NITRO_PORT=8080 && node .output/server/index.mjs"
+echo [2/3] Starting Frontend on port 8080...
+start "UNITY CREDIT - FRONTEND" cmd /k "cd /d "%PROJECT%" && npm run dev -- --host 0.0.0.0 --port 8080"
 
 timeout /t 5 /nobreak >nul
 
