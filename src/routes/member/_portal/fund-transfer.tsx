@@ -83,6 +83,7 @@ function MemberFundTransferPage() {
   const [disputeReason, setDisputeReason] = useState("");
 
   const activeSavings = (savings.data?.accounts ?? []).find((a: any) => a.status === "active");
+  const mpinStatus = mpinStatusQuery.data;
   const availableBalance = Number(activeSavings?.balance ?? mpinStatus?.account_balance ?? 0);
   const minLockEnabled = mpinStatus?.min_balance_lock_enabled ?? true;
   const minLockAmount = minLockEnabled ? Number(mpinStatus?.min_balance_lock_amount ?? 500) : 0;
