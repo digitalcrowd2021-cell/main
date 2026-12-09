@@ -378,11 +378,11 @@ function MemberFundTransferPage() {
             </CardContent>
           </Card>
         )}
-        <TabsList>
-          <TabsTrigger value="transfer">Transfer Money</TabsTrigger>
-          <TabsTrigger value="beneficiaries">Beneficiaries ({beneficiaries.length})</TabsTrigger>
-          <TabsTrigger value="history">History ({historyRows.length})</TabsTrigger>
-          <TabsTrigger value="notifications">
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:inline-flex sm:w-auto sm:flex-wrap">
+          <TabsTrigger value="transfer" className="text-xs sm:text-sm">Transfer Money</TabsTrigger>
+          <TabsTrigger value="beneficiaries" className="text-xs sm:text-sm">Beneficiaries ({beneficiaries.length})</TabsTrigger>
+          <TabsTrigger value="history" className="text-xs sm:text-sm">History ({historyRows.length})</TabsTrigger>
+          <TabsTrigger value="notifications" className="text-xs sm:text-sm">
             Alerts {unreadCount > 0 && <Badge className="ml-1.5 h-5 px-1.5">{unreadCount}</Badge>}
           </TabsTrigger>
         </TabsList>
@@ -439,7 +439,7 @@ function MemberFundTransferPage() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <form onSubmit={handleSearchRecipient} className="space-y-3">
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-2 gap-2 sm:flex">
                     <Button
                       type="button"
                       size="sm"
@@ -457,13 +457,14 @@ function MemberFundTransferPage() {
                       Account Number
                     </Button>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-col gap-2 sm:flex-row">
                     <Input
+                      className="min-w-0 flex-1"
                       placeholder={searchType === "mobile" ? "10-digit mobile number" : "e.g. SB-000001"}
                       value={searchValue}
                       onChange={(e) => setSearchValue(e.target.value)}
                     />
-                    <Button type="submit" disabled={busy}>
+                    <Button type="submit" className="w-full sm:w-auto" disabled={busy}>
                       <Search className="mr-1.5 size-4" /> Verify
                     </Button>
                   </div>
@@ -500,7 +501,7 @@ function MemberFundTransferPage() {
 
                 {recipient && (
                   <div className="space-y-3 rounded-md border bg-muted/40 p-3 text-sm">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <UserCheck className="size-4 text-success" />
                         <div>
@@ -638,11 +639,11 @@ function MemberFundTransferPage() {
                       </div>
                     )}
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row">
                       <Button type="button" variant="outline" onClick={() => setPreview(null)} disabled={busy}>
                         Back
                       </Button>
-                      <Button type="submit" className="flex-1" disabled={busy}>
+                      <Button type="submit" className="w-full sm:flex-1" disabled={busy}>
                         <Send className="mr-1.5 size-4" />
                         {busy ? "Processing..." : `Confirm & Send ${formatCurrency(preview.amount)}`}
                       </Button>
@@ -665,12 +666,12 @@ function MemberFundTransferPage() {
               ) : (
                 <div className="space-y-2">
                   {beneficiaries.map((b) => (
-                    <div key={b.id} className="flex items-center justify-between rounded-md border p-3 text-sm">
-                      <div>
-                        <p className="font-medium">{b.member_name}</p>
+                    <div key={b.id} className="flex flex-col gap-3 rounded-md border p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="font-medium truncate">{b.member_name}</p>
                         <p className="font-mono text-xs text-muted-foreground">{b.masked_account_number}</p>
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex items-center justify-end gap-2">
                         <Button
                           size="sm"
                           variant="outline"
@@ -719,9 +720,9 @@ function MemberFundTransferPage() {
               ) : (
                 <div className="space-y-2">
                   {historyRows.map((t) => (
-                    <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
-                      <div>
-                        <p className="font-medium">
+                    <div key={t.id} className="flex flex-col gap-3 rounded-md border p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="font-medium break-words">
                           {t.direction === "debit"
                             ? `Sent to ${t.receiver_name} (${t.receiver_masked_account})`
                             : `Received from ${t.sender_name} (${t.sender_masked_account})`}
@@ -730,7 +731,7 @@ function MemberFundTransferPage() {
                           {t.reference_number} · {formatDateTime(t.created_at)}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                         <span className={`tabular font-semibold ${t.direction === "debit" ? "text-destructive" : "text-success"}`}>
                           {t.direction === "debit" ? "-" : "+"}
                           {formatCurrency(t.direction === "debit" ? t.total_debit : t.amount)}
@@ -768,7 +769,7 @@ function MemberFundTransferPage() {
                   {notifications.map((n) => (
                     <div
                       key={n.id}
-                      className={`flex items-start justify-between gap-3 rounded-md border p-3 text-sm ${
+                      className={`flex flex-col gap-2 rounded-md border p-3 text-sm sm:flex-row sm:items-start sm:justify-between sm:gap-3 ${
                         !n.is_read ? "bg-primary/5 border-primary/30" : ""
                       }`}
                     >

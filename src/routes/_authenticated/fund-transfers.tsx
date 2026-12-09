@@ -234,7 +234,7 @@ function AdminFundTransfersPage() {
         title="Fund Transfer Management"
         description="Monitor internal member-to-member transfers, limits, MPIN security, disputes, and ledger reports."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => exportToCsv("fund-transfers", exportColumns, txns)}>
               <Download className="mr-1.5 size-4" /> Excel/CSV
             </Button>
@@ -260,7 +260,7 @@ function AdminFundTransfersPage() {
       />
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <TabsList className="flex h-auto flex-wrap justify-start gap-1">
+        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
           <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
           <TabsTrigger value="transactions">Transactions</TabsTrigger>
           {can("fund_transfer", "settings") && <TabsTrigger value="settings">Transfer Settings</TabsTrigger>}
@@ -788,7 +788,7 @@ function AdminFundTransfersPage() {
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
               <CardHeader><CardTitle className="text-base">Daily Transfer Summary</CardTitle></CardHeader>
-              <CardContent>
+              <CardContent className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs uppercase text-muted-foreground">
@@ -811,7 +811,7 @@ function AdminFundTransfersPage() {
             </Card>
             <Card>
               <CardHeader><CardTitle className="text-base">Monthly Transfer Summary</CardTitle></CardHeader>
-              <CardContent>
+              <CardContent className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs uppercase text-muted-foreground">
@@ -834,7 +834,7 @@ function AdminFundTransfersPage() {
             </Card>
             <Card className="md:col-span-2">
               <CardHeader><CardTitle className="text-base">Member-wise Debit &amp; Credit Report</CardTitle></CardHeader>
-              <CardContent>
+              <CardContent className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs uppercase text-muted-foreground">
@@ -904,6 +904,7 @@ function AdminFundTransfersPage() {
                 <div><span className="text-muted-foreground">Status:</span> <Badge variant="outline">{detailQuery.data.transfer.status}</Badge></div>
               </div>
               {detailQuery.data.journalLines?.length > 0 && (
+                <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs uppercase text-muted-foreground">
@@ -922,6 +923,7 @@ function AdminFundTransfersPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
           )}
