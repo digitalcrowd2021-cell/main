@@ -8,11 +8,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { isSignedIn, isSignupOpen, signIn, signUp } from "@/lib/api";
+import { consumeSessionExpiredNotice, isSignedIn, isSignupOpen, signIn, signUp } from "@/lib/api";
 
 const searchSchema = z.object({
   mode: z.enum(["signin", "signup"]).optional(),
   redirect: z.string().optional(),
+  expired: z.string().optional(),
 });
 
 export const Route = createFileRoute("/auth")({
@@ -52,9 +53,15 @@ function AuthPage() {
   const target = safePath(search.redirect);
 
   useEffect(() => {
-    if (isSignedIn()) navigate({ to: target, replace: true });
+    if (isSignedIn()) {
+      navigate({ to: target, replace: true });
+      return;
+    }
+    if (consumeSessionExpiredNotice("staff") || search.expired === "1") {
+      toast.error("Your session has expired. Please log in again.");
+    }
     isSignupOpen().then(setSignupOpen);
-  }, [navigate, target]);
+  }, [navigate, target, search.expired]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

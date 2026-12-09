@@ -5,10 +5,13 @@
  * there is no database driver or database credential anywhere in this project.
  */
 
+import type { QueryClient } from "@tanstack/react-query";
+
 const TOKEN_KEY = "cs.auth.token";
+const EXPIRED_FLAG_KEY = "cs.session.expired";
 
 function resolveBrowserApiBaseUrl(): string {
-  const configured = import.meta.env['VITE_API_URL'] as string | undefined;
+  const configured = import.meta.env?.['VITE_API_URL'] as string | undefined;
   if (configured) return configured;
   const host = window.location.hostname;
   if (host === "unitycredit.in" || host === "www.unitycredit.in") {
@@ -21,7 +24,7 @@ export const API_BASE_URL: string =
   typeof window !== "undefined"
     ? resolveBrowserApiBaseUrl()
     : (process.env["API_URL"] as string | undefined) ??
-      (import.meta.env['VITE_API_URL'] as string | undefined) ??
+      (import.meta.env?.['VITE_API_URL'] as string | undefined) ??
       "http://127.0.0.1:4000/api";
 
 export type ApiSession = {
@@ -82,6 +85,110 @@ export function onAuthTokenChange(listener: AuthListener) {
   return () => authListeners.delete(listener);
 }
 
+let registeredQueryClient: QueryClient | null = null;
+let expiryInFlight: { staff: boolean; member: boolean } = { staff: false, member: false };
+
+export function registerAuthQueryClient(qc: QueryClient) {
+  registeredQueryClient = qc;
+}
+
+/** Decode JWT payload without verification to inspect `exp` in the browser. */
+export function isJwtExpired(token: string | null | undefined): boolean {
+  if (!token) return true;
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const json = typeof atob === "function" ? atob(padded) : Buffer.from(padded, "base64").toString("utf8");
+    const payload = JSON.parse(json) as { exp?: number };
+    if (typeof payload.exp !== "number") return false;
+    return payload.exp * 1000 <= Date.now();
+  } catch {
+    return true;
+  }
+}
+
+export function consumeSessionExpiredNotice(portal: "staff" | "member"): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const val = window.sessionStorage.getItem(EXPIRED_FLAG_KEY);
+    if (val === portal) {
+      window.sessionStorage.removeItem(EXPIRED_FLAG_KEY);
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+/**
+ * Concurrency-safe global automatic logout on token expiry or 401 Unauthorized.
+ * Ensures multiple simultaneous failing requests trigger only a single logout & redirect.
+ */
+export function handleSessionExpired(portal: "staff" | "member", redirectPath?: string) {
+  if (typeof window === "undefined") return;
+  if (expiryInFlight[portal]) return;
+  expiryInFlight[portal] = true;
+
+  try {
+    window.sessionStorage.setItem(EXPIRED_FLAG_KEY, portal);
+  } catch {
+    /* ignore */
+  }
+
+  if (registeredQueryClient) {
+    try {
+      void registeredQueryClient.cancelQueries();
+      registeredQueryClient.clear();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (portal === "member") {
+    try {
+      window.localStorage.removeItem("cs.member.token");
+      Object.keys(window.localStorage)
+        .filter((k) => k.startsWith("cs.member."))
+        .forEach((k) => window.localStorage.removeItem(k));
+      Object.keys(window.sessionStorage)
+        .filter((k) => k.startsWith("cs.member."))
+        .forEach((k) => window.sessionStorage.removeItem(k));
+    } catch {
+      /* ignore */
+    }
+    if (!window.location.pathname.startsWith("/member/login")) {
+      window.location.replace("/member/login?expired=1");
+    } else {
+      expiryInFlight.member = false;
+    }
+    return;
+  }
+
+  setStoredToken(null);
+  try {
+    Object.keys(window.localStorage)
+      .filter((k) => k.startsWith("cs.auth."))
+      .forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    /* ignore */
+  }
+
+  if (!window.location.pathname.startsWith("/auth")) {
+    const target = redirectPath ?? window.location.pathname;
+    window.location.replace(`/auth?expired=1&redirect=${encodeURIComponent(target)}`);
+  } else {
+    expiryInFlight.staff = false;
+  }
+}
+
+export function resetSessionExpiryLock(portal?: "staff" | "member") {
+  if (!portal || portal === "staff") expiryInFlight.staff = false;
+  if (!portal || portal === "member") expiryInFlight.member = false;
+}
+
 /* ----------------------------------------------------------------- request */
 
 export type ApiRequestOptions = {
@@ -123,6 +230,21 @@ export async function apiRequest<T = unknown>(path: string, options: ApiRequestO
       (payload && typeof payload === "object" && "error" in payload
         ? String((payload as { error: unknown }).error)
         : null) ?? `Request failed with status ${response.status}`;
+
+    if (response.status === 401 && typeof window !== "undefined") {
+      const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+      const isAuthEndpoint =
+        normalizedPath.startsWith("/auth/login") ||
+        normalizedPath.startsWith("/auth/register") ||
+        normalizedPath.startsWith("/member-auth/login") ||
+        normalizedPath.startsWith("/member-auth/forgot-password");
+      if (!isAuthEndpoint) {
+        const isMemberPortal =
+          normalizedPath.startsWith("/member") || window.location.pathname.startsWith("/member");
+        handleSessionExpired(isMemberPortal ? "member" : "staff");
+      }
+    }
+
     throw new ApiError(response.status, message, (payload as { details?: unknown } | null)?.details);
   }
 
@@ -155,6 +277,7 @@ export async function signIn(email: string, password: string): Promise<ApiSessio
     body: { email, password },
     token: null,
   });
+  resetSessionExpiryLock("staff");
   setStoredToken(session.token);
   return session;
 }
@@ -165,6 +288,7 @@ export async function signUp(fullName: string, email: string, password: string):
     body: { full_name: fullName, email, password },
     token: null,
   });
+  resetSessionExpiryLock("staff");
   setStoredToken(session.token);
   return session;
 }
@@ -180,6 +304,17 @@ export async function isSignupOpen(): Promise<boolean> {
 
 export function signOut() {
   setStoredToken(null);
+  if (registeredQueryClient) {
+    try {
+      void registeredQueryClient.cancelQueries();
+      registeredQueryClient.clear();
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
-export const isSignedIn = () => !!getStoredToken();
+export const isSignedIn = () => {
+  const token = getStoredToken();
+  return !!token && !isJwtExpired(token);
+};

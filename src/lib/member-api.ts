@@ -4,7 +4,7 @@
  * Authentication is strictly registered mobile number + password.
  * There is no OTP, SMS or WhatsApp verification anywhere in this flow.
  */
-import { apiRequest } from "./api";
+import { apiRequest, isJwtExpired, resetSessionExpiryLock } from "./api";
 
 const MEMBER_TOKEN_KEY = "cs.member.token";
 
@@ -48,7 +48,10 @@ export function setMemberToken(token: string | null) {
   listeners.forEach((l) => l(token));
 }
 
-export const isMemberSignedIn = () => !!getMemberToken();
+export const isMemberSignedIn = () => {
+  const token = getMemberToken();
+  return !!token && !isJwtExpired(token);
+};
 
 export async function memberLogin(mobile: string, password: string) {
   const res = await apiRequest<{ token: string; member: PortalMember }>("/member-auth/login", {
@@ -56,6 +59,7 @@ export async function memberLogin(mobile: string, password: string) {
     body: { mobile, password },
     token: null,
   });
+  resetSessionExpiryLock("member");
   setMemberToken(res.token);
   return res;
 }

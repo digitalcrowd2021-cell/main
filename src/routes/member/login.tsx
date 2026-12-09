@@ -21,9 +21,13 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import { FadeIn } from "@/components/motion";
+import { consumeSessionExpiredNotice } from "@/lib/api";
 import { isMemberSignedIn, memberLogin } from "@/lib/member-api";
 
 export const Route = createFileRoute("/member/login")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    expired: typeof search.expired === "string" ? search.expired : undefined,
+  }),
   head: () => ({
     meta: [
       { title: "Member Login | Co-operative Society Portal" },
@@ -75,6 +79,7 @@ const MEMBER_ADS = [
 
 function MemberLogin() {
   const navigate = useNavigate();
+  const search = Route.useSearch();
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -89,8 +94,14 @@ function MemberLogin() {
   );
 
   useEffect(() => {
-    if (isMemberSignedIn()) navigate({ to: "/member/dashboard", replace: true });
-  }, [navigate]);
+    if (isMemberSignedIn()) {
+      navigate({ to: "/member/dashboard", replace: true });
+      return;
+    }
+    if (consumeSessionExpiredNotice("member") || search.expired === "1") {
+      toast.error("Your session has expired. Please log in again.");
+    }
+  }, [navigate, search.expired]);
 
   useEffect(() => {
     if (!carouselApi) return;

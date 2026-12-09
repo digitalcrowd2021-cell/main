@@ -8,7 +8,7 @@ import {
   Scripts,
 } from "@tanstack/react-router";
 import { Suspense, lazy, useEffect, type ReactNode } from "react";
-import { onAuthTokenChange } from "@/lib/api";
+import { handleSessionExpired, onAuthTokenChange, registerAuthQueryClient } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
 const Toaster = lazy(() => import("@/components/ui/sonner").then((m) => ({ default: m.Toaster })));
@@ -120,13 +120,41 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
+    registerAuthQueryClient(queryClient);
     const unsubscribe = onAuthTokenChange((token) => {
       router.invalidate();
       if (token) queryClient.invalidateQueries();
       else queryClient.clear();
     });
+
+    const is401Error = (err: unknown) => {
+      if (!err || typeof err !== "object") return false;
+      const status = (err as { status?: number }).status;
+      if (status === 401) return true;
+      const msg = String((err as { message?: unknown }).message ?? "");
+      return /session expired|unauthorized/i.test(msg);
+    };
+
+    const unsubCache = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "error" && is401Error(event.action.error)) {
+        const portal =
+          typeof window !== "undefined" && window.location.pathname.startsWith("/member") ? "member" : "staff";
+        handleSessionExpired(portal);
+      }
+    });
+
+    const unsubMutations = queryClient.getMutationCache().subscribe((event) => {
+      if (event.type === "updated" && event.mutation.state.status === "error" && is401Error(event.mutation.state.error)) {
+        const portal =
+          typeof window !== "undefined" && window.location.pathname.startsWith("/member") ? "member" : "staff";
+        handleSessionExpired(portal);
+      }
+    });
+
     return () => {
       unsubscribe();
+      unsubCache();
+      unsubMutations();
     };
   }, [router, queryClient]);
 
