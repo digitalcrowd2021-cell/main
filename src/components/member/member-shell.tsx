@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -27,6 +27,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MemberAvatar } from "@/components/member/member-avatar";
+import { AppLockOverlay } from "@/components/member/app-lock-overlay";
+import { AppLockSetupDialog } from "@/components/member/app-lock-setup-dialog";
+import { isAndroidNative, UnityAppLock, type AppLockStatus } from "@/lib/android-app-lock";
 import { useMemberProfile, useMemberSignOut } from "@/hooks/use-member-portal";
 import { cn } from "@/lib/utils";
 
@@ -45,10 +48,71 @@ const NAV = [
 export function MemberShell({ children }: { children: React.ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(null);
+  const [androidChecked, setAndroidChecked] = useState(() => !isAndroidNative());
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const queryClient = useQueryClient();
   const profile = useMemberProfile();
   const signOut = useMemberSignOut();
+
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    let active = true;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+
+    UnityAppLock.getStatus()
+      .then((s) => {
+        if (!active) return;
+        setAppLockStatus(s);
+        if (s.isLocked) {
+          queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "member-me" });
+        }
+        setAndroidChecked(true);
+      })
+      .catch(() => {
+        if (active) setAndroidChecked(true);
+      });
+
+    UnityAppLock.addListener("lockStateChanged", (s) => {
+      if (!active) return;
+      setAppLockStatus(s);
+      if (s.isLocked) {
+        queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "member-me" });
+      } else {
+        void queryClient.invalidateQueries();
+      }
+    })
+      .then((h) => {
+        listenerHandle = h;
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      void listenerHandle?.remove();
+    };
+  }, [queryClient]);
+
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    if (!appLockStatus?.enabled || appLockStatus.isLocked || appLockStatus.inactivityTimeoutSeconds <= 0) return;
+
+    let timer: ReturnType<typeof setTimeout>;
+    const resetTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void UnityAppLock.lockNow();
+      }, appLockStatus.inactivityTimeoutSeconds * 1000);
+    };
+
+    resetTimer();
+    const events = ["touchstart", "click", "keydown"] as const;
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    return () => {
+      clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [appLockStatus?.enabled, appLockStatus?.isLocked, appLockStatus?.inactivityTimeoutSeconds]);
 
   async function handleSignOut() {
     if (signingOut) return;
@@ -63,8 +127,21 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   const member = profile.data?.member;
   const societyName = profile.data?.society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.";
 
-  if (profile.isLoading && !profile.data) {
+  if (!androidChecked || (profile.isLoading && !profile.data)) {
     return <FullPageLoader message="Loading your Member Portal…" />;
+  }
+
+  if (isAndroidNative() && appLockStatus?.isLocked) {
+    return (
+      <AppLockOverlay
+        status={appLockStatus}
+        onUnlocked={(next) => {
+          setAppLockStatus(next);
+          void queryClient.invalidateQueries();
+        }}
+        onPasswordLogin={handleSignOut}
+      />
+    );
   }
 
   return (
@@ -164,6 +241,14 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
           </PullToRefresh>
         </main>
       </div>
+
+      {isAndroidNative() && appLockStatus && !appLockStatus.configured && !appLockStatus.setupDismissed && member?.id && (
+        <AppLockSetupDialog
+          open
+          userId={member.id}
+          onComplete={(next) => setAppLockStatus(next)}
+        />
+      )}
 
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t bg-background/95 backdrop-blur md:hidden">
         {NAV.filter((i) => i.primary).map((item) => {

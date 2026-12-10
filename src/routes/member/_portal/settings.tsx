@@ -1,14 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Eye, EyeOff, KeyRound, LogOut } from "lucide-react";
+import { Eye, EyeOff, Fingerprint, KeyRound, Loader2, LogOut, ShieldCheck } from "lucide-react";
 import { memberTransferApi } from "@/lib/fund-transfers.functions";
 import { MpinDialog, type MpinDialogMode } from "@/components/member/mpin-dialog";
+import {
+  isAndroidNative,
+  UnityAppLock,
+  type AppLockStatus,
+  type BiometricAvailability,
+} from "@/lib/android-app-lock";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -147,6 +155,8 @@ function MemberSettings() {
         onSuccess={() => queryClient.invalidateQueries({ queryKey: ["member-mpin-status"] })}
       />
 
+      {isAndroidNative() && <AndroidAppSecurityCard />}
+
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Session</CardTitle>
@@ -175,5 +185,244 @@ function MemberSettings() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function AndroidAppSecurityCard() {
+  const [status, setStatus] = useState<AppLockStatus | null>(null);
+  const [biometric, setBiometric] = useState<BiometricAvailability | null>(null);
+  const [currentPin, setCurrentPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [fingerprintEnabled, setFingerprintEnabled] = useState(false);
+  const [faceEnabled, setFaceEnabled] = useState(false);
+  const [lockOnBackground, setLockOnBackground] = useState(true);
+  const [timeoutSec, setTimeoutSec] = useState("60");
+  const [busy, setBusy] = useState(false);
+
+  async function loadSecurityState() {
+    try {
+      const [s, b] = await Promise.all([
+        UnityAppLock.getStatus(),
+        UnityAppLock.checkBiometricAvailability(),
+      ]);
+      setStatus(s);
+      setBiometric(b);
+      setFingerprintEnabled(s.fingerprintEnabled);
+      setFaceEnabled(s.faceEnabled);
+      setLockOnBackground(s.lockOnBackground);
+      setTimeoutSec(String(s.inactivityTimeoutSeconds ?? 60));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  useEffect(() => {
+    void loadSecurityState();
+  }, []);
+
+  async function requireAuthorizationIfEnabled(): Promise<boolean> {
+    if (!status?.enabled) return true;
+
+    if (status.fingerprintEnabled || status.faceEnabled) {
+      const bio = await UnityAppLock.authenticateBiometric({
+        title: "Verify Identity",
+        subtitle: "Authenticate to update App Security settings",
+        negativeButtonText: "Use Current PIN",
+      });
+      if (bio.authenticated) return true;
+    }
+
+    if (!/^(\d{4}|\d{6})$/.test(currentPin)) {
+      toast.error("Enter your current App PIN (or authenticate with biometrics) to modify App Security settings.");
+      return false;
+    }
+    const pinCheck = await UnityAppLock.verifyPin({ pin: currentPin });
+    if (!pinCheck.authenticated) {
+      toast.error(pinCheck.message || "Current App PIN is incorrect.");
+      return false;
+    }
+    return true;
+  }
+
+  async function handleSaveSecurity(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPin || !status?.hasPin) {
+      if (!/^(\d{4}|\d{6})$/.test(newPin)) {
+        toast.error("App PIN must be 4 or 6 digits.");
+        return;
+      }
+      if (newPin !== confirmPin) {
+        toast.error("New App PIN and confirmation PIN do not match.");
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      const authorized = await requireAuthorizationIfEnabled();
+      if (!authorized) return;
+
+      const updated = await UnityAppLock.configureLock({
+        enabled: true,
+        ...(newPin ? { pin: newPin } : {}),
+        fingerprintEnabled,
+        faceEnabled,
+        lockOnBackground,
+        inactivityTimeoutSeconds: Number(timeoutSec),
+      });
+      setStatus(updated);
+      setCurrentPin("");
+      setNewPin("");
+      setConfirmPin("");
+      toast.success("App Security settings updated.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update App Security settings.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDisableAppLock() {
+    setBusy(true);
+    try {
+      const authorized = await requireAuthorizationIfEnabled();
+      if (!authorized) return;
+      const updated = await UnityAppLock.disableAppLock();
+      setStatus(updated);
+      setCurrentPin("");
+      toast.success("App Lock disabled.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not disable App Lock.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ShieldCheck className="size-4 text-primary" /> App Security (Android App Lock)
+        </CardTitle>
+        <CardDescription>
+          Protect your Unity Co-operative app with a native Android Keystore App PIN and strong biometrics.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={handleSaveSecurity} className="max-w-md space-y-4">
+          {status?.enabled && (
+            <div className="space-y-1.5">
+              <Label htmlFor="app-cur-pin">Current App PIN (or verify with biometrics on save)</Label>
+              <Input
+                id="app-cur-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="••••"
+                value={currentPin}
+                onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ""))}
+              />
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="app-new-pin">{status?.hasPin ? "Change App PIN (optional)" : "Create App PIN (4 or 6 digits)"}</Label>
+              <Input
+                id="app-new-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="••••"
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="app-confirm-pin">Confirm App PIN</Label>
+              <Input
+                id="app-confirm-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="••••"
+                value={confirmPin}
+                onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ""))}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2.5 rounded-md border p-3 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Fingerprint className="size-4 text-primary" />
+                <div>
+                  <p className="font-medium">Fingerprint Authentication</p>
+                  <p className="text-xs text-muted-foreground">
+                    {biometric?.fingerprintHardware
+                      ? biometric.strongBiometricAvailable
+                        ? "Available on this device"
+                        : biometric.statusMessage
+                      : "Fingerprint sensor not detected"}
+                  </p>
+                </div>
+              </div>
+              <Switch
+                disabled={!biometric?.strongBiometricAvailable || !biometric?.fingerprintHardware}
+                checked={fingerprintEnabled}
+                onCheckedChange={setFingerprintEnabled}
+              />
+            </div>
+
+            {biometric?.faceHardware && (
+              <div className="flex items-center justify-between gap-2 border-t pt-2.5">
+                <div>
+                  <p className="font-medium">Face Authentication</p>
+                  <p className="text-xs text-muted-foreground">Use Android Class-3 strong face unlock where supported</p>
+                </div>
+                <Switch
+                  disabled={!biometric?.strongBiometricAvailable}
+                  checked={faceEnabled}
+                  onCheckedChange={setFaceEnabled}
+                />
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 border-t pt-2.5">
+              <div>
+                <p className="font-medium">Lock Immediately on Background</p>
+                <p className="text-xs text-muted-foreground">Require unlock whenever leaving or minimizing the app</p>
+              </div>
+              <Switch checked={lockOnBackground} onCheckedChange={setLockOnBackground} />
+            </div>
+
+            <div className="space-y-1 border-t pt-2.5">
+              <Label className="text-xs">Automatic Lock (Inactivity Timeout)</Label>
+              <Select value={timeoutSec} onValueChange={setTimeoutSec}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="30">After 30 seconds</SelectItem>
+                  <SelectItem value="60">After 1 minute</SelectItem>
+                  <SelectItem value="300">After 5 minutes</SelectItem>
+                  <SelectItem value="0">Disabled (background lock only)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={busy}>
+              {busy ? <><Loader2 className="mr-2 size-4 animate-spin" /> Saving…</> : status?.enabled ? "Save App Security" : "Enable App Lock"}
+            </Button>
+            {status?.enabled && (
+              <Button type="button" variant="outline" className="text-destructive" disabled={busy} onClick={() => void handleDisableAppLock()}>
+                Disable App Lock
+              </Button>
+            )}
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }
