@@ -1,13 +1,16 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { MemberShell } from "@/components/member/member-shell";
-import { isJwtExpired } from "@/lib/api";
+import { isJwtExpired, refreshAccessToken } from "@/lib/api";
 import { getMemberToken, memberLogout } from "@/lib/member-api";
 
 export const Route = createFileRoute("/member/_portal")({
   ssr: false,
-  beforeLoad: () => {
+  beforeLoad: async ({ location }) => {
     const token = getMemberToken();
     if (!token || isJwtExpired(token)) {
+      const refreshed = await refreshAccessToken("member");
+      if (refreshed) return;
+
       const wasExpired = !!token;
       if (wasExpired) {
         memberLogout();
@@ -19,7 +22,10 @@ export const Route = createFileRoute("/member/_portal")({
       }
       throw redirect({
         to: "/member/login",
-        ...(wasExpired ? { search: { expired: "1" } } : {}),
+        search: {
+          redirect: location.href,
+          ...(wasExpired ? { expired: "1" } : {}),
+        },
       });
     }
   },

@@ -5,6 +5,13 @@ import { config } from '../config.js';
 import { query, queryOne, execute, transaction } from '../db.js';
 import { parse, wrap, badRequest, unauthorized, forbidden } from '../lib/http.js';
 import { hashPassword, loadAccess, requireAuth, signToken, verifyPassword } from '../lib/auth.js';
+import {
+  STAFF_REFRESH_COOKIE,
+  extractRefreshToken,
+  issueRefreshToken,
+  revokeRefreshToken,
+  rotateRefreshToken,
+} from '../lib/refresh-tokens.js';
 import { clientIp, newId, parseJson } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
@@ -75,18 +82,22 @@ router.post(
     );
 
     const access = await loadAccess(user.id);
-    await transaction((tx) =>
-      writeAudit(tx, user, {
-        action: 'login',
-        module: 'auth',
-        recordId: user.id,
-        description: `Signed in as ${user.email}`,
-        ip: clientIp(req),
-      }),
-    );
+    const [{ refreshToken }] = await Promise.all([
+      issueRefreshToken(req, res, { subjectType: 'staff', subjectId: user.id }),
+      transaction((tx) =>
+        writeAudit(tx, user, {
+          action: 'login',
+          module: 'auth',
+          recordId: user.id,
+          description: `Signed in as ${user.email}`,
+          ip: clientIp(req),
+        }),
+      ),
+    ]);
 
     res.json({
       token: signToken(user),
+      refreshToken,
       expiresIn: config.jwt.expiresIn,
       user: publicUser(user),
       roles: access.roles,
@@ -127,13 +138,47 @@ router.post(
     ]);
 
     const user = await queryOne('SELECT * FROM users WHERE id = ?', [id]);
-    const access = await loadAccess(id);
+    const [access, { refreshToken }] = await Promise.all([
+      loadAccess(id),
+      issueRefreshToken(req, res, { subjectType: 'staff', subjectId: id }),
+    ]);
     res.status(201).json({
       token: signToken(user),
+      refreshToken,
       user: publicUser(user),
       roles: access.roles,
       permissions: access.permissions,
     });
+  }),
+);
+
+router.post(
+  '/refresh',
+  wrap(async (req, res) => {
+    const rawToken = extractRefreshToken(req, STAFF_REFRESH_COOKIE);
+    const { subjectId, refreshToken } = await rotateRefreshToken(req, res, {
+      subjectType: 'staff',
+      rawToken,
+    });
+
+    const user = await queryOne('SELECT * FROM users WHERE id = ? LIMIT 1', [subjectId]);
+    if (!user) throw unauthorized('Account no longer exists');
+    if (!user.is_active) throw forbidden('This account has been deactivated');
+
+    res.json({
+      token: signToken(user),
+      refreshToken,
+      expiresIn: config.jwt.expiresIn,
+    });
+  }),
+);
+
+router.post(
+  '/logout',
+  wrap(async (req, res) => {
+    const rawToken = extractRefreshToken(req, STAFF_REFRESH_COOKIE);
+    await revokeRefreshToken(req, res, { subjectType: 'staff', rawToken });
+    res.json({ ok: true });
   }),
 );
 

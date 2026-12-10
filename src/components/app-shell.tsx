@@ -28,9 +28,9 @@ import { signOut } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
 import { searchEverything } from "@/lib/members.functions";
 import { Button } from "@/components/ui/button";
+import { FullPageLoader } from "@/components/ui/loading";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { FullPageLoader } from "@/components/ui/loading";
 import { initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -155,6 +155,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     } finally {
       setSigningOut(false);
     }
+  }
+
+  if (sessionLoading && !session) {
+    return <FullPageLoader message="Verifying your Unity Credit session…" />;
   }
 
   return (

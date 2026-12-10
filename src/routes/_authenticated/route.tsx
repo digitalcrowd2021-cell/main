@@ -1,12 +1,15 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
-import { getStoredToken, isJwtExpired, signOut } from "@/lib/api";
+import { getStoredToken, isJwtExpired, refreshAccessToken, signOut } from "@/lib/api";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
-  beforeLoad: ({ location }) => {
+  beforeLoad: async ({ location }) => {
     const token = getStoredToken();
     if (!token || isJwtExpired(token)) {
+      const refreshed = await refreshAccessToken("staff");
+      if (refreshed) return;
+
       const wasExpired = !!token;
       if (wasExpired) {
         signOut();

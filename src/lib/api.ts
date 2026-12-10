@@ -8,7 +8,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 const TOKEN_KEY = "cs.auth.token";
+const STAFF_REFRESH_KEY = "cs.auth.refresh";
+const MEMBER_REFRESH_KEY = "cs.member.refresh";
 const EXPIRED_FLAG_KEY = "cs.session.expired";
+const DEFAULT_TIMEOUT_MS = 25_000;
 
 function resolveBrowserApiBaseUrl(): string {
   const configured = import.meta.env?.['VITE_API_URL'] as string | undefined;
@@ -87,9 +90,82 @@ export function onAuthTokenChange(listener: AuthListener) {
 
 let registeredQueryClient: QueryClient | null = null;
 let expiryInFlight: { staff: boolean; member: boolean } = { staff: false, member: false };
+let refreshInFlight: { staff: Promise<string | null> | null; member: Promise<string | null> | null } = {
+  staff: null,
+  member: null,
+};
 
 export function registerAuthQueryClient(qc: QueryClient) {
   registeredQueryClient = qc;
+}
+
+export function setStoredRefreshToken(portal: "staff" | "member", token: string | null) {
+  if (typeof window === "undefined") return;
+  const key = portal === "member" ? MEMBER_REFRESH_KEY : STAFF_REFRESH_KEY;
+  try {
+    if (token) window.localStorage.setItem(key, token);
+    else window.localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function getStoredRefreshToken(portal: "staff" | "member"): string | null {
+  if (typeof window === "undefined") return null;
+  const key = portal === "member" ? MEMBER_REFRESH_KEY : STAFF_REFRESH_KEY;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Single-flight token refresh: if multiple requests fail with 401 simultaneously,
+ * only one /refresh request is sent and all callers await the same promise.
+ */
+export async function refreshAccessToken(portal: "staff" | "member"): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (refreshInFlight[portal]) return refreshInFlight[portal];
+
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const endpoint = portal === "member" ? "/member-auth/refresh" : "/auth/refresh";
+      const fallbackRt = getStoredRefreshToken(portal);
+      const res = await fetch(`${API_BASE_URL}${endpoint}`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(fallbackRt ? { refreshToken: fallbackRt } : {}),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { token?: string; refreshToken?: string };
+      if (!data?.token) return null;
+
+      if (data.refreshToken) {
+        setStoredRefreshToken(portal, data.refreshToken);
+      }
+
+      if (portal === "member") {
+        try {
+          window.localStorage.setItem("cs.member.token", data.token);
+        } catch {
+          /* ignore */
+        }
+      } else {
+        setStoredToken(data.token);
+      }
+      resetSessionExpiryLock(portal);
+      return data.token;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight[portal] = null;
+    }
+  })();
+
+  refreshInFlight[portal] = promise;
+  return promise;
 }
 
 /** Decode JWT payload without verification to inspect `exp` in the browser. */
@@ -196,31 +272,46 @@ export type ApiRequestOptions = {
   body?: unknown;
   token?: string | null | undefined;
   signal?: AbortSignal;
+  timeoutMs?: number;
+  _isRetry?: boolean;
 };
 
 export async function apiRequest<T = unknown>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { method = "GET", body, signal } = options;
+  const { method = "GET", body, signal, timeoutMs = DEFAULT_TIMEOUT_MS, _isRetry = false } = options;
   const token = options.token !== undefined ? options.token : getStoredToken();
 
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("Request timed out")), timeoutMs);
+  if (signal) {
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+  }
+
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`, {
       method,
+      credentials: "include",
       headers,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      ...(signal ? { signal } : {}),
+      signal: controller.signal,
     });
   } catch (error) {
+    clearTimeout(timer);
+    if (controller.signal.aborted && !signal?.aborted) {
+      throw new ApiError(408, "Request timed out. Please try again.");
+    }
     throw new ApiError(
       0,
-      `Cannot reach the API at ${API_BASE_URL}. Start the backend with "npm run dev" inside the server folder and make sure XAMPP MySQL is running.`,
+      `Cannot reach the API at ${API_BASE_URL}. Make sure the backend server and MySQL are running.`,
       error instanceof Error ? error.message : error,
     );
   }
+  clearTimeout(timer);
 
   const text = await response.text();
   const payload = text ? safeJson(text) : null;
@@ -231,17 +322,29 @@ export async function apiRequest<T = unknown>(path: string, options: ApiRequestO
         ? String((payload as { error: unknown }).error)
         : null) ?? `Request failed with status ${response.status}`;
 
-    if (response.status === 401 && typeof window !== "undefined") {
+    if (response.status === 401 && typeof window !== "undefined" && !_isRetry) {
       const normalizedPath = path.startsWith("/") ? path : `/${path}`;
       const isAuthEndpoint =
         normalizedPath.startsWith("/auth/login") ||
         normalizedPath.startsWith("/auth/register") ||
+        normalizedPath.startsWith("/auth/refresh") ||
+        normalizedPath.startsWith("/auth/logout") ||
         normalizedPath.startsWith("/member-auth/login") ||
+        normalizedPath.startsWith("/member-auth/refresh") ||
+        normalizedPath.startsWith("/member-auth/logout") ||
         normalizedPath.startsWith("/member-auth/forgot-password");
       if (!isAuthEndpoint) {
         const isMemberPortal =
-          normalizedPath.startsWith("/member") || window.location.pathname.startsWith("/member");
-        handleSessionExpired(isMemberPortal ? "member" : "staff");
+          normalizedPath === "/member" ||
+          normalizedPath.startsWith("/member/") ||
+          window.location.pathname === "/member" ||
+          window.location.pathname.startsWith("/member/");
+        const portal = isMemberPortal ? "member" : "staff";
+        const freshToken = await refreshAccessToken(portal);
+        if (freshToken) {
+          return apiRequest<T>(path, { ...options, token: freshToken, _isRetry: true });
+        }
+        handleSessionExpired(portal);
       }
     }
 
@@ -271,24 +374,26 @@ export const api = {
 
 /* -------------------------------------------------------------------- auth */
 
-export async function signIn(email: string, password: string): Promise<ApiSession> {
-  const session = await apiRequest<ApiSession>("/auth/login", {
+export async function signIn(email: string, password: string): Promise<ApiSession & { refreshToken?: string }> {
+  const session = await apiRequest<ApiSession & { refreshToken?: string }>("/auth/login", {
     method: "POST",
     body: { email, password },
     token: null,
   });
   resetSessionExpiryLock("staff");
+  if (session.refreshToken) setStoredRefreshToken("staff", session.refreshToken);
   setStoredToken(session.token);
   return session;
 }
 
-export async function signUp(fullName: string, email: string, password: string): Promise<ApiSession> {
-  const session = await apiRequest<ApiSession>("/auth/register", {
+export async function signUp(fullName: string, email: string, password: string): Promise<ApiSession & { refreshToken?: string }> {
+  const session = await apiRequest<ApiSession & { refreshToken?: string }>("/auth/register", {
     method: "POST",
     body: { full_name: fullName, email, password },
     token: null,
   });
   resetSessionExpiryLock("staff");
+  if (session.refreshToken) setStoredRefreshToken("staff", session.refreshToken);
   setStoredToken(session.token);
   return session;
 }
@@ -303,7 +408,17 @@ export async function isSignupOpen(): Promise<boolean> {
 }
 
 export function signOut() {
+  const rt = getStoredRefreshToken("staff");
+  setStoredRefreshToken("staff", null);
   setStoredToken(null);
+  if (typeof window !== "undefined") {
+    void fetch(`${API_BASE_URL}/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(rt ? { refreshToken: rt } : {}),
+    }).catch(() => {});
+  }
   if (registeredQueryClient) {
     try {
       void registeredQueryClient.cancelQueries();

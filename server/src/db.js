@@ -4,7 +4,10 @@ import { config } from './config.js';
 export const pool = mysql.createPool({
   ...config.db,
   waitForConnections: true,
-  connectionLimit: 10,
+  connectionLimit: 20,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
+  connectTimeout: 10000,
   namedPlaceholders: false,
   dateStrings: ['DATE'],
   timezone: 'Z',

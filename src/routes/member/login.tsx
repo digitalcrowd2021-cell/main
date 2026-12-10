@@ -27,6 +27,7 @@ import { isMemberSignedIn, memberLogin } from "@/lib/member-api";
 export const Route = createFileRoute("/member/login")({
   validateSearch: (search: Record<string, unknown>) => ({
     expired: typeof search.expired === "string" ? search.expired : undefined,
+    redirect: typeof search.redirect === "string" ? search.redirect : undefined,
   }),
   head: () => ({
     meta: [
@@ -77,9 +78,17 @@ const MEMBER_ADS = [
   },
 ];
 
+function safeMemberPath(value: string | undefined) {
+  if (!value || !value.startsWith("/member/") || value.startsWith("//") || value.startsWith("/member/login")) {
+    return "/member/dashboard";
+  }
+  return value;
+}
+
 function MemberLogin() {
   const navigate = useNavigate();
   const search = Route.useSearch();
+  const target = safeMemberPath(search.redirect);
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -95,13 +104,13 @@ function MemberLogin() {
 
   useEffect(() => {
     if (isMemberSignedIn()) {
-      navigate({ to: "/member/dashboard", replace: true });
+      navigate({ to: target, replace: true });
       return;
     }
     if (consumeSessionExpiredNotice("member") || search.expired === "1") {
       toast.error("Your session has expired. Please log in again.");
     }
-  }, [navigate, search.expired]);
+  }, [navigate, target, search.expired]);
 
   useEffect(() => {
     if (!carouselApi) return;
@@ -117,7 +126,7 @@ function MemberLogin() {
     try {
       await memberLogin(mobile.trim(), password);
       toast.success("Welcome back");
-      navigate({ to: "/member/dashboard", replace: true });
+      navigate({ to: target, replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Sign in failed");
     } finally {

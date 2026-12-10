@@ -5,6 +5,13 @@ import { execute, queryOne, transaction } from '../db.js';
 import { parse, wrap, badRequest, forbidden, unauthorized, notFound } from '../lib/http.js';
 import { hashPassword, verifyPassword } from '../lib/auth.js';
 import { requireMemberAuth, signMemberToken } from '../lib/member-auth.js';
+import {
+  MEMBER_REFRESH_COOKIE,
+  extractRefreshToken,
+  issueRefreshToken,
+  revokeRefreshToken,
+  rotateRefreshToken,
+} from '../lib/refresh-tokens.js';
 import { clientIp, newId } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
@@ -72,12 +79,44 @@ router.post(
       throw unauthorized('Invalid mobile number or password');
     }
 
-    await execute(
-      'UPDATE members SET portal_failed_attempts = 0, portal_locked_until = NULL, last_portal_login_at = NOW(6) WHERE id = ?',
-      [member.id],
-    );
+    const [, { refreshToken }] = await Promise.all([
+      execute(
+        'UPDATE members SET portal_failed_attempts = 0, portal_locked_until = NULL, last_portal_login_at = NOW(6) WHERE id = ?',
+        [member.id],
+      ),
+      issueRefreshToken(req, res, { subjectType: 'member', subjectId: member.id }),
+    ]);
 
-    res.json({ token: signMemberToken(member), member: publicMember(member) });
+    res.json({ token: signMemberToken(member), refreshToken, member: publicMember(member) });
+  }),
+);
+
+router.post(
+  '/refresh',
+  wrap(async (req, res) => {
+    const rawToken = extractRefreshToken(req, MEMBER_REFRESH_COOKIE);
+    const { subjectId, refreshToken } = await rotateRefreshToken(req, res, {
+      subjectType: 'member',
+      rawToken,
+    });
+
+    const member = await queryOne('SELECT * FROM members WHERE id = ? AND deleted_at IS NULL LIMIT 1', [subjectId]);
+    if (!member) throw unauthorized('Account no longer exists');
+    if (member.status !== 'active') throw forbidden('This member account is not active. Please contact the society.');
+
+    res.json({
+      token: signMemberToken(member),
+      refreshToken,
+    });
+  }),
+);
+
+router.post(
+  '/logout',
+  wrap(async (req, res) => {
+    const rawToken = extractRefreshToken(req, MEMBER_REFRESH_COOKIE);
+    await revokeRefreshToken(req, res, { subjectType: 'member', rawToken });
+    res.json({ ok: true });
   }),
 );
 

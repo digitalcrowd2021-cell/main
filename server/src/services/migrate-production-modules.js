@@ -139,6 +139,27 @@ export async function migrateProductionModules() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  // 4b. Refresh Tokens (SHA-256 hashed, rotation + replay protection)
+  await execute(`
+    CREATE TABLE IF NOT EXISTS refresh_tokens (
+      id               CHAR(36)     NOT NULL,
+      token_hash       VARCHAR(128) NOT NULL,
+      family_id        CHAR(36)     NOT NULL,
+      subject_type     VARCHAR(20)  NOT NULL,
+      subject_id       CHAR(36)     NOT NULL,
+      expires_at       DATETIME(6)  NOT NULL,
+      revoked_at       DATETIME(6)  DEFAULT NULL,
+      replaced_by_hash VARCHAR(128) DEFAULT NULL,
+      ip_address       VARCHAR(60)  DEFAULT NULL,
+      user_agent       VARCHAR(255) DEFAULT NULL,
+      created_at       DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_rt_token_hash (token_hash),
+      KEY ix_rt_subject (subject_type, subject_id),
+      KEY ix_rt_family (family_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   // 5. RBAC Permissions for notifications & compliance
   const permDefs = [
     ['notifications', ['view', 'manage', 'retry']],

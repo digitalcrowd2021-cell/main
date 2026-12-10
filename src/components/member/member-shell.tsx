@@ -16,7 +16,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { PullToRefresh } from "@/components/ui/loading";
+import { FullPageLoader, PullToRefresh } from "@/components/ui/loading";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
   DropdownMenu,
@@ -62,6 +62,10 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
 
   const member = profile.data?.member;
   const societyName = profile.data?.society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.";
+
+  if (profile.isLoading && !profile.data) {
+    return <FullPageLoader message="Loading your Member Portal…" />;
+  }
 
   return (
     <div className="min-h-screen bg-muted/30">

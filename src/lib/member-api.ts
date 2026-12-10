@@ -4,7 +4,14 @@
  * Authentication is strictly registered mobile number + password.
  * There is no OTP, SMS or WhatsApp verification anywhere in this flow.
  */
-import { apiRequest, isJwtExpired, resetSessionExpiryLock } from "./api";
+import {
+  API_BASE_URL,
+  apiRequest,
+  getStoredRefreshToken,
+  isJwtExpired,
+  resetSessionExpiryLock,
+  setStoredRefreshToken,
+} from "./api";
 
 const MEMBER_TOKEN_KEY = "cs.member.token";
 
@@ -54,20 +61,29 @@ export const isMemberSignedIn = () => {
 };
 
 export async function memberLogin(mobile: string, password: string) {
-  const res = await apiRequest<{ token: string; member: PortalMember }>("/member-auth/login", {
+  const res = await apiRequest<{ token: string; refreshToken?: string; member: PortalMember }>("/member-auth/login", {
     method: "POST",
     body: { mobile, password },
     token: null,
   });
   resetSessionExpiryLock("member");
+  if (res.refreshToken) setStoredRefreshToken("member", res.refreshToken);
   setMemberToken(res.token);
   return res;
 }
 
 /** Clears the member session and every cached portal value in the browser. */
 export function memberLogout() {
+  const rt = getStoredRefreshToken("member");
+  setStoredRefreshToken("member", null);
   setMemberToken(null);
   if (typeof window !== "undefined") {
+    void fetch(`${API_BASE_URL}/member-auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(rt ? { refreshToken: rt } : {}),
+    }).catch(() => {});
     try {
       Object.keys(window.localStorage)
         .filter((k) => k.startsWith("cs.member."))

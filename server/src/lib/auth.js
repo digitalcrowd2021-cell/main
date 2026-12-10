@@ -13,15 +13,36 @@ export function signToken(user) {
   });
 }
 
+const ACCESS_CACHE_TTL_MS = 30_000;
+let allPermsCache = { ts: 0, value: null };
+const rolePermsCache = new Map();
+
+export function invalidateAccessCache() {
+  allPermsCache = { ts: 0, value: null };
+  rolePermsCache.clear();
+}
+
 /** Roles + effective permissions for a user (replaces has_role / has_permission). */
 export async function loadAccess(userId) {
   const roleRows = await query('SELECT role_code FROM user_roles WHERE user_id = ?', [userId]);
   const roles = roleRows.map((r) => r.role_code);
+  const now = Date.now();
+
   if (roles.includes('super_admin')) {
-    const all = await query('SELECT module, action FROM permissions');
-    return { roles, permissions: all.map((p) => `${p.module}:${p.action}`) };
+    if (!allPermsCache.value || now - allPermsCache.ts > ACCESS_CACHE_TTL_MS) {
+      const all = await query('SELECT module, action FROM permissions');
+      allPermsCache = { ts: now, value: all.map((p) => `${p.module}:${p.action}`) };
+    }
+    return { roles, permissions: allPermsCache.value };
   }
   if (roles.length === 0) return { roles, permissions: [] };
+
+  const cacheKey = [...roles].sort().join(',');
+  const cached = rolePermsCache.get(cacheKey);
+  if (cached && now - cached.ts <= ACCESS_CACHE_TTL_MS) {
+    return { roles, permissions: cached.value };
+  }
+
   const placeholders = roles.map(() => '?').join(',');
   const rows = await query(
     `SELECT DISTINCT p.module, p.action
@@ -30,7 +51,9 @@ export async function loadAccess(userId) {
       WHERE rp.role_code IN (${placeholders})`,
     roles,
   );
-  return { roles, permissions: rows.map((p) => `${p.module}:${p.action}`) };
+  const perms = rows.map((p) => `${p.module}:${p.action}`);
+  rolePermsCache.set(cacheKey, { ts: now, value: perms });
+  return { roles, permissions: perms };
 }
 
 /** Verify the bearer token and attach req.user / req.access. */
@@ -47,16 +70,18 @@ export async function requireAuth(req, _res, next) {
       throw unauthorized('Session expired, please sign in again');
     }
 
-    const user = await queryOne(
-      `SELECT id, society_id, branch_id, full_name, email, phone, is_active, must_change_password,
-              failed_login_attempts, locked_until, last_login_at, created_at, updated_at
-         FROM users WHERE id = ?`,
-      [payload.sub],
-    );
+    const [user, access] = await Promise.all([
+      queryOne(
+        `SELECT id, society_id, branch_id, full_name, email, phone, is_active, must_change_password,
+                failed_login_attempts, locked_until, last_login_at, created_at, updated_at
+           FROM users WHERE id = ?`,
+        [payload.sub],
+      ),
+      loadAccess(payload.sub),
+    ]);
     if (!user) throw unauthorized('Account no longer exists');
     if (!user.is_active) throw forbidden('This account has been deactivated');
 
-    const access = await loadAccess(user.id);
     req.user = user;
     req.access = access;
     req.userId = user.id;
