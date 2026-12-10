@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useMemberLoans } from "@/hooks/use-member-portal";
@@ -28,6 +29,25 @@ function MemberLoan() {
   const list = loans.data?.loans ?? [];
 
   if (loans.isLoading) return <Skeleton className="h-80 w-full" />;
+
+  if (loans.isError) {
+    return (
+      <div className="space-y-5">
+        <div>
+          <h1 className="text-xl font-semibold sm:text-2xl">Loan details</h1>
+          <p className="text-sm text-muted-foreground">
+            Requested, approved, actual disbursed amounts, disbursement history, and repayment progress.
+          </p>
+        </div>
+        <QueryErrorBanner
+          title="Could not load loan details"
+          message={loans.error instanceof Error ? loans.error.message : undefined}
+          onRetry={() => void loans.refetch()}
+          isRetrying={loans.isFetching}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

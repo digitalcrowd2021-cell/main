@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   LayoutDashboard,
   WalletMinimal,
@@ -12,8 +13,10 @@ import {
   Settings,
   LogOut,
   Menu,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PullToRefresh } from "@/components/ui/loading";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
   DropdownMenu,
@@ -41,9 +44,21 @@ const NAV = [
 
 export function MemberShell({ children }: { children: React.ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const queryClient = useQueryClient();
   const profile = useMemberProfile();
   const signOut = useMemberSignOut();
+
+  async function handleSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      setSigningOut(false);
+    }
+  }
 
   const member = profile.data?.member;
   const societyName = profile.data?.society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.";
@@ -65,10 +80,12 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
                   <NavItem key={item.to} item={item} active={pathname === item.to} onClick={() => setMenuOpen(false)} />
                 ))}
                 <button
-                  onClick={signOut}
-                  className="mt-2 flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted"
+                  onClick={handleSignOut}
+                  disabled={signingOut}
+                  className="mt-2 flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted disabled:opacity-50"
                 >
-                  <LogOut className="size-4" /> Sign out
+                  {signingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
+                  {signingOut ? "Signing out…" : "Sign out"}
                 </button>
               </nav>
             </SheetContent>
@@ -111,8 +128,9 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
                 <Link to="/member/settings">Settings</Link>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void signOut()}>
-                <LogOut className="mr-2 size-4" /> Sign out
+              <DropdownMenuItem disabled={signingOut} onSelect={() => void handleSignOut()}>
+                {signingOut ? <Loader2 className="mr-2 size-4 animate-spin" /> : <LogOut className="mr-2 size-4" />}
+                {signingOut ? "Signing out…" : "Sign out"}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -126,15 +144,21 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
               <NavItem key={item.to} item={item} active={pathname === item.to} />
             ))}
             <button
-              onClick={signOut}
-              className="mt-2 flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted"
+              onClick={handleSignOut}
+              disabled={signingOut}
+              className="mt-2 flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50"
             >
-              <LogOut className="size-4" /> Sign out
+              {signingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
+              {signingOut ? "Signing out…" : "Sign out"}
             </button>
           </nav>
         </aside>
 
-        <main className="min-w-0 flex-1">{children}</main>
+        <main className="min-w-0 flex-1">
+          <PullToRefresh onRefresh={() => queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0] ?? "").startsWith("member") })}>
+            {children}
+          </PullToRefresh>
+        </main>
       </div>
 
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t bg-background/95 backdrop-blur md:hidden">

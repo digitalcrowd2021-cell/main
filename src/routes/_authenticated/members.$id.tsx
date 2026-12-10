@@ -20,6 +20,7 @@ import {
 import { MembershipFeeReceiptDialog } from "@/components/membership-fee-receipt-dialog";
 import { MemberForm } from "@/components/member-form";
 import { MemberPhotoPanel } from "@/components/member-photo-panel";
+import { EditDateButton } from "@/components/edit-date-dialog";
 
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -188,6 +189,20 @@ function MemberDetail() {
             <Button variant="outline" onClick={() => window.print()}>
               <Printer className="mr-1.5 size-4" /> Print profile
             </Button>
+            <EditDateButton
+              variant="outline"
+              label="Edit Joined Date"
+              target={{
+                recordType: "member_joined",
+                recordId: member.id,
+                recordLabel: "Member Registration",
+                reference: member.member_number,
+                memberName: member.full_name,
+                accountNumber: member.member_number,
+                currentDate: member.joined_date,
+                invalidateKeys: [["member", id]],
+              }}
+            />
           </>
         }
       />

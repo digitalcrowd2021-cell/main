@@ -47,6 +47,7 @@ import { Route as AuthenticatedLoansProductsRouteImport } from './routes/_authen
 import { Route as AuthenticatedMembersIndexRouteImport } from './routes/_authenticated/members.index'
 import { Route as AuthenticatedMembersIdRouteImport } from './routes/_authenticated/members.$id'
 import { Route as AuthenticatedMembersNewRouteImport } from './routes/_authenticated/members.new'
+import { Route as AuthenticatedReportsDateEditsRouteImport } from './routes/_authenticated/reports.date-edits'
 import { Route as AuthenticatedReportsDepositsRouteImport } from './routes/_authenticated/reports.deposits'
 import { Route as AuthenticatedReportsLoansRouteImport } from './routes/_authenticated/reports.loans'
 import { Route as AuthenticatedSavingsIndexRouteImport } from './routes/_authenticated/savings.index'
@@ -265,6 +266,12 @@ const AuthenticatedMembersNewRoute = AuthenticatedMembersNewRouteImport.update({
   path: '/members/new',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedReportsDateEditsRoute =
+  AuthenticatedReportsDateEditsRouteImport.update({
+    id: '/reports/date-edits',
+    path: '/reports/date-edits',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedReportsDepositsRoute =
   AuthenticatedReportsDepositsRouteImport.update({
     id: '/reports/deposits',
@@ -381,6 +388,7 @@ export interface FileRoutesByFullPath {
   '/loans/products': typeof AuthenticatedLoansProductsRoute
   '/members/$id': typeof AuthenticatedMembersIdRoute
   '/members/new': typeof AuthenticatedMembersNewRoute
+  '/reports/date-edits': typeof AuthenticatedReportsDateEditsRoute
   '/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/reports/loans': typeof AuthenticatedReportsLoansRoute
   '/savings/$id': typeof AuthenticatedSavingsIdRoute
@@ -435,6 +443,7 @@ export interface FileRoutesByTo {
   '/loans/products': typeof AuthenticatedLoansProductsRoute
   '/members/$id': typeof AuthenticatedMembersIdRoute
   '/members/new': typeof AuthenticatedMembersNewRoute
+  '/reports/date-edits': typeof AuthenticatedReportsDateEditsRoute
   '/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/reports/loans': typeof AuthenticatedReportsLoansRoute
   '/savings/$id': typeof AuthenticatedSavingsIdRoute
@@ -491,6 +500,7 @@ export interface FileRoutesById {
   '/_authenticated/loans/products': typeof AuthenticatedLoansProductsRoute
   '/_authenticated/members/$id': typeof AuthenticatedMembersIdRoute
   '/_authenticated/members/new': typeof AuthenticatedMembersNewRoute
+  '/_authenticated/reports/date-edits': typeof AuthenticatedReportsDateEditsRoute
   '/_authenticated/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/_authenticated/reports/loans': typeof AuthenticatedReportsLoansRoute
   '/_authenticated/savings/$id': typeof AuthenticatedSavingsIdRoute
@@ -547,6 +557,7 @@ export interface FileRouteTypes {
     | '/loans/products'
     | '/members/$id'
     | '/members/new'
+    | '/reports/date-edits'
     | '/reports/deposits'
     | '/reports/loans'
     | '/savings/$id'
@@ -601,6 +612,7 @@ export interface FileRouteTypes {
     | '/loans/products'
     | '/members/$id'
     | '/members/new'
+    | '/reports/date-edits'
     | '/reports/deposits'
     | '/reports/loans'
     | '/savings/$id'
@@ -656,6 +668,7 @@ export interface FileRouteTypes {
     | '/_authenticated/loans/products'
     | '/_authenticated/members/$id'
     | '/_authenticated/members/new'
+    | '/_authenticated/reports/date-edits'
     | '/_authenticated/reports/deposits'
     | '/_authenticated/reports/loans'
     | '/_authenticated/savings/$id'
@@ -958,6 +971,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedMembersNewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/reports/date-edits': {
+      id: '/_authenticated/reports/date-edits'
+      path: '/reports/date-edits'
+      fullPath: '/reports/date-edits'
+      preLoaderRoute: typeof AuthenticatedReportsDateEditsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/reports/deposits': {
       id: '/_authenticated/reports/deposits'
       path: '/reports/deposits'
@@ -1091,6 +1111,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedLoansProductsRoute: typeof AuthenticatedLoansProductsRoute
   AuthenticatedMembersIdRoute: typeof AuthenticatedMembersIdRoute
   AuthenticatedMembersNewRoute: typeof AuthenticatedMembersNewRoute
+  AuthenticatedReportsDateEditsRoute: typeof AuthenticatedReportsDateEditsRoute
   AuthenticatedReportsDepositsRoute: typeof AuthenticatedReportsDepositsRoute
   AuthenticatedReportsLoansRoute: typeof AuthenticatedReportsLoansRoute
   AuthenticatedSavingsIdRoute: typeof AuthenticatedSavingsIdRoute
@@ -1131,6 +1152,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedLoansProductsRoute: AuthenticatedLoansProductsRoute,
   AuthenticatedMembersIdRoute: AuthenticatedMembersIdRoute,
   AuthenticatedMembersNewRoute: AuthenticatedMembersNewRoute,
+  AuthenticatedReportsDateEditsRoute: AuthenticatedReportsDateEditsRoute,
   AuthenticatedReportsDepositsRoute: AuthenticatedReportsDepositsRoute,
   AuthenticatedReportsLoansRoute: AuthenticatedReportsLoansRoute,
   AuthenticatedSavingsIdRoute: AuthenticatedSavingsIdRoute,

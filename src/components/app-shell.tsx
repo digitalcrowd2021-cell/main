@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -22,6 +22,7 @@ import {
   Lock,
   UserCog,
   ArrowLeftRight,
+  Loader2,
 } from "lucide-react";
 import { signOut } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
@@ -29,11 +30,12 @@ import { searchEverything } from "@/lib/members.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { FullPageLoader } from "@/components/ui/loading";
 import { initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
-type NavLeaf = { label: string; to?: string; permission?: [string, string]; soon?: boolean };
+type NavLeaf = { label: string; to?: string; permission?: [string, string]; superAdminOnly?: boolean; soon?: boolean };
 type NavGroup = { label: string; icon: typeof Users; items: NavLeaf[] };
 
 const NAV: NavGroup[] = [
@@ -115,6 +117,7 @@ const NAV: NavGroup[] = [
       { label: "Deposit Reports", to: "/reports/deposits", permission: ["reports", "view"] },
       { label: "Loan Reports", to: "/reports/loans", permission: ["reports", "view"] },
       { label: "Audit Reports", to: "/audit", permission: ["audit", "view"] },
+      { label: "Date Modification Log", to: "/reports/date-edits", superAdminOnly: true },
     ],
   },
   {
@@ -134,17 +137,24 @@ const NAV: NavGroup[] = [
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { session, can } = useSession();
+  const { session, can, roles, isLoading: sessionLoading } = useSession();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   async function handleSignOut() {
-    await queryClient.cancelQueries();
-    queryClient.clear();
-    signOut();
-    navigate({ to: "/auth", replace: true });
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await queryClient.cancelQueries();
+      queryClient.clear();
+      signOut();
+      navigate({ to: "/auth", replace: true });
+    } finally {
+      setSigningOut(false);
+    }
   }
 
   return (
@@ -179,9 +189,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
           {NAV.map((group) => {
-            const visible = group.items.filter(
-              (item) => item.soon || !item.permission || can(item.permission[0], item.permission[1]),
-            );
+            const visible = group.items.filter((item) => {
+              if (item.superAdminOnly && !roles.includes("super_admin")) return false;
+              return item.soon || !item.permission || can(item.permission[0], item.permission[1]);
+            });
             if (visible.length === 0) return null;
             const Icon = group.icon;
             return (
@@ -230,8 +241,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {session?.roles?.[0]?.replace(/_/g, " ") ?? "No role assigned"}
               </p>
             </div>
-            <button onClick={handleSignOut} aria-label="Sign out" className="text-sidebar-foreground/70 hover:text-sidebar-foreground">
-              <LogOut className="size-4" />
+            <button
+              onClick={handleSignOut}
+              disabled={signingOut}
+              aria-label="Sign out"
+              className="text-sidebar-foreground/70 hover:text-sidebar-foreground disabled:opacity-50"
+            >
+              {signingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
             </button>
           </div>
         </div>
@@ -250,13 +266,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               Live
             </Badge>
 
-            <Button variant="outline" size="sm" onClick={handleSignOut} className="hidden sm:inline-flex">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleSignOut}
+              loading={signingOut}
+              loadingText="Signing out…"
+              className="hidden sm:inline-flex"
+            >
               Sign out
             </Button>
           </div>
         </header>
         <main className="min-w-0 flex-1 p-4 md:p-6">
-  {children}
+  {sessionLoading && !session ? <FullPageLoader message="Loading your workspace…" /> : children}
 
   <footer className="mt-10 border-t pt-6 pb-2 text-center text-xs text-muted-foreground">
     <p>
@@ -279,27 +302,52 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
 function GlobalSearch() {
   const [term, setTerm] = useState("");
+  const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<Array<{ id: string; member_number: string; full_name: string }>>([]);
   const search = useServerFn(searchEverything);
   const navigate = useNavigate();
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestQueryRef = useRef("");
 
-  async function run(value: string) {
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  function run(value: string) {
     setTerm(value);
+    latestQueryRef.current = value;
+    if (timerRef.current) clearTimeout(timerRef.current);
     if (value.trim().length < 2) {
       setResults([]);
+      setSearching(false);
       return;
     }
-    try {
-      const res = await search({ data: { term: value } });
-      setResults(res.members);
-    } catch {
-      toast.error("Search is not available for your role");
-    }
+    setSearching(true);
+    timerRef.current = setTimeout(async () => {
+      try {
+        const res = await search({ data: { term: value } });
+        if (latestQueryRef.current === value) {
+          setResults(res.members);
+        }
+      } catch {
+        toast.error("Search is not available for your role");
+      } finally {
+        if (latestQueryRef.current === value) {
+          setSearching(false);
+        }
+      }
+    }, 250);
   }
 
   return (
     <div className="relative w-full max-w-md">
-      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      {searching ? (
+        <Loader2 className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+      ) : (
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      )}
       <Input
         value={term}
         onChange={(e) => run(e.target.value)}

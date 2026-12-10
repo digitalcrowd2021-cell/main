@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useMemberSavings } from "@/hooks/use-member-portal";
@@ -27,6 +28,20 @@ function MemberSavings() {
   const transactions = savings.data?.transactions ?? [];
 
   if (savings.isLoading) return <Skeleton className="h-80 w-full" />;
+
+  if (savings.isError) {
+    return (
+      <div className="space-y-5">
+        <h1 className="text-xl font-semibold sm:text-2xl">Savings</h1>
+        <QueryErrorBanner
+          title="Could not load savings account"
+          message={savings.error instanceof Error ? savings.error.message : undefined}
+          onRetry={() => void savings.refetch()}
+          isRetrying={savings.isFetching}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

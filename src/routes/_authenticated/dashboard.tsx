@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { QueryErrorBanner } from "@/components/ui/loading";
 import { formatCurrency, formatNumber, formatDateTime } from "@/lib/format";
 import { OverdueWidget } from "@/components/overdue-widget";
 import { Stagger, StaggerItem } from "@/components/motion";
@@ -41,7 +42,7 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
 function Dashboard() {
   const { session } = useSession();
   const fetchData = useServerFn(getDashboardData);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["dashboard"],
     queryFn: async () => {
       try {
@@ -71,6 +72,17 @@ function Dashboard() {
         }
       />
 
+      {isError && (
+        <div className="mb-4">
+          <QueryErrorBanner
+            title="Unable to load dashboard metrics"
+            message={error instanceof Error ? error.message : undefined}
+            onRetry={() => void refetch()}
+            isRetrying={isFetching}
+          />
+        </div>
+      )}
+
       <Stagger className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((c) => (
           <StaggerItem key={c.label}>
@@ -83,6 +95,8 @@ function Dashboard() {
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">{c.label}</p>
                   {isLoading ? (
                     <Skeleton className="mt-1 h-7 w-16" />
+                  ) : isError ? (
+                    <p className="tabular text-2xl font-semibold text-muted-foreground">—</p>
                   ) : (
                     <p className="tabular text-2xl font-semibold">{formatNumber(c.value ?? 0)}</p>
                   )}

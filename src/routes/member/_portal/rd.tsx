@@ -3,6 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
+import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useMemberDeposits } from "@/hooks/use-member-portal";
@@ -27,6 +28,20 @@ function MemberDeposits() {
   const accounts = deposits.data?.accounts ?? [];
 
   if (deposits.isLoading) return <Skeleton className="h-80 w-full" />;
+
+  if (deposits.isError) {
+    return (
+      <div className="space-y-5">
+        <h1 className="text-xl font-semibold sm:text-2xl">RD &amp; deposits</h1>
+        <QueryErrorBanner
+          title="Could not load deposit accounts"
+          message={deposits.error instanceof Error ? deposits.error.message : undefined}
+          onRetry={() => void deposits.refetch()}
+          isRetrying={deposits.isFetching}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

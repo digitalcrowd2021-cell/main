@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn, Stagger, StaggerItem } from "@/components/motion";
 import { formatCurrency, formatDate } from "@/lib/format";
 import {
@@ -64,6 +65,16 @@ function MemberDashboard() {
     );
   }
 
+  const anyError = profile.isError || savings.isError || deposits.isError || loans.isError;
+  const anyFetching = profile.isFetching || savings.isFetching || deposits.isFetching || loans.isFetching;
+
+  function retryFailed() {
+    if (profile.isError) void profile.refetch();
+    if (savings.isError) void savings.refetch();
+    if (deposits.isError) void deposits.refetch();
+    if (loans.isError) void loans.refetch();
+  }
+
   return (
     <div className="space-y-5">
       <FadeIn>
@@ -72,6 +83,15 @@ function MemberDashboard() {
           <p className="text-sm text-muted-foreground">Member No: {member?.member_number}</p>
         </div>
       </FadeIn>
+
+      {anyError && (
+        <QueryErrorBanner
+          title="Some account balances could not be loaded"
+          message="Balances shown as Unavailable could not be retrieved from the server."
+          onRetry={retryFailed}
+          isRetrying={anyFetching}
+        />
+      )}
 
       {Boolean(member?.must_change_password) && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -87,7 +107,7 @@ function MemberDashboard() {
           <SummaryCard
             icon={WalletMinimal}
             label="Savings balance"
-            value={savings.isLoading ? null : formatCurrency(savingsBalance)}
+            value={savings.isLoading ? null : savings.isError ? "Unavailable" : formatCurrency(savingsBalance)}
             to="/member/savings"
             action="View savings"
           />
@@ -96,7 +116,7 @@ function MemberDashboard() {
           <SummaryCard
             icon={Wallet}
             label="FD amount"
-            value={deposits.isLoading ? null : formatCurrency(fdBalance)}
+            value={deposits.isLoading ? null : deposits.isError ? "Unavailable" : formatCurrency(fdBalance)}
             to="/member/fd"
             action="View FD account"
           />
@@ -105,7 +125,7 @@ function MemberDashboard() {
           <SummaryCard
             icon={Repeat}
             label="RD amount"
-            value={deposits.isLoading ? null : formatCurrency(rdBalance)}
+            value={deposits.isLoading ? null : deposits.isError ? "Unavailable" : formatCurrency(rdBalance)}
             to="/member/rd"
             action="View RD account"
           />
@@ -114,7 +134,15 @@ function MemberDashboard() {
           <SummaryCard
             icon={Banknote}
             label="Disbursed loan"
-            value={loans.isLoading ? null : loan ? formatCurrency(disbursedLoanAmount) : "No active loan"}
+            value={
+              loans.isLoading
+                ? null
+                : loans.isError
+                  ? "Unavailable"
+                  : loan
+                    ? formatCurrency(disbursedLoanAmount)
+                    : "No active loan"
+            }
             to="/member/loan"
             action="Loan details"
           />

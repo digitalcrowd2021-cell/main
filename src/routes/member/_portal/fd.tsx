@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useMemberDeposits } from "@/hooks/use-member-portal";
@@ -26,6 +27,20 @@ function MemberFixedDeposits() {
   const accounts = (deposits.data?.accounts ?? []).filter((a: any) => a.deposit_type === "fixed");
 
   if (deposits.isLoading) return <Skeleton className="h-80 w-full" />;
+
+  if (deposits.isError) {
+    return (
+      <div className="space-y-5">
+        <h1 className="text-xl font-semibold sm:text-2xl">Fixed deposits</h1>
+        <QueryErrorBanner
+          title="Could not load fixed deposit accounts"
+          message={deposits.error instanceof Error ? deposits.error.message : undefined}
+          onRetry={() => void deposits.refetch()}
+          isRetrying={deposits.isFetching}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

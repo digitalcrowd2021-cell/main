@@ -15,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EditDateButton } from "@/components/edit-date-dialog";
 import {
   cancelMembershipFee,
   collectMembershipFee,
@@ -476,6 +477,21 @@ function MembershipFeesPage() {
                       </td>
                       <td className="py-2.5 text-right">
                         <div className="flex flex-wrap justify-end gap-1">
+                          {r.collection_date && r.payment_status === "paid" && (
+                            <EditDateButton
+                              size="icon"
+                              target={{
+                                recordType: "membership_fee",
+                                recordId: r.id,
+                                recordLabel: "Membership Fee Collection",
+                                reference: r.receipt_number || r.member_number || r.id,
+                                memberName: r.member_name || "—",
+                                accountNumber: r.member_number || "—",
+                                currentDate: r.collection_date,
+                                invalidateKeys: [["membership-fees"]],
+                              }}
+                            />
+                          )}
                           {r.payment_status === "pending" && can("membership_fee", "collect") && (
                             <Button
                               size="sm"

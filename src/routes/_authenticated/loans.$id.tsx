@@ -23,6 +23,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { EditDateButton } from "@/components/edit-date-dialog";
 import { downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
 import { useSession } from "@/hooks/use-session";
 
@@ -300,9 +301,25 @@ function LoanDetail() {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-base">Application details</CardTitle>
-              <Badge variant="outline" className={`capitalize ${statusTone[app.status] ?? ""}`}>
-                {app.status.replace(/_/g, " ")}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <EditDateButton
+                  variant="outline"
+                  label="Edit Applied Date"
+                  target={{
+                    recordType: "loan_application",
+                    recordId: app.id,
+                    recordLabel: "Loan Application",
+                    reference: app.application_number,
+                    memberName: app.members.full_name,
+                    accountNumber: app.application_number,
+                    currentDate: app.applied_date,
+                    invalidateKeys: [["loan", id]],
+                  }}
+                />
+                <Badge variant="outline" className={`capitalize ${statusTone[app.status] ?? ""}`}>
+                  {app.status.replace(/_/g, " ")}
+                </Badge>
+              </div>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <Field label="Requested loan" value={formatCurrency(app.requested_amount)} />
@@ -407,6 +424,19 @@ function LoanDetail() {
                                   <Printer className="mr-1 size-3.5" /> Receipt
                                 </Button>
                               )}
+                              <EditDateButton
+                                size="icon"
+                                target={{
+                                  recordType: "loan_disbursement",
+                                  recordId: d.id,
+                                  recordLabel: "Loan Disbursement",
+                                  reference: d.disbursement_number,
+                                  memberName: app.members.full_name,
+                                  accountNumber: app.application_number,
+                                  currentDate: d.txn_date,
+                                  invalidateKeys: [["loan", id]],
+                                }}
+                              />
                               {d.status === "pending" && can("loans", "disburse") && (
                                 <>
                                   <Button

@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { exportToCsv, type ExportColumn } from "@/lib/export";
 import { printShareCertificate } from "@/lib/print";
+import { EditDateButton } from "@/components/edit-date-dialog";
 
 export const Route = createFileRoute("/_authenticated/shares/certificates")({
   head: () => ({
@@ -152,13 +153,28 @@ function CertificatesPage() {
                       </Badge>
                     </td>
                     <td className="p-3 text-right">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => printShareCertificate(session?.society ?? null, c, c.members)}
-                      >
-                        <Printer className="mr-1.5 size-4" /> Print
-                      </Button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => printShareCertificate(session?.society ?? null, c, c.members)}
+                        >
+                          <Printer className="mr-1.5 size-4" /> Print
+                        </Button>
+                        <EditDateButton
+                          size="icon"
+                          target={{
+                            recordType: "share_certificate",
+                            recordId: c.id,
+                            recordLabel: "Share Certificate Issue",
+                            reference: c.certificate_number,
+                            memberName: c.members.full_name,
+                            accountNumber: c.members.member_number,
+                            currentDate: c.issued_date,
+                            invalidateKeys: [["share-certificates"]],
+                          }}
+                        />
+                      </div>
                     </td>
                   </tr>
                 ))}

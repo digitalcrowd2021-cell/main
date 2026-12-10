@@ -10,6 +10,7 @@ import {
 import { Suspense, lazy, useEffect, type ReactNode } from "react";
 import { handleSessionExpired, onAuthTokenChange, registerAuthQueryClient } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { NavigationProgressBar } from "@/components/ui/loading";
 
 const Toaster = lazy(() => import("@/components/ui/sonner").then((m) => ({ default: m.Toaster })));
 
@@ -161,6 +162,7 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <NavigationProgressBar />
       <Outlet />
       <Suspense fallback={null}>
         <Toaster richColors position="top-right" />

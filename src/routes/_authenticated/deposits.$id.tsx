@@ -18,6 +18,7 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
 import { recentFinancialYears } from "@/lib/fy";
 import { useSession } from "@/hooks/use-session";
+import { EditDateButton } from "@/components/edit-date-dialog";
 
 export const Route = createFileRoute("/_authenticated/deposits/$id")({
   head: () => ({
@@ -138,7 +139,24 @@ function DepositDetail() {
                       <td className="p-3 text-right tabular-nums">{r.debit ? formatCurrency(r.debit) : ""}</td>
                       <td className="p-3 text-right tabular-nums">{r.credit ? formatCurrency(r.credit) : ""}</td>
                       <td className="p-3 text-right font-medium tabular-nums">{formatCurrency(r.balance_after)}</td>
-                      <td className="p-3 text-right"><ReverseDepositButton transactionId={r.id} reference={r.receipt_number} disabled={r.is_reversed || Boolean(r.reversal_of)} /></td>
+                      <td className="p-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <ReverseDepositButton transactionId={r.id} reference={r.receipt_number} disabled={r.is_reversed || Boolean(r.reversal_of)} />
+                          <EditDateButton
+                            size="icon"
+                            target={{
+                              recordType: "deposit_txn",
+                              recordId: r.id,
+                              recordLabel: "Deposit Transaction",
+                              reference: r.receipt_number,
+                              memberName: account.members?.full_name ?? "—",
+                              accountNumber: account.account_number,
+                              currentDate: r.txn_date,
+                              invalidateKeys: [["deposit-statement"]],
+                            }}
+                          />
+                        </div>
+                      </td>
                     </tr>
                   ))}
                   {statementRows.length === 0 && <tr><td colSpan={7} className="p-10 text-center text-muted-foreground">No transactions in this financial year.</td></tr>}

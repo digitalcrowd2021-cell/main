@@ -18,6 +18,7 @@ import { exportToCsv, type ExportColumn } from "@/lib/export";
 import { printSavingsStatement } from "@/lib/print";
 import type { ThermalReceiptData } from "@/lib/thermal-print";
 import { ThermalReceiptDialog } from "@/components/thermal-receipt-dialog";
+import { EditDateButton } from "@/components/edit-date-dialog";
 import { recentFinancialYears } from "@/lib/fy";
 
 export const Route = createFileRoute("/_authenticated/savings/$id")({
@@ -249,6 +250,21 @@ function StatementPage() {
                               reference={t.receipt_number || t.txn_number}
                               disabled={t.is_reversed}
                               onDone={() => queryClient.invalidateQueries({ queryKey: ["savings-statement"] })}
+                            />
+                          )}
+                          {account && (
+                            <EditDateButton
+                              size="icon"
+                              target={{
+                                recordType: "savings_txn",
+                                recordId: t.id,
+                                recordLabel: "Savings Transaction",
+                                reference: t.receipt_number || t.txn_number,
+                                memberName: account.members.full_name,
+                                accountNumber: account.account_number,
+                                currentDate: t.txn_date,
+                                invalidateKeys: [["savings-statement"]],
+                              }}
                             />
                           )}
                         </div>
