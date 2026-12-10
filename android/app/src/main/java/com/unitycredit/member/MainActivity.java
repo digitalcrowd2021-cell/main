@@ -1,23 +1,42 @@
 package com.unitycredit.member;
 
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
 
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private FrameLayout startupGateOverlay;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean gateReleased = false;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(UnityAppLockPlugin.class);
         super.onCreate(savedInstanceState);
+
+        installNativeStartupGate();
 
         // Prevent Android back button from bypassing the native App Lock screen
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
                 if (UnityAppLockPlugin.isCurrentlyLocked()) {
-                    // Absorb back press while locked
                     return;
                 }
                 setEnabled(false);
@@ -25,5 +44,99 @@ public class MainActivity extends BridgeActivity {
                 setEnabled(true);
             }
         });
+    }
+
+    private void installNativeStartupGate() {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView != null) {
+            webView.setVisibility(View.INVISIBLE);
+        }
+
+        ViewGroup root = findViewById(android.R.id.content);
+        if (root == null) return;
+
+        startupGateOverlay = new FrameLayout(this);
+        startupGateOverlay.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        startupGateOverlay.setClickable(true);
+        startupGateOverlay.setFocusable(true);
+
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER);
+        int pad = dp(24);
+        column.setPadding(pad, pad, pad, pad);
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(dp(72), dp(72));
+        logoParams.bottomMargin = dp(16);
+        column.addView(logo, logoParams);
+
+        TextView title = new TextView(this);
+        title.setText("UNITY CO-OPERATIVE");
+        title.setTextColor(Color.parseColor("#0F172A"));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(0.08f);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleParams.bottomMargin = dp(8);
+        column.addView(title, titleParams);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Securing your session…");
+        subtitle.setTextColor(Color.parseColor("#64748B"));
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subParams.bottomMargin = dp(20);
+        column.addView(subtitle, subParams);
+
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        LinearLayout.LayoutParams spinParams = new LinearLayout.LayoutParams(dp(28), dp(28));
+        column.addView(spinner, spinParams);
+
+        FrameLayout.LayoutParams centerParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        startupGateOverlay.addView(column, centerParams);
+
+        root.addView(startupGateOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Safety fallback only if WebView cannot reach server (e.g. offline error page)
+        mainHandler.postDelayed(() -> {
+            if (!gateReleased) {
+                hideStartupGate();
+            }
+        }, 12000);
+    }
+
+    public void hideStartupGate() {
+        runOnUiThread(() -> {
+            gateReleased = true;
+            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            if (webView != null && webView.getVisibility() != View.VISIBLE) {
+                webView.setVisibility(View.VISIBLE);
+            }
+            if (startupGateOverlay != null && startupGateOverlay.getParent() instanceof ViewGroup) {
+                startupGateOverlay.animate()
+                        .alpha(0f)
+                        .setDuration(150)
+                        .withEndAction(() -> {
+                            if (startupGateOverlay.getParent() instanceof ViewGroup) {
+                                ((ViewGroup) startupGateOverlay.getParent()).removeView(startupGateOverlay);
+                            }
+                        })
+                        .start();
+            }
+        });
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
     }
 }

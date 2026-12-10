@@ -7,9 +7,12 @@ import {
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
-import { Suspense, lazy, useEffect, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import { handleSessionExpired, onAuthTokenChange, refreshAccessToken, registerAuthQueryClient } from "@/lib/api";
-import { NavigationProgressBar } from "@/components/ui/loading";
+import { isAndroidNative, UnityAppLock, type AppLockStatus } from "@/lib/android-app-lock";
+import { isMemberSignedIn, memberLogout } from "@/lib/member-api";
+import { AppLockOverlay } from "@/components/member/app-lock-overlay";
+import { FullPageLoader, NavigationProgressBar } from "@/components/ui/loading";
 import { Button } from "@/components/ui/button";
 
 const Toaster = lazy(() => import("@/components/ui/sonner").then((m) => ({ default: m.Toaster })));
@@ -119,6 +122,51 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
+  const [androidGateReady, setAndroidGateReady] = useState(() => !isAndroidNative());
+  const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(null);
+
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    let active = true;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+
+    UnityAppLock.getStatus()
+      .then((s) => {
+        if (!active) return;
+        setAppLockStatus(s);
+        if (s.isLocked) {
+          queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "member-me" });
+        }
+        setAndroidGateReady(true);
+        requestAnimationFrame(() => {
+          void UnityAppLock.notifyScreenReady().catch(() => {});
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setAndroidGateReady(true);
+        void UnityAppLock.notifyScreenReady().catch(() => {});
+      });
+
+    UnityAppLock.addListener("lockStateChanged", (s) => {
+      if (!active) return;
+      setAppLockStatus(s);
+      if (s.isLocked) {
+        queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "member-me" });
+      } else {
+        void queryClient.invalidateQueries();
+      }
+    })
+      .then((h) => {
+        listenerHandle = h;
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      void listenerHandle?.remove();
+    };
+  }, [queryClient]);
 
   useEffect(() => {
     registerAuthQueryClient(queryClient);
@@ -167,10 +215,37 @@ function RootComponent() {
   }, [router, queryClient]);
 
 
+  async function handleRootPasswordFallback() {
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    if (isAndroidNative()) {
+      await UnityAppLock.clearOnLogout().catch(() => {});
+    }
+    memberLogout();
+    setAppLockStatus((prev) => (prev ? { ...prev, isLocked: false } : prev));
+    void router.navigate({ to: "/member/login", replace: true });
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <NavigationProgressBar />
-      <Outlet />
+      {!androidGateReady ? (
+        <FullPageLoader message="Securing your session…" />
+      ) : isAndroidNative() && appLockStatus?.isLocked ? (
+        <AppLockOverlay
+          status={appLockStatus}
+          onUnlocked={(next) => {
+            setAppLockStatus(next);
+            void queryClient.invalidateQueries();
+            if (typeof window !== "undefined" && window.location.pathname === "/member/login" && isMemberSignedIn()) {
+              void router.navigate({ to: "/member/dashboard", replace: true });
+            }
+          }}
+          onPasswordLogin={handleRootPasswordFallback}
+        />
+      ) : (
+        <Outlet />
+      )}
       <Suspense fallback={null}>
         <Toaster richColors position="top-right" />
       </Suspense>

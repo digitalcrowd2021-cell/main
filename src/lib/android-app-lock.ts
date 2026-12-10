@@ -67,6 +67,7 @@ interface UnityAppLockPlugin {
     negativeButtonText?: string;
   }): Promise<BiometricAuthResult>;
   lockNow(): Promise<AppLockStatus>;
+  notifyScreenReady(): Promise<void>;
   dismissSetup(options?: { userId?: string }): Promise<AppLockStatus>;
   disableAppLock(): Promise<AppLockStatus>;
   clearOnLogout(): Promise<AppLockStatus>;

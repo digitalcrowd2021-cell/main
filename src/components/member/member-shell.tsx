@@ -27,7 +27,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MemberAvatar } from "@/components/member/member-avatar";
-import { AppLockOverlay } from "@/components/member/app-lock-overlay";
 import { AppLockSetupDialog } from "@/components/member/app-lock-setup-dialog";
 import { isAndroidNative, UnityAppLock, type AppLockStatus } from "@/lib/android-app-lock";
 import { useMemberProfile, useMemberSignOut } from "@/hooks/use-member-portal";
@@ -146,19 +145,6 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
 
   if (!androidChecked || (profile.isLoading && !profile.data)) {
     return <FullPageLoader message="Loading your Member Portal…" />;
-  }
-
-  if (isAndroidNative() && appLockStatus?.isLocked) {
-    return (
-      <AppLockOverlay
-        status={appLockStatus}
-        onUnlocked={(next) => {
-          setAppLockStatus(next);
-          void queryClient.invalidateQueries();
-        }}
-        onPasswordLogin={handleSignOut}
-      />
-    );
   }
 
   return (

@@ -532,6 +532,15 @@ public class UnityAppLockPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void notifyScreenReady(PluginCall call) {
+        FragmentActivity activity = getActivity();
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).hideStartupGate();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void lockNow(PluginCall call) {
         JSONObject vault = store.readVault();
         JSONObject acct = getActiveAccountConfig(vault, null);
