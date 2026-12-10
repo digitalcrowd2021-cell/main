@@ -57,7 +57,10 @@ export function AppLockOverlay({
         onUnlocked(res.status);
         return;
       }
-      if (res.cancelled) {
+      if (res.keyInvalidated) {
+        setMode("pin");
+        setError(res.message || "Device biometrics changed. Please unlock with your App PIN.");
+      } else if (res.cancelled) {
         setMode("pin");
       } else if (res.message) {
         setError(res.message);

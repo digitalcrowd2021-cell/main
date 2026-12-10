@@ -12,6 +12,7 @@ import {
   resetSessionExpiryLock,
   setStoredRefreshToken,
 } from "./api";
+import { isAndroidNative, UnityAppLock } from "./android-app-lock";
 
 const MEMBER_TOKEN_KEY = "cs.member.token";
 
@@ -69,6 +70,9 @@ export async function memberLogin(mobile: string, password: string) {
   resetSessionExpiryLock("member");
   if (res.refreshToken) setStoredRefreshToken("member", res.refreshToken);
   setMemberToken(res.token);
+  if (isAndroidNative() && res.member?.id) {
+    await UnityAppLock.setActiveAccount({ userId: res.member.id }).catch(() => {});
+  }
   return res;
 }
 

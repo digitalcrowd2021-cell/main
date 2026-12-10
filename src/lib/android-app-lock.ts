@@ -10,14 +10,18 @@ export type BiometricAvailability = {
 
 export type AppLockStatus = {
   configured: boolean;
+  isSetupComplete?: boolean;
   enabled: boolean;
   hasPin: boolean;
+  isPinEnabled?: boolean;
   fingerprintEnabled: boolean;
   faceEnabled: boolean;
+  isBiometricEnabled?: boolean;
   lockOnBackground: boolean;
   inactivityTimeoutSeconds: number;
   setupDismissed: boolean;
   boundUserId: string;
+  configurationVersion?: number;
   isLocked: boolean;
   failedAttempts: number;
   lockoutRemainingSeconds: number;
@@ -38,13 +42,15 @@ export type BiometricAuthResult = {
   authenticated: boolean;
   code?: string;
   cancelled?: boolean;
+  keyInvalidated?: boolean;
   message?: string;
   status?: AppLockStatus;
 };
 
 interface UnityAppLockPlugin {
   checkBiometricAvailability(): Promise<BiometricAvailability>;
-  getStatus(): Promise<AppLockStatus>;
+  setActiveAccount(options: { userId: string }): Promise<AppLockStatus>;
+  getStatus(options?: { userId?: string }): Promise<AppLockStatus>;
   configureLock(options: {
     enabled: boolean;
     pin?: string;
@@ -61,7 +67,7 @@ interface UnityAppLockPlugin {
     negativeButtonText?: string;
   }): Promise<BiometricAuthResult>;
   lockNow(): Promise<AppLockStatus>;
-  dismissSetup(): Promise<AppLockStatus>;
+  dismissSetup(options?: { userId?: string }): Promise<AppLockStatus>;
   disableAppLock(): Promise<AppLockStatus>;
   clearOnLogout(): Promise<AppLockStatus>;
   addListener(

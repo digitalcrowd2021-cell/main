@@ -70,7 +70,7 @@ export function AppLockSetupDialog({
   async function handleSkip() {
     setBusy(true);
     try {
-      const next = await UnityAppLock.dismissSetup();
+      const next = await UnityAppLock.dismissSetup(userId ? { userId } : undefined);
       onComplete(next);
     } catch {
       onComplete({

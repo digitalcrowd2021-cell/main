@@ -95,6 +95,23 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isAndroidNative()) return;
+    const memberId = profile.data?.member?.id;
+    if (!memberId) return;
+    if (appLockStatus?.boundUserId === memberId) return;
+
+    let active = true;
+    UnityAppLock.setActiveAccount({ userId: memberId })
+      .then((s) => {
+        if (active) setAppLockStatus(s);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [profile.data?.member?.id, appLockStatus?.boundUserId]);
+
+  useEffect(() => {
+    if (!isAndroidNative()) return;
     if (!appLockStatus?.enabled || appLockStatus.isLocked || appLockStatus.inactivityTimeoutSeconds <= 0) return;
 
     let timer: ReturnType<typeof setTimeout>;
@@ -242,13 +259,18 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {isAndroidNative() && appLockStatus && !appLockStatus.configured && !appLockStatus.setupDismissed && member?.id && (
-        <AppLockSetupDialog
-          open
-          userId={member.id}
-          onComplete={(next) => setAppLockStatus(next)}
-        />
-      )}
+      {isAndroidNative() &&
+        appLockStatus &&
+        member?.id &&
+        appLockStatus.boundUserId === member.id &&
+        !appLockStatus.configured &&
+        !appLockStatus.setupDismissed && (
+          <AppLockSetupDialog
+            open
+            userId={member.id}
+            onComplete={(next) => setAppLockStatus(next)}
+          />
+        )}
 
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t bg-background/95 backdrop-blur md:hidden">
         {NAV.filter((i) => i.primary).map((item) => {
