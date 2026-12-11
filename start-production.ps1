@@ -15,6 +15,10 @@ if ($cfCmd) {
     $cloudflaredBin = $cfCmd.Source
 } elseif (Test-Path ".\cloudflared.exe") {
     $cloudflaredBin = (Resolve-Path ".\cloudflared.exe").Path
+} elseif (Test-Path "C:\Program Files (x86)\cloudflared\cloudflared.exe") {
+    $cloudflaredBin = "C:\Program Files (x86)\cloudflared\cloudflared.exe"
+} elseif (Test-Path "C:\Program Files\cloudflared\cloudflared.exe") {
+    $cloudflaredBin = "C:\Program Files\cloudflared\cloudflared.exe"
 }
 
 if ($cloudflaredBin) {
