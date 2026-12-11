@@ -33,12 +33,12 @@ if errorlevel 1 (
 
 echo.
 echo [4/5] Starting Backend API on port 4000...
-start "UNITY CREDIT - BACKEND" cmd /k "cd /d "%SERVER%" && set NODE_ENV=production && set PORT=4000 && node src/index.js"
+start "UNITY CREDIT - BACKEND" cmd /k "cd /d "%SERVER%" && set "NODE_ENV=production" && set "PORT=4000" && node src/index.js"
 timeout /t 3 /nobreak >nul
 
 echo.
 echo [5/5] Starting Frontend Production Server on port 8080...
-start "UNITY CREDIT - FRONTEND" cmd /k "cd /d "%PROJECT%" && set NODE_ENV=production && set PORT=8080 && set HOST=0.0.0.0 && set API_URL=http://127.0.0.1:4000/api && node .output/server/index.mjs"
+start "UNITY CREDIT - FRONTEND" cmd /k "cd /d "%PROJECT%" && set "NODE_ENV=production" && set "PORT=8080" && set "API_URL=http://127.0.0.1:4000/api" && node .output/server/index.mjs"
 timeout /t 3 /nobreak >nul
 
 echo.

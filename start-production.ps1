@@ -41,7 +41,6 @@ if (Get-Command pm2 -ErrorAction SilentlyContinue) {
     Start-Process -NoNewWindow -FilePath "node" -ArgumentList "server/src/index.js"
     $env:NODE_ENV = "production"
     $env:PORT = "8080"
-    $env:HOST = "0.0.0.0"
     $env:API_URL = "http://127.0.0.1:4000/api"
     node .output/server/index.mjs
 }
