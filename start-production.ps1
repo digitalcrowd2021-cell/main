@@ -9,11 +9,21 @@ git pull origin main
 Write-Host "2. Building production frontend & SSR bundle..." -ForegroundColor Cyan
 npm run build
 
-if (Get-Command cloudflared -ErrorAction SilentlyContinue) {
+$cloudflaredBin = $null
+$cfCmd = Get-Command cloudflared -ErrorAction SilentlyContinue
+if ($cfCmd) {
+    $cloudflaredBin = $cfCmd.Source
+} elseif (Test-Path ".\cloudflared.exe") {
+    $cloudflaredBin = (Resolve-Path ".\cloudflared.exe").Path
+}
+
+if ($cloudflaredBin) {
     if (-not (Get-Process cloudflared -ErrorAction SilentlyContinue)) {
         Write-Host "Starting Cloudflare Tunnel (credit-coop)..." -ForegroundColor Cyan
-        Start-Process -FilePath "cloudflared" -ArgumentList "tunnel", "run", "credit-coop"
+        Start-Process -FilePath $cloudflaredBin -ArgumentList "tunnel", "run", "credit-coop"
     }
+} else {
+    Write-Host "Warning: cloudflared.exe not found in PATH or project folder. Start Cloudflare Tunnel manually." -ForegroundColor Yellow
 }
 
 if (Get-Command pm2 -ErrorAction SilentlyContinue) {
