@@ -33,7 +33,7 @@ if errorlevel 1 (
 
 echo.
 echo [4/5] Starting Backend API on port 4000...
-powershell -NoProfile -Command "$envPath = Join-Path '%SERVER%' '.env'; if (-not (Test-Path $envPath)) { New-Item -ItemType File -Path $envPath -Force | Out-Null }; $content = Get-Content $envPath -Raw -ErrorAction SilentlyContinue; if ($content -notmatch '(?m)^JWT_SECRET=.{16,}') { $bytes = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); $secret = -join ($bytes | ForEach-Object { $_.ToString('x2') }); Add-Content -Path $envPath -Value ('JWT_SECRET=' + $secret); Write-Host 'Generated persistent JWT_SECRET in server/.env' }"
+node -e "const fs=require('fs'),c=require('crypto'),p='server/.env';let s=fs.existsSync(p)?fs.readFileSync(p,'utf8'):'';const m=s.match(/^JWT_SECRET=(.*)$/m);if(!m||m[1].trim().length<16){s=s.replace(/^JWT_SECRET=.*\r?\n?/gm,'');if(s.length&&!s.endsWith('\n'))s+='\n';s+='JWT_SECRET='+c.randomBytes(32).toString('hex')+'\n';fs.writeFileSync(p,s,'utf8');console.log('Generated persistent JWT_SECRET in server/.env');}"
 start "UNITY CREDIT - BACKEND" cmd /k "cd /d "%SERVER%" && set "NODE_ENV=production" && set "PORT=4000" && node src/index.js"
 timeout /t 3 /nobreak >nul
 
