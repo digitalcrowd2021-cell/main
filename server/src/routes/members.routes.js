@@ -92,34 +92,47 @@ router.post(
       where.push('m.status = ?');
       params.push(data.status);
     }
+    if (data.kycStatus && data.kycStatus !== 'all') {
+      if (data.kycStatus === 'pending') {
+        where.push("(k.kyc_status IS NULL OR k.kyc_status = 'pending')");
+      } else {
+        where.push('k.kyc_status = ?');
+        params.push(data.kycStatus);
+      }
+    }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-
-    const countRow = await queryOne(`SELECT COUNT(*) AS c FROM members m ${whereSql}`, params);
-    const total = Number(countRow?.c ?? 0);
-
     const from = (data.page - 1) * data.pageSize;
-    const rows = await query(
-      `SELECT m.*,
-              k.kyc_status AS kyc_status,
-              (SELECT COUNT(*) FROM member_nominees n WHERE n.member_id = m.id) AS nominee_count
-         FROM members m
-         LEFT JOIN member_kyc k ON k.member_id = m.id
-         ${whereSql}
-         ORDER BY m.${sortBy} ${sortDir}
-         LIMIT ? OFFSET ?`,
-      [...params, data.pageSize, from],
-    );
 
-    let items = rows.map(({ password_hash, ...row }) => ({
+    const [countRow, rows] = await Promise.all([
+      queryOne(
+        `SELECT COUNT(*) AS c
+           FROM members m
+           LEFT JOIN member_kyc k ON k.member_id = m.id
+           ${whereSql}`,
+        params,
+      ),
+      query(
+        `SELECT m.id, m.member_number, m.full_name, m.guardian_name, m.mobile, m.city,
+                m.status, m.joined_date, m.created_at,
+                (m.password_hash IS NOT NULL AND m.password_hash <> '') AS has_portal_password,
+                k.kyc_status AS kyc_status,
+                (SELECT COUNT(*) FROM member_nominees n WHERE n.member_id = m.id) AS nominee_count
+           FROM members m
+           LEFT JOIN member_kyc k ON k.member_id = m.id
+           ${whereSql}
+           ORDER BY m.${sortBy} ${sortDir}
+           LIMIT ? OFFSET ?`,
+        [...params, data.pageSize, from],
+      ),
+    ]);
+
+    const total = Number(countRow?.c ?? 0);
+    const items = rows.map((row) => ({
       ...row,
-      has_portal_password: !!password_hash,
+      has_portal_password: !!row.has_portal_password,
       kyc_status: row.kyc_status ?? 'pending',
       nominee_count: Number(row.nominee_count ?? 0),
     }));
-
-    if (data.kycStatus && data.kycStatus !== 'all') {
-      items = items.filter((m) => m.kyc_status === data.kycStatus);
-    }
 
     res.json({ items, total, page: data.page, pageSize: data.pageSize });
   }),

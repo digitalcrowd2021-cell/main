@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Download, Printer, Plus } from "lucide-react";
 import { listMembers } from "@/lib/members.functions";
+import { api } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
@@ -70,8 +71,14 @@ function MembersPage() {
   const fetchMembers = useServerFn(listMembers);
   const { data, isLoading } = useQuery({
     queryKey: ["members", search, status, kyc, page],
-    queryFn: () =>
-      fetchMembers({ data: { search, status, kycStatus: kyc, page, pageSize, sortBy: "member_number", sortDir: "asc" } }),
+    placeholderData: (prev) => prev,
+    queryFn: () => {
+      const payload = { search, status, kycStatus: kyc, page, pageSize, sortBy: "member_number", sortDir: "asc" };
+      if (typeof window !== "undefined") {
+        return api.post("/members/list", payload);
+      }
+      return fetchMembers({ data: payload });
+    },
   });
 
   const rows = (data?.items ?? []) as unknown as Row[];

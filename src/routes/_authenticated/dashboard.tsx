@@ -45,11 +45,10 @@ function Dashboard() {
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["dashboard"],
     queryFn: async () => {
-      try {
-        return await fetchData();
-      } catch {
+      if (typeof window !== "undefined") {
         return await api.get("/dashboard");
       }
+      return await fetchData();
     },
   });
 
