@@ -9,6 +9,13 @@ git pull origin main
 Write-Host "2. Building production frontend & SSR bundle..." -ForegroundColor Cyan
 npm run build
 
+if (Get-Command cloudflared -ErrorAction SilentlyContinue) {
+    if (-not (Get-Process cloudflared -ErrorAction SilentlyContinue)) {
+        Write-Host "Starting Cloudflare Tunnel (credit-coop)..." -ForegroundColor Cyan
+        Start-Process -FilePath "cloudflared" -ArgumentList "tunnel", "run", "credit-coop"
+    }
+}
+
 if (Get-Command pm2 -ErrorAction SilentlyContinue) {
     Write-Host "3. Starting/Reloading PM2 processes (unity-api & unity-web)..." -ForegroundColor Cyan
     pm2 startOrReload ecosystem.config.cjs --update-env
