@@ -125,9 +125,9 @@ export async function migrateLoanDisbursements() {
           continue;
         }
 
-        if (app.status === 'approved' && approved != null) {
+        if (['approved', 'disbursed', 'partially_disbursed'].includes(app.status) && approved != null && legacyDisb <= 0) {
           await tx.execute(
-            `UPDATE loan_applications SET disbursed_amount = 0.00, remaining_disbursement_amount = ? WHERE id = ?`,
+            `UPDATE loan_applications SET status = 'approved', disbursed_amount = 0.00, remaining_disbursement_amount = ? WHERE id = ?`,
             [approved, app.id],
           );
         } else if (['submitted', 'pending', 'under_review', 'rejected'].includes(app.status)) {

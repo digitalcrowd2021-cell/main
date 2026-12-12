@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -78,6 +79,7 @@ function LoanDetail() {
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
   );
   const [disbursing, setDisbursing] = useState(false);
+  const [disburseModalOpen, setDisburseModalOpen] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [showPrincipal, setShowPrincipal] = useState(true);
   const [showInterest, setShowInterest] = useState(true);
@@ -143,7 +145,59 @@ function LoanDetail() {
   });
 
   if (isLoading || !data) {
-    return (
+    const submitDisbursement = async () => {
+    const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      toast.error("Disbursement amount must be greater than zero");
+      return;
+    }
+    if (parsedAmount > remainingDisbursement) {
+      toast.error(`Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`);
+      return;
+    }
+    setDisbursing(true);
+    try {
+      const res = (await disburse({
+        data: {
+          application_id: app.id,
+          amount: parsedAmount,
+          payment_mode: disburseMode,
+          txn_date: disburseDate,
+          status: disburseStatus,
+          reference_no: disburseRef,
+          failure_reason: disburseFailureReason,
+          remarks: disburseRemarks,
+          idempotency_key: disburseKey,
+        },
+      })) as { status?: string; disbursement_number?: string };
+      toast.success(
+        disburseStatus === "completed"
+          ? `Disbursed ${formatCurrency(parsedAmount)} (${res.disbursement_number ?? ""})`
+          : `Disbursement recorded as ${disburseStatus}`,
+      );
+      setDisburseAmount("");
+      setDisburseRef("");
+      setDisburseRemarks("");
+      setDisburseFailureReason("");
+      setDisburseStatus("completed");
+      setDisburseModalOpen(false);
+      setDisburseKey(
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+      await queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
+      await queryClient.invalidateQueries({ queryKey: ["loan-report"] });
+      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Disbursement failed");
+    } finally {
+      setDisbursing(false);
+    }
+  };
+
+  return (
       <div className="space-y-4">
         <Skeleton className="h-12 w-72" />
         <Skeleton className="h-64 w-full" />
@@ -205,6 +259,7 @@ function LoanDetail() {
   const disbursements = ((data as { disbursements?: unknown }).disbursements ?? []) as Array<{
     id: string;
     disbursement_number: string;
+    voucher_number?: string | null;
     amount: number;
     payment_mode: string;
     txn_date: string;
@@ -269,6 +324,58 @@ function LoanDetail() {
     }
   };
 
+  const submitDisbursement = async () => {
+    const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      toast.error("Disbursement amount must be greater than zero");
+      return;
+    }
+    if (parsedAmount > remainingDisbursement) {
+      toast.error(`Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`);
+      return;
+    }
+    setDisbursing(true);
+    try {
+      const res = (await disburse({
+        data: {
+          application_id: app.id,
+          amount: parsedAmount,
+          payment_mode: disburseMode,
+          txn_date: disburseDate,
+          status: disburseStatus,
+          reference_no: disburseRef,
+          failure_reason: disburseFailureReason,
+          remarks: disburseRemarks,
+          idempotency_key: disburseKey,
+        },
+      })) as { status?: string; disbursement_number?: string };
+      toast.success(
+        disburseStatus === "completed"
+          ? `Disbursed ${formatCurrency(parsedAmount)} (${res.disbursement_number ?? ""})`
+          : `Disbursement recorded as ${disburseStatus}`,
+      );
+      setDisburseAmount("");
+      setDisburseRef("");
+      setDisburseRemarks("");
+      setDisburseFailureReason("");
+      setDisburseStatus("completed");
+      setDisburseModalOpen(false);
+      setDisburseKey(
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+      await queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
+      await queryClient.invalidateQueries({ queryKey: ["loan-report"] });
+      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Disbursement failed");
+    } finally {
+      setDisbursing(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -286,6 +393,11 @@ function LoanDetail() {
                 Member ledger
               </Link>
             </Button>
+            {disbursable && can("loans", "disburse") && (
+              <Button onClick={() => setDisburseModalOpen(true)}>
+                <IndianRupee className="mr-1.5 size-4" /> Disburse Loan
+              </Button>
+            )}
             <Button variant="outline" disabled={schedule.length === 0 || downloadingPdf} onClick={handleDownloadPdf}>
               <Download className="mr-1.5 size-4" /> {downloadingPdf ? "Generating…" : "Download PDF"}
             </Button>
@@ -347,12 +459,30 @@ function LoanDetail() {
           </Card>
 
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-3">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
               <CardTitle className="text-base">Disbursement transactions</CardTitle>
               <span className="text-xs text-muted-foreground">
                 Completed total: {formatCurrency(app.disbursed_amount ?? 0)}
               </span>
             </CardHeader>
+            <div className="grid grid-cols-2 gap-3 border-y bg-muted/30 px-6 py-3 text-xs sm:grid-cols-4">
+              <div>
+                <p className="text-muted-foreground">Approved Amount</p>
+                <p className="font-semibold tabular-nums">{formatCurrency(app.approved_amount ?? 0)}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Total Disbursed</p>
+                <p className="font-semibold tabular-nums text-success">{formatCurrency(app.disbursed_amount ?? 0)}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Remaining Amount</p>
+                <p className="font-semibold tabular-nums">{formatCurrency(remainingDisbursement)}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Disbursements</p>
+                <p className="font-semibold tabular-nums">{disbursements.length}</p>
+              </div>
+            </div>
             <CardContent className="p-0">
               {disbursements.length === 0 ? (
                 <p className="p-6 text-center text-sm text-muted-foreground">
@@ -363,11 +493,14 @@ function LoanDetail() {
                   <table className="w-full text-sm">
                     <thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
                       <tr>
+                        <th className="p-3 text-left">Transaction ID</th>
                         <th className="p-3 text-left">Voucher No.</th>
                         <th className="p-3 text-left">Date</th>
-                        <th className="p-3 text-left">Mode</th>
+                        <th className="p-3 text-left">Method</th>
+                        <th className="p-3 text-left">Account</th>
+                        <th className="p-3 text-left">Processed By</th>
                         <th className="p-3 text-left">Status</th>
-                        <th className="p-3 text-left">Reference / Remarks</th>
+                        <th className="p-3 text-left">Reference</th>
                         <th className="p-3 text-right">Amount</th>
                         <th className="p-3 text-right">Actions</th>
                       </tr>
@@ -376,8 +509,13 @@ function LoanDetail() {
                       {disbursements.map((d) => (
                         <tr key={d.id} className="border-t">
                           <td className="p-3 font-medium">{d.disbursement_number}</td>
+                          <td className="p-3 font-mono text-xs">{d.voucher_number || "—"}</td>
                           <td className="p-3">{formatDate(d.txn_date)}</td>
                           <td className="p-3 capitalize">{d.payment_mode}</td>
+                          <td className="p-3 text-xs text-muted-foreground">
+                            {d.payment_mode === "bank" ? "Bank Account (1010)" : "Cash in Hand (1000)"}
+                          </td>
+                          <td className="p-3 text-xs text-muted-foreground">{d.disbursed_by_name || "—"}</td>
                           <td className="p-3">
                             <Badge
                               variant={
@@ -532,7 +670,7 @@ function LoanDetail() {
             <CardContent className="p-0">
               {schedule.length === 0 ? (
                 <p className="p-8 text-center text-sm text-muted-foreground">
-                  The schedule is generated automatically when the loan is approved.
+                  The repayment schedule is generated automatically when the first disbursement is completed.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -718,62 +856,7 @@ function LoanDetail() {
                     onChange={(e) => setDisburseRemarks(e.target.value)}
                   />
                 </div>
-                <Button
-                  className="w-full"
-                  disabled={disbursing}
-                  onClick={async () => {
-                    const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
-                    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-                      toast.error("Disbursement amount must be greater than zero");
-                      return;
-                    }
-                    if (parsedAmount > remainingDisbursement) {
-                      toast.error(
-                        `Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`,
-                      );
-                      return;
-                    }
-                    setDisbursing(true);
-                    try {
-                      const res = (await disburse({
-                        data: {
-                          application_id: app.id,
-                          amount: parsedAmount,
-                          payment_mode: disburseMode,
-                          txn_date: disburseDate,
-                          status: disburseStatus,
-                          reference_no: disburseRef,
-                          failure_reason: disburseFailureReason,
-                          remarks: disburseRemarks,
-                          idempotency_key: disburseKey,
-                        },
-                      })) as { status?: string; disbursement_number?: string };
-                      toast.success(
-                        disburseStatus === "completed"
-                          ? `Disbursed ${formatCurrency(parsedAmount)} (${res.disbursement_number ?? ""})`
-                          : `Disbursement recorded as ${disburseStatus}`,
-                      );
-                      setDisburseAmount("");
-                      setDisburseRef("");
-                      setDisburseRemarks("");
-                      setDisburseFailureReason("");
-                      setDisburseStatus("completed");
-                      setDisburseKey(
-                        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-                          ? crypto.randomUUID()
-                          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                      );
-                      await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
-                      await queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
-                      await queryClient.invalidateQueries({ queryKey: ["loan-report"] });
-                      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "Disbursement failed");
-                    } finally {
-                      setDisbursing(false);
-                    }
-                  }}
-                >
+                <Button className="w-full" disabled={disbursing} onClick={submitDisbursement}>
                   {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse now" : `Record as ${disburseStatus}`}
                 </Button>
               </CardContent>
@@ -862,11 +945,163 @@ function LoanDetail() {
           </Card>
         </div>
       </div>
+
+      <Dialog open={disburseModalOpen} onOpenChange={setDisburseModalOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Disburse Loan — {app.application_number}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-3 rounded-md border bg-muted/40 p-3 text-xs">
+              <div>
+                <p className="text-muted-foreground">Approved Amount</p>
+                <p className="font-semibold tabular-nums">{formatCurrency(app.approved_amount ?? 0)}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Already Disbursed</p>
+                <p className="font-semibold tabular-nums">{formatCurrency(app.disbursed_amount ?? 0)}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Remaining</p>
+                <p className="font-semibold tabular-nums text-primary">{formatCurrency(remainingDisbursement)}</p>
+              </div>
+            </div>
+            <div>
+              <Label className="mb-1.5 block">Disbursement Amount (max {formatCurrency(remainingDisbursement)})</Label>
+              <Input
+                type="number"
+                min={1}
+                max={remainingDisbursement}
+                placeholder={String(remainingDisbursement)}
+                value={disburseAmount}
+                onChange={(e) => setDisburseAmount(e.target.value)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="mb-1.5 block">Payment Method</Label>
+                <select
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  value={disburseMode}
+                  onChange={(e) => setDisburseMode(e.target.value as "cash" | "bank")}
+                >
+                  <option value="cash">Cash (Cash in Hand)</option>
+                  <option value="bank">Bank (Bank Account)</option>
+                </select>
+              </div>
+              <div>
+                <Label className="mb-1.5 block">Disbursement Date</Label>
+                <Input type="date" value={disburseDate} onChange={(e) => setDisburseDate(e.target.value)} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="mb-1.5 block">Transaction Reference</Label>
+                <Input
+                  placeholder="Cheque / UTR / Ref"
+                  value={disburseRef}
+                  onChange={(e) => setDisburseRef(e.target.value)}
+                />
+              </div>
+              <div>
+                <Label className="mb-1.5 block">Status</Label>
+                <select
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  value={disburseStatus}
+                  onChange={(e) => setDisburseStatus(e.target.value as "completed" | "pending" | "failed")}
+                >
+                  <option value="completed">Completed</option>
+                  <option value="pending">Pending</option>
+                  <option value="failed">Failed</option>
+                </select>
+              </div>
+            </div>
+            {disburseStatus === "failed" && (
+              <div>
+                <Label className="mb-1.5 block">Failure Reason</Label>
+                <Input
+                  placeholder="Bank transfer timeout / rejected"
+                  value={disburseFailureReason}
+                  onChange={(e) => setDisburseFailureReason(e.target.value)}
+                />
+              </div>
+            )}
+            <div>
+              <Label className="mb-1.5 block">Narration</Label>
+              <Input
+                placeholder="Tranche 1 / Cash counter payout"
+                value={disburseRemarks}
+                onChange={(e) => setDisburseRemarks(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDisburseModalOpen(false)} disabled={disbursing}>
+              Cancel
+            </Button>
+            <Button onClick={submitDisbursement} disabled={disbursing}>
+              {disbursing ? "Processing…" : disburseStatus === "completed" ? "Confirm Disbursement" : `Record as ${disburseStatus}`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
 
 function Field({ label, value, className }: { label: string; value: string; className?: string }) {
+  const submitDisbursement = async () => {
+    const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      toast.error("Disbursement amount must be greater than zero");
+      return;
+    }
+    if (parsedAmount > remainingDisbursement) {
+      toast.error(`Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`);
+      return;
+    }
+    setDisbursing(true);
+    try {
+      const res = (await disburse({
+        data: {
+          application_id: app.id,
+          amount: parsedAmount,
+          payment_mode: disburseMode,
+          txn_date: disburseDate,
+          status: disburseStatus,
+          reference_no: disburseRef,
+          failure_reason: disburseFailureReason,
+          remarks: disburseRemarks,
+          idempotency_key: disburseKey,
+        },
+      })) as { status?: string; disbursement_number?: string };
+      toast.success(
+        disburseStatus === "completed"
+          ? `Disbursed ${formatCurrency(parsedAmount)} (${res.disbursement_number ?? ""})`
+          : `Disbursement recorded as ${disburseStatus}`,
+      );
+      setDisburseAmount("");
+      setDisburseRef("");
+      setDisburseRemarks("");
+      setDisburseFailureReason("");
+      setDisburseStatus("completed");
+      setDisburseModalOpen(false);
+      setDisburseKey(
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+      await queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
+      await queryClient.invalidateQueries({ queryKey: ["loan-report"] });
+      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Disbursement failed");
+    } finally {
+      setDisbursing(false);
+    }
+  };
+
   return (
     <div className={className}>
       <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>

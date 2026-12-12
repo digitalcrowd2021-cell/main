@@ -66,12 +66,52 @@ export async function createLoanApplication(tx, actor, payload, ip) {
   return { id: applicationId, application_number: applicationNumber };
 }
 
-/** decide_loan_application(): approve (with schedule generation), reject or send back for review. */
+/** Build or rebuild repayment schedule based on actual disbursed principal. */
+async function rebuildLoanSchedule(tx, app, principalAmount, firstDueDate) {
+  const amount = money(principalAmount);
+  if (amount <= 0) return 0;
+
+  const existingPaid = await tx.queryOne(
+    `SELECT COALESCE(SUM(paid_amount), 0) AS total_paid FROM loan_schedules WHERE application_id = ?`,
+    [app.id],
+  );
+  if (Number(existingPaid?.total_paid ?? 0) > 0) {
+    // Preserve paid installments; do not overwrite an active repayment history.
+    return 0;
+  }
+
+  await tx.execute('DELETE FROM loan_schedules WHERE application_id = ?', [app.id]);
+
+  const rate = Number(app.interest_rate);
+  const n = Number(app.tenure_months);
+  const firstDue = firstDueDate || app.first_due_date || addMonths(today(), 1);
+
+  let outstanding = amount;
+  let principal = money(amount / n);
+  let interest = 0;
+  if (app.interest_method === 'flat') {
+    interest = money(money((amount * rate * n) / 100 / 12) / n);
+  }
+
+  for (let i = 1; i <= n; i += 1) {
+    if (app.interest_method === 'reducing') interest = money((outstanding * rate) / 100 / 12);
+    if (i === n) principal = money(outstanding);
+    outstanding = money(outstanding - principal);
+    await tx.execute(
+      `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, principal, interest, total_due, outstanding)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [newId(), app.id, i, addMonths(firstDue, i - 1), principal, interest, money(principal + interest), outstanding],
+    );
+  }
+  return n;
+}
+
+/** decide_loan_application(): approve (without activating schedule until disbursed), reject or send back for review. */
 export async function decideLoanApplication(tx, actor, payload, ip) {
   const decision = payload.decision;
   const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [payload.application_id]);
   if (!app) throw notFound('Application not found');
-  if (['approved', 'rejected', 'disbursed', 'closed'].includes(app.status)) {
+  if (['approved', 'partially_disbursed', 'rejected', 'disbursed', 'closed', 'cancelled'].includes(app.status)) {
     throw badRequest(`Application already ${app.status}`);
   }
 
@@ -92,35 +132,23 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
   if (decision !== 'approve') throw badRequest(`Unknown decision ${decision}`);
 
   const amount = money(payload.approved_amount ?? app.requested_amount);
-  const rate = Number(app.interest_rate);
-  const n = Number(app.tenure_months);
   const firstDue = payload.first_due_date || app.first_due_date || addMonths(today(), 1);
 
   await tx.execute(
-    `UPDATE loan_applications SET status = 'approved', approved_amount = ?, decided_by = ?, decided_at = NOW(6),
-        decision_remarks = ?, first_due_date = ? WHERE id = ?`,
-    [amount, actor.id, orNull(payload.remarks), firstDue, app.id],
+    `UPDATE loan_applications
+        SET status = 'approved',
+            approved_amount = ?,
+            disbursed_amount = 0,
+            remaining_disbursement_amount = ?,
+            decided_by = ?,
+            decided_at = NOW(6),
+            decision_remarks = ?,
+            first_due_date = ?
+      WHERE id = ?`,
+    [amount, amount, actor.id, orNull(payload.remarks), firstDue, app.id],
   );
 
   await tx.execute('DELETE FROM loan_schedules WHERE application_id = ?', [app.id]);
-
-  let outstanding = amount;
-  let principal = money(amount / n);
-  let interest = 0;
-  if (app.interest_method === 'flat') {
-    interest = money(money((amount * rate * n) / 100 / 12) / n);
-  }
-
-  for (let i = 1; i <= n; i += 1) {
-    if (app.interest_method === 'reducing') interest = money((outstanding * rate) / 100 / 12);
-    if (i === n) principal = money(outstanding);
-    outstanding = money(outstanding - principal);
-    await tx.execute(
-      `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, principal, interest, total_due, outstanding)
-       VALUES (?,?,?,?,?,?,?,?)`,
-      [newId(), app.id, i, addMonths(firstDue, i - 1), principal, interest, money(principal + interest), outstanding],
-    );
-  }
 
   await writeAudit(tx, actor, {
     action: 'approve',
@@ -131,7 +159,7 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
     ip,
   });
 
-  return { status: 'approved', approved_amount: amount, installments: n };
+  return { status: 'approved', approved_amount: amount, installments: 0 };
 }
 
 /** record_loan_repayment(): FIFO allocation across unpaid schedules + double-entry posting. */
@@ -143,7 +171,7 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
 
   const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [payload.application_id]);
   if (!app) throw notFound('Loan application not found');
-  if (!['disbursed', 'active'].includes(app.status)) {
+  if (!['partially_disbursed', 'disbursed', 'active'].includes(app.status)) {
     throw badRequest('Collections can only be recorded on a disbursed loan');
   }
 
@@ -327,68 +355,185 @@ export async function reverseLoanRepayment(tx, actor, payload, ip) {
 }
 
 /**
- * disburse_loan(): approval and disbursement are separate steps.
- * Approval never looks at the cash position — this does, at the moment the
- * money actually leaves the cash box or bank account.
+ * disburse_loan(): supports full & partial disbursements, idempotency,
+ * loan_disbursements ledger rows, cash/bank balance checks, and schedule rebuild.
  */
 export async function disburseLoan(tx, actor, payload, ip) {
+  const idem = orNull(String(payload.idempotency_key || '').trim());
+  if (idem) {
+    const existing = await tx.queryOne(
+      `SELECT id, disbursement_number, status, amount, payment_mode, journal_entry_id
+         FROM loan_disbursements WHERE idempotency_key = ? LIMIT 1`,
+      [idem],
+    );
+    if (existing) {
+      return {
+        id: existing.id,
+        disbursement_number: existing.disbursement_number,
+        status: existing.status,
+        amount: money(existing.amount),
+        payment_mode: existing.payment_mode,
+        journal_entry_id: existing.journal_entry_id,
+        idempotent: true,
+      };
+    }
+  }
+
   const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [payload.application_id]);
   if (!app) throw notFound('Loan application not found');
-  if (app.status !== 'approved') throw badRequest(`Only approved loans can be disbursed (currently ${app.status})`);
 
-  const amount = money(payload.amount ?? app.approved_amount ?? app.requested_amount);
-  if (!Number.isFinite(amount) || amount <= 0) throw badRequest('Disbursement amount must be greater than zero');
-  if (amount > money(app.approved_amount ?? amount)) {
-    throw badRequest('Disbursement cannot exceed the sanctioned amount');
+  const sumRow = await tx.queryOne(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM loan_disbursements WHERE application_id = ? AND status = 'completed'`,
+    [app.id],
+  );
+  const completedTotal = money(sumRow?.total ?? 0);
+  const approved = money(app.approved_amount ?? app.requested_amount);
+  const remainingBefore = money(Math.max(0, approved - completedTotal));
+
+  const isLegacyZeroDisbursed = app.status === 'disbursed' && completedTotal === 0 && remainingBefore > 0;
+  if (!['approved', 'partially_disbursed'].includes(app.status) && !isLegacyZeroDisbursed) {
+    throw badRequest(`Only approved or partially disbursed loans can be disbursed (currently ${app.status})`);
+  }
+  if (remainingBefore <= 0) {
+    throw badRequest('Loan is already fully disbursed');
+  }
+
+  const amount = money(payload.amount ?? remainingBefore);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw badRequest('Disbursement amount must be greater than zero');
+  }
+  if (amount > remainingBefore) {
+    throw badRequest(
+      `Disbursement (${amount.toFixed(2)}) cannot exceed remaining approved amount (${remainingBefore.toFixed(2)})`,
+    );
   }
 
   const mode = payload.payment_mode === 'bank' ? 'bank' : 'cash';
   const date = payload.txn_date || today();
+  const reqStatus = payload.status || 'completed';
   const code = cashOrBankCode(mode);
+  const disbNumber = await nextSeriesNumber(tx, app.society_id, 'loan_disbursement');
+  const disbId = newId();
 
-  // Cash / bank availability check — only at disbursement time.
-  const balanceRow = await tx.queryOne(
-    `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
-       FROM journal_lines jl
-       JOIN account_heads ah ON ah.id = jl.account_id
-      WHERE ah.society_id = ? AND ah.code = ?`,
-    [app.society_id, code],
-  );
-  const available = money(balanceRow?.balance ?? 0);
-  if (available < amount && !payload.override_balance) {
-    throw badRequest(
-      `Insufficient ${mode} balance for disbursement. Available ${available.toFixed(2)}, required ${amount.toFixed(2)}.`,
+  let journalId = null;
+  let available = null;
+
+  if (reqStatus === 'completed') {
+    const balanceRow = await tx.queryOne(
+      `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN account_heads ah ON ah.id = jl.account_id
+        WHERE ah.society_id = ? AND ah.code = ?
+          AND je.is_reversal = 0
+          AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)`,
+      [app.society_id, code],
     );
+    available = money(balanceRow?.balance ?? 0);
+    if (available < amount && !payload.override_balance) {
+      throw badRequest(
+        `Insufficient ${mode} balance for disbursement. Available ${available.toFixed(2)}, required ${amount.toFixed(2)}.`,
+      );
+    }
+
+    journalId = await postJournal(tx, actor.id, {
+      societyId: app.society_id,
+      entryDate: date,
+      narration: payload.remarks || `Loan disbursement ${app.application_number} (${disbNumber})`,
+      module: 'loans',
+      referenceId: disbNumber,
+      lines: [
+        { code: '1200', debit: amount, credit: 0, member_id: app.member_id, narration: `Loan Receivable (${app.application_number})` },
+        { code, credit: amount, debit: 0, narration: `${mode === 'bank' ? 'Bank' : 'Cash'} disbursement (${disbNumber})` },
+      ],
+    });
   }
 
-  const journalId = await postJournal(tx, actor.id, {
-    societyId: app.society_id,
-    entryDate: date,
-    narration: payload.remarks || `Loan disbursement ${app.application_number}`,
-    module: 'loans',
-    referenceId: app.application_number,
-    lines: [
-      { code: '1200', debit: amount, credit: 0, member_id: app.member_id },
-      { code, credit: amount, debit: 0 },
-    ],
-  });
-
   await tx.execute(
-    `UPDATE loan_applications SET status = 'disbursed', disbursed_amount = ?, disbursed_date = ?, disbursement_mode = ?,
-        disbursement_journal_id = ?, disbursed_by = ?, disbursed_at = NOW(6), disbursement_remarks = ? WHERE id = ?`,
-    [amount, date, mode, journalId, actor.id, orNull(payload.remarks), app.id],
+    `INSERT INTO loan_disbursements
+      (id, society_id, application_id, member_id, disbursement_number, amount, payment_mode, txn_date, status,
+       idempotency_key, reference_no, failure_reason, journal_entry_id, remarks, disbursed_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      disbId,
+      app.society_id,
+      app.id,
+      app.member_id,
+      disbNumber,
+      amount,
+      mode,
+      date,
+      reqStatus,
+      idem,
+      orNull(payload.reference_no),
+      reqStatus === 'failed' ? orNull(payload.failure_reason) : null,
+      journalId,
+      orNull(payload.remarks),
+      actor.id,
+    ],
   );
 
+  if (reqStatus === 'completed') {
+    const totalDisbursed = money(completedTotal + amount);
+    const remainingAfter = money(Math.max(0, approved - totalDisbursed));
+    const nextStatus = remainingAfter <= 0 ? 'disbursed' : 'partially_disbursed';
+
+    await tx.execute(
+      `UPDATE loan_applications
+          SET status = ?,
+              disbursed_amount = ?,
+              remaining_disbursement_amount = ?,
+              disbursed_date = ?,
+              disbursement_mode = ?,
+              disbursement_journal_id = ?,
+              disbursed_by = ?,
+              disbursed_at = NOW(6),
+              disbursement_remarks = ?
+        WHERE id = ?`,
+      [nextStatus, totalDisbursed, remainingAfter, date, mode, journalId, actor.id, orNull(payload.remarks), app.id],
+    );
+
+    await rebuildLoanSchedule(tx, app, totalDisbursed, app.first_due_date || addMonths(date, 1));
+
+    await writeAudit(tx, actor, {
+      action: 'disburse',
+      module: 'loans',
+      recordId: app.id,
+      description: `Disbursed ${amount.toFixed(2)} (${disbNumber}) for loan ${app.application_number} by ${mode}`,
+      newValue: { disbursement_id: disbId, disbursement_number: disbNumber, amount, mode, date, totalDisbursed, remainingAfter, available_before: available },
+      ip,
+    });
+
+    return {
+      id: disbId,
+      disbursement_number: disbNumber,
+      status: reqStatus,
+      application_status: nextStatus,
+      amount,
+      total_disbursed: totalDisbursed,
+      remaining_disbursement: remainingAfter,
+      payment_mode: mode,
+      journal_entry_id: journalId,
+    };
+  }
+
   await writeAudit(tx, actor, {
-    action: 'disburse',
+    action: 'disburse_record',
     module: 'loans',
-    recordId: app.id,
-    description: `Disbursed ${amount.toFixed(2)} for loan ${app.application_number} by ${mode}`,
-    newValue: { amount, mode, date, available_before: available },
+    recordId: disbId,
+    description: `Recorded ${reqStatus} disbursement ${disbNumber} (${amount.toFixed(2)}) for loan ${app.application_number}`,
+    newValue: { disbursement_id: disbId, disbursement_number: disbNumber, amount, mode, date, status: reqStatus },
     ip,
   });
 
-  return { status: 'disbursed', amount, payment_mode: mode, available_before: available };
+  return {
+    id: disbId,
+    disbursement_number: disbNumber,
+    status: reqStatus,
+    application_status: app.status,
+    amount,
+    payment_mode: mode,
+  };
 }
 
 /**
@@ -410,6 +555,18 @@ export async function resolveLoanDisbursement(tx, actor, payload, ip) {
     if (!app) throw notFound('Loan application not found');
 
     const amount = money(disb.amount);
+    const existingCompletedRow = await tx.queryOne(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM loan_disbursements WHERE application_id = ? AND status = 'completed'`,
+      [app.id],
+    );
+    const completedBefore = money(existingCompletedRow?.total ?? 0);
+    const approvedCap = money(app.approved_amount ?? app.requested_amount);
+    if (money(completedBefore + amount) > approvedCap) {
+      throw badRequest(
+        `Completing this disbursement (${amount.toFixed(2)}) would exceed the approved loan amount (${approvedCap.toFixed(2)})`,
+      );
+    }
+
     const mode = disb.payment_mode === 'bank' ? 'bank' : 'cash';
     const code = cashOrBankCode(mode);
 
@@ -467,6 +624,8 @@ export async function resolveLoanDisbursement(tx, actor, payload, ip) {
         WHERE id = ?`,
       [appStatus, totalDisbursed, remaining, date, mode, journalId, actor.id, app.id],
     );
+
+    await rebuildLoanSchedule(tx, app, totalDisbursed, app.first_due_date || addMonths(date, 1));
   } else {
     await tx.execute(
       `UPDATE loan_disbursements

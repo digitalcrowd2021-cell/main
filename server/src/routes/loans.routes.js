@@ -135,8 +135,13 @@ router.post(
         const approvedAmt = r.approved_amount != null ? money(r.approved_amount) : null;
         const disbursedAmt = money(r.actual_disbursed_amount ?? 0);
         const remainingAmt = approvedAmt != null ? money(Math.max(0, approvedAmt - disbursedAmt)) : null;
+        const normalizedStatus =
+          approvedAmt != null && disbursedAmt <= 0 && ['disbursed', 'partially_disbursed'].includes(r.status)
+            ? 'approved'
+            : r.status;
         return {
           ...r,
+          status: normalizedStatus,
           requested_amount: money(r.requested_amount),
           approved_amount: approvedAmt,
           disbursed_amount: disbursedAmt,
@@ -182,9 +187,10 @@ router.post(
       query('SELECT * FROM loan_documents WHERE application_id = ? ORDER BY created_at', [data.id]),
       query('SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no', [data.id]),
       query(
-        `SELECT ld.*, u.full_name AS disbursed_by_name
+        `SELECT ld.*, u.full_name AS disbursed_by_name, je.voucher_number
            FROM loan_disbursements ld
            LEFT JOIN users u ON u.id = ld.disbursed_by
+           LEFT JOIN journal_entries je ON je.id = ld.journal_entry_id
           WHERE ld.application_id = ?
           ORDER BY ld.txn_date DESC, ld.created_at DESC`,
         [data.id],
@@ -199,10 +205,15 @@ router.post(
     );
     const approvedAmt = application.approved_amount != null ? money(application.approved_amount) : null;
     const remainingDisbAmt = approvedAmt != null ? money(Math.max(0, approvedAmt - disbursedAmt)) : null;
+    const normalizedStatus =
+      approvedAmt != null && disbursedAmt <= 0 && ['disbursed', 'partially_disbursed'].includes(application.status)
+        ? 'approved'
+        : application.status;
 
     res.json({
       application: {
         ...application,
+        status: normalizedStatus,
         requested_amount: money(application.requested_amount),
         approved_amount: approvedAmt,
         disbursed_amount: disbursedAmt,
