@@ -4,10 +4,19 @@ import {
   buildLetterheadHeader,
   escHtml,
   getLetterheadPdfAssets,
+  getLetterheadPdfFonts,
   resolveSocietyMeta,
 } from "@/lib/letterhead";
 
-export type ExportColumn<T> = { header: string; value: (row: T) => string | number | null | undefined };
+export type ExportColumn<T> = {
+  header: string;
+  value: (row: T) => string | number | null | undefined;
+  align?: "left" | "right";
+};
+
+function isMoneyText(text: string): boolean {
+  return /^-?₹[\d,]+(\.\d{1,2})?$/.test(text.trim());
+}
 
 export type ReportMeta = {
   societyName: string;
@@ -88,9 +97,19 @@ ${buildLetterheadHeader(society, meta.reportTitle, meta.range ? `Period: ${meta.
     <span>Records: ${rows.length}</span>
   </div>
   <table>
-    <thead><tr>${columns.map((c) => `<th>${escHtml(c.header)}</th>`).join("")}</tr></thead>
+    <thead><tr>${columns.map((c) => `<th${c.align === "right" ? ' class="num"' : ""}>${escHtml(c.header)}</th>`).join("")}</tr></thead>
     <tbody>${rows
-      .map((r) => `<tr>${columns.map((c) => `<td>${escHtml(c.value(r))}</td>`).join("")}</tr>`)
+      .map((r) => {
+        const isTotal = Boolean((r as Record<string, unknown>)?.isTotal);
+        return `<tr${isTotal ? ' style="font-weight:700;background:#eef1f7;"' : ""}>${columns
+          .map((c) => {
+            const val = c.value(r);
+            const str = val === null || val === undefined ? "" : String(val);
+            const right = c.align === "right" || isMoneyText(str);
+            return `<td${right ? ' class="num"' : ""}>${escHtml(str)}</td>`;
+          })
+          .join("")}</tr>`;
+      })
       .join("")}</tbody>
   </table>
 </div>
@@ -113,15 +132,36 @@ export async function downloadTablePdf<T>(
   columns: ExportColumn<T>[],
   rows: T[],
 ) {
-  const [{ jsPDF }, assets] = await Promise.all([import("jspdf"), getLetterheadPdfAssets()]);
+  const [{ jsPDF }, assets, fonts] = await Promise.all([
+    import("jspdf"),
+    getLetterheadPdfAssets(),
+    getLetterheadPdfFonts(),
+  ]);
   const landscape = columns.length > 6;
   const pdf = new jsPDF({ orientation: landscape ? "landscape" : "portrait", unit: "mm", format: "a4", compress: true });
+  const fontFamily = fonts ? "UnitySans" : "helvetica";
+  if (fonts) {
+    pdf.addFileToVFS("UnitySans-Regular.ttf", fonts.regularBase64);
+    pdf.addFont("UnitySans-Regular.ttf", "UnitySans", "normal");
+    pdf.addFileToVFS("UnitySans-Bold.ttf", fonts.boldBase64);
+    pdf.addFont("UnitySans-Bold.ttf", "UnitySans", "bold");
+  }
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 12;
   const usableWidth = pageWidth - margin * 2;
   const colWidth = usableWidth / Math.max(1, columns.length);
   const s = resolveSocietyMeta({ name: meta.societyName });
+
+  // Determine right-aligned columns (explicit align or any row cell containing ₹)
+  const colRightAligned = columns.map(
+    (c) =>
+      c.align === "right" ||
+      rows.some((r) => {
+        const v = c.value(r);
+        return v !== null && v !== undefined && isMoneyText(String(v));
+      }),
+  );
 
   const generated = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(new Date());
 
@@ -156,23 +196,23 @@ export async function downloadTablePdf<T>(
     }
     const textX = assets?.logoDataUrl ? margin + (isFirstPage ? 14.5 : 11) : margin;
 
-    pdf.setFont("helvetica", "bold");
+    pdf.setFont(fontFamily, "bold");
     pdf.setFontSize(isFirstPage ? 12 : 9.5);
     pdf.setTextColor(28, 35, 51);
     pdf.text(s.name, textX, y + 4);
 
-    pdf.setFont("helvetica", "normal");
+    pdf.setFont(fontFamily, "normal");
     pdf.setFontSize(isFirstPage ? 8 : 7);
     pdf.setTextColor(91, 100, 121);
     pdf.text(`Reg. No. ${s.regNo}  |  ${s.contact}`, textX, y + (isFirstPage ? 8.5 : 7.5));
 
     // Document title on right
-    pdf.setFont("helvetica", "bold");
+    pdf.setFont(fontFamily, "bold");
     pdf.setFontSize(isFirstPage ? 10.5 : 8.5);
     pdf.setTextColor(44, 58, 99);
     pdf.text(meta.reportTitle, pageWidth - margin, y + 4, { align: "right" });
     if (meta.range) {
-      pdf.setFont("helvetica", "normal");
+      pdf.setFont(fontFamily, "normal");
       pdf.setFontSize(8);
       pdf.setTextColor(91, 100, 121);
       pdf.text(`Period: ${meta.range}`, pageWidth - margin, y + 8.5, { align: "right" });
@@ -185,7 +225,7 @@ export async function downloadTablePdf<T>(
     y += 3;
 
     if (isFirstPage) {
-      pdf.setFont("helvetica", "normal");
+      pdf.setFont(fontFamily, "normal");
       pdf.setFontSize(8);
       pdf.setTextColor(91, 100, 121);
       const parts = [
@@ -200,25 +240,30 @@ export async function downloadTablePdf<T>(
     // Table header
     pdf.setFillColor(238, 241, 247);
     pdf.rect(margin, y, usableWidth, 7, "F");
-    pdf.setFont("helvetica", "bold");
+    pdf.setFont(fontFamily, "bold");
     pdf.setFontSize(8);
     pdf.setTextColor(44, 58, 99);
     columns.forEach((c, idx) => {
-      const txt = pdf.splitTextToSize(String(c.header), colWidth - 2)[0] ?? "";
-      pdf.text(txt, margin + idx * colWidth + 1.5, y + 4.8);
+      const txt = pdf.splitTextToSize(String(c.header), colWidth - 3)[0] ?? "";
+      if (colRightAligned[idx]) {
+        pdf.text(txt, margin + (idx + 1) * colWidth - 1.5, y + 4.8, { align: "right" });
+      } else {
+        pdf.text(txt, margin + idx * colWidth + 1.5, y + 4.8);
+      }
     });
     return y + 7;
   };
 
   let y = drawPageChrome(true);
-  pdf.setFont("helvetica", "normal");
+  pdf.setFont(fontFamily, "normal");
   pdf.setFontSize(8);
 
   rows.forEach((row, rIdx) => {
+    const isTotal = Boolean((row as Record<string, unknown>)?.isTotal);
     const cellLines = columns.map((c) => {
       const raw = c.value(row);
       const str = raw === null || raw === undefined ? "" : String(raw);
-      return pdf.splitTextToSize(str, colWidth - 2.5);
+      return pdf.splitTextToSize(str, colWidth - 3);
     });
     const maxLines = Math.max(1, ...cellLines.map((l) => l.length));
     const rowH = Math.max(6, maxLines * 3.8 + 2.2);
@@ -226,26 +271,34 @@ export async function downloadTablePdf<T>(
     if (y + rowH > pageHeight - 15) {
       pdf.addPage();
       y = drawPageChrome(false);
-      pdf.setFont("helvetica", "normal");
-      pdf.setFontSize(8);
     }
 
-    if (rIdx % 2 === 1) {
+    if (isTotal) {
+      pdf.setFillColor(238, 241, 247);
+      pdf.rect(margin, y, usableWidth, rowH, "F");
+    } else if (rIdx % 2 === 1) {
       pdf.setFillColor(250, 251, 253);
       pdf.rect(margin, y, usableWidth, rowH, "F");
     }
     pdf.setDrawColor(211, 217, 230);
-    pdf.setLineWidth(0.15);
+    pdf.setLineWidth(isTotal ? 0.3 : 0.15);
     pdf.rect(margin, y, usableWidth, rowH, "S");
 
+    pdf.setFont(fontFamily, isTotal ? "bold" : "normal");
+    pdf.setFontSize(8);
     pdf.setTextColor(28, 35, 51);
     cellLines.forEach((lines, idx) => {
-      pdf.text(lines, margin + idx * colWidth + 1.5, y + 4);
+      if (colRightAligned[idx]) {
+        pdf.text(lines, margin + (idx + 1) * colWidth - 1.5, y + 4, { align: "right" });
+      } else {
+        pdf.text(lines, margin + idx * colWidth + 1.5, y + 4);
+      }
     });
     y += rowH;
   });
 
   if (rows.length === 0) {
+    pdf.setFont(fontFamily, "normal");
     pdf.setTextColor(91, 100, 121);
     pdf.text("No records found for the selected criteria.", margin + 2, y + 6);
   }
@@ -256,6 +309,7 @@ export async function downloadTablePdf<T>(
     pdf.setDrawColor(211, 217, 230);
     pdf.setLineWidth(0.2);
     pdf.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11);
+    pdf.setFont(fontFamily, "normal");
     pdf.setFontSize(8);
     pdf.setTextColor(107, 116, 136);
     pdf.text(`${s.name} — Official Report`, margin, pageHeight - 7);

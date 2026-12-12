@@ -28,13 +28,13 @@ export function fromPaise(paise: bigint): string {
 }
 
 export function formatCurrency(value: string | number | null | undefined): string {
-  const amount = Number(fromPaise(toPaise(value ?? 0)));
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
+  const raw = fromPaise(toPaise(value ?? 0));
+  const negative = raw.startsWith("-");
+  const [intPart = "0", decPart = "00"] = (negative ? raw.slice(1) : raw).split(".");
+  const last3 = intPart.slice(-3);
+  const rest = intPart.slice(0, -3);
+  const grouped = rest ? `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",")},${last3}` : last3;
+  return `${negative ? "-" : ""}₹${grouped}.${decPart}`;
 }
 
 export function formatNumber(value: number | null | undefined): string {

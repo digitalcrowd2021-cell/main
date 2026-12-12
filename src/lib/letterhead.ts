@@ -165,3 +165,45 @@ export function getLetterheadPdfAssets(): Promise<CachedAssets | null> {
 
   return cachedAssetsPromise;
 }
+
+export type CachedPdfFonts = {
+  regularBase64: string;
+  boldBase64: string;
+};
+
+let cachedFontsPromise: Promise<CachedPdfFonts | null> | null = null;
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Loads local Unicode TTF fonts (/fonts/UnitySans-Regular.ttf & Bold)
+ * so jsPDF embeds true ₹ (U+20B9) and Indian currency glyphs without WinAnsi corruption.
+ */
+export function getLetterheadPdfFonts(): Promise<CachedPdfFonts | null> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  if (cachedFontsPromise) return cachedFontsPromise;
+
+  const origin = window.location.origin;
+  cachedFontsPromise = Promise.all([
+    fetch(`${origin}/fonts/UnitySans-Regular.ttf`).then((r) => (r.ok ? r.arrayBuffer() : null)),
+    fetch(`${origin}/fonts/UnitySans-Bold.ttf`).then((r) => (r.ok ? r.arrayBuffer() : null)),
+  ])
+    .then(([regBuf, boldBuf]) => {
+      if (!regBuf || !boldBuf) return null;
+      return {
+        regularBase64: arrayBufferToBase64(regBuf),
+        boldBase64: arrayBufferToBase64(boldBuf),
+      };
+    })
+    .catch(() => null);
+
+  return cachedFontsPromise;
+}

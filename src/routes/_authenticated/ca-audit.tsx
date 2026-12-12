@@ -384,14 +384,16 @@ function CaAuditPortalPage() {
                   onClick={() => {
                     const rows = [
                       ...(bsQuery.data?.assets ?? []).map((r: any) => ({ section: "Asset", ...r })),
+                      { section: "Subtotal", code: "", name: "Total Assets", balance: bsQuery.data?.totals?.totalAssets ?? 0, isTotal: true },
                       ...(bsQuery.data?.liabilities ?? []).map((r: any) => ({ section: "Liability", ...r })),
                       ...(bsQuery.data?.equity ?? []).map((r: any) => ({ section: "Equity", ...r })),
+                      { section: "Total", code: "", name: "Total Liabilities & Equity", balance: bsQuery.data?.totals?.totalLiabilitiesAndEquity ?? 0, isTotal: true },
                     ];
                     void doExport("balance-sheet", "pdf", [
                       { header: "Section", value: (r: any) => r.section },
                       { header: "Code", value: (r: any) => r.code },
                       { header: "Account", value: (r: any) => r.name },
-                      { header: "Balance", value: (r: any) => formatCurrency(r.balance) },
+                      { header: "Balance", value: (r: any) => formatCurrency(r.balance), align: "right" },
                     ], rows);
                   }}
                 >
@@ -403,14 +405,16 @@ function CaAuditPortalPage() {
                   onClick={() => {
                     const rows = [
                       ...(bsQuery.data?.assets ?? []).map((r: any) => ({ section: "Asset", ...r })),
+                      { section: "Subtotal", code: "", name: "Total Assets", balance: bsQuery.data?.totals?.totalAssets ?? 0, isTotal: true },
                       ...(bsQuery.data?.liabilities ?? []).map((r: any) => ({ section: "Liability", ...r })),
                       ...(bsQuery.data?.equity ?? []).map((r: any) => ({ section: "Equity", ...r })),
+                      { section: "Total", code: "", name: "Total Liabilities & Equity", balance: bsQuery.data?.totals?.totalLiabilitiesAndEquity ?? 0, isTotal: true },
                     ];
                     void doExport("balance-sheet", "print", [
                       { header: "Section", value: (r: any) => r.section },
                       { header: "Code", value: (r: any) => r.code },
                       { header: "Account", value: (r: any) => r.name },
-                      { header: "Balance", value: (r: any) => formatCurrency(r.balance) },
+                      { header: "Balance", value: (r: any) => formatCurrency(r.balance), align: "right" },
                     ], rows);
                   }}
                 >
