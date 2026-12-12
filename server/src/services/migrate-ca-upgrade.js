@@ -29,6 +29,25 @@ export async function migrateCaUpgrade() {
   await ensureColumn('loan_applications', 'late_penalty_rate', 'DECIMAL(6,2) NOT NULL DEFAULT 0.00');
   await ensureColumn('loan_applications', 'terms_confirmed_at', 'DATETIME(6) NULL');
   await ensureColumn('loan_applications', 'terms_confirmed_by', 'CHAR(36) NULL');
+  await ensureColumn('loan_applications', 'day_count_convention', "VARCHAR(20) NOT NULL DEFAULT 'actual_365'");
+
+  await ensureColumn('loan_schedules', 'opening_principal', 'DECIMAL(18,2) NOT NULL DEFAULT 0.00');
+  await ensureColumn('loan_schedules', 'actual_days', 'INT NOT NULL DEFAULT 0');
+
+  await execute(`
+    CREATE TABLE IF NOT EXISTS loan_schedule_revisions (
+      id CHAR(36) NOT NULL,
+      application_id CHAR(36) NOT NULL,
+      revision_no INT NOT NULL DEFAULT 1,
+      reason VARCHAR(190) NOT NULL,
+      previous_terms_json JSON NULL,
+      previous_schedule_json JSON NOT NULL,
+      created_by CHAR(36) NULL,
+      created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (id),
+      KEY ix_sched_rev_app (application_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 
   // 2. FD Interest Rates table (tenure & category wise with effective dates)
   await execute(`

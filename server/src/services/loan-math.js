@@ -1,0 +1,198 @@
+import { addMonths, today } from '../lib/util.js';
+
+/** Convert rupee amount to integer paise (BigInt) without floating-point drift. */
+export function toPaise(val) {
+  const s = String(val ?? '0').trim();
+  const neg = s.startsWith('-');
+  const clean = s.replace(/[^0-9.]/g, '');
+  const [whole = '0', frac = ''] = clean.split('.');
+  const p = BigInt(whole || '0') * 100n + BigInt((frac + '00').slice(0, 2) || '0');
+  return neg ? -p : p;
+}
+
+/** Convert BigInt paise back to 2-decimal Number. */
+export function fromPaise(p) {
+  const neg = p < 0n;
+  const abs = neg ? -p : p;
+  const whole = abs / 100n;
+  const frac = (abs % 100n).toString().padStart(2, '0');
+  return Number(`${neg ? '-' : ''}${whole}.${frac}`);
+}
+
+/** Half-up integer division for BigInt paise. */
+export function divRoundHalfUp(num, den) {
+  if (den <= 0n) throw new Error('Division by non-positive denominator');
+  const neg = num < 0n;
+  const abs = neg ? -num : num;
+  const q = (abs + den / 2n) / den;
+  return neg ? -q : q;
+}
+
+export function addDaysIso(isoDate, days) {
+  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function daysBetweenIso(fromIso, toIso) {
+  const a = new Date(`${fromIso.slice(0, 10)}T00:00:00Z`).getTime();
+  const b = new Date(`${toIso.slice(0, 10)}T00:00:00Z`).getTime();
+  return Math.max(0, Math.round((b - a) / 86_400_000));
+}
+
+function alignWeekday(isoDate, weekday) {
+  if (weekday == null || weekday < 0 || weekday > 6) return isoDate;
+  const dt = new Date(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  const diff = (Number(weekday) - dt.getUTCDay() + 7) % 7;
+  return addDaysIso(isoDate, diff);
+}
+
+function alignDayOfMonth(isoDate, dayOfMonth) {
+  if (dayOfMonth == null || dayOfMonth < 1 || dayOfMonth > 28) return isoDate;
+  const [y, m] = isoDate.slice(0, 10).split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const d = Math.min(Number(dayOfMonth), lastDay);
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/**
+ * Generate scheduled due dates for daily, weekly, or monthly frequencies.
+ * Daily uses actual calendar days across the tenure; weekly uses 7-day steps;
+ * monthly uses calendar months (clamping to month-end).
+ */
+export function generateDueDates({ startDate, firstDueDate, tenureMonths, frequency, weekday = null, dayOfMonth = null }) {
+  const start = (startDate || today()).slice(0, 10);
+  const months = Math.max(1, Number(tenureMonths || 1));
+  const endDate = addMonths(start, months);
+
+  if (frequency === 'daily') {
+    const first = (firstDueDate || addDaysIso(start, 1)).slice(0, 10);
+    const totalDays = Math.max(1, daysBetweenIso(start, endDate));
+    const dates = [];
+    for (let i = 0; i < totalDays; i += 1) {
+      dates.push(addDaysIso(first, i));
+    }
+    return { startDate: start, dates };
+  }
+
+  if (frequency === 'weekly') {
+    const baseFirst = (firstDueDate || addDaysIso(start, 7)).slice(0, 10);
+    const first = alignWeekday(baseFirst, weekday);
+    const totalWeeks = Math.max(1, Math.round(daysBetweenIso(start, endDate) / 7));
+    const dates = [];
+    for (let i = 0; i < totalWeeks; i += 1) {
+      dates.push(addDaysIso(first, i * 7));
+    }
+    return { startDate: start, dates };
+  }
+
+  // monthly
+  const baseFirst = (firstDueDate || addMonths(start, 1)).slice(0, 10);
+  const first = alignDayOfMonth(baseFirst, dayOfMonth);
+  const dates = [];
+  for (let i = 0; i < months; i += 1) {
+    const dt = addMonths(first, i);
+    dates.push(dayOfMonth ? alignDayOfMonth(dt, dayOfMonth) : dt);
+  }
+  return { startDate: start, dates };
+}
+
+/**
+ * Decimal-safe (BigInt paise) loan schedule generator.
+ * Uses Actual/365 (or Actual/360) day-count convention:
+ *   Period Interest = Opening Principal * Annual Rate * Actual Days / DayCountBasis
+ */
+export function buildScheduleRows({
+  principalAmount,
+  annualRate,
+  interestMethod = 'reducing',
+  interestPeriod = 'annual',
+  dayCountConvention = 'actual_365',
+  tenureMonths,
+  frequency = 'monthly',
+  startDate,
+  firstDueDate,
+  weekday = null,
+  dayOfMonth = null,
+}) {
+  const totalPrincipalP = toPaise(principalAmount);
+  if (totalPrincipalP <= 0n) {
+    return { rows: [], totalPrincipal: 0, totalInterest: 0, totalRepayment: 0, installmentCount: 0, effectiveAnnualRate: 0 };
+  }
+
+  // Convert configured rate to Annual % (and basis points: 1% = 100 bps, 12% = 1200 bps)
+  const rawRate = Number(annualRate || 0);
+  const effectiveAnnualRate =
+    interestPeriod === 'daily' ? rawRate * 365 : interestPeriod === 'monthly' ? rawRate * 12 : rawRate;
+  const annualRateBps = BigInt(Math.round(effectiveAnnualRate * 100));
+  const dayBasis = dayCountConvention === 'actual_360' ? 360n : 365n;
+
+  const { startDate: accrualStart, dates } = generateDueDates({
+    startDate,
+    firstDueDate,
+    tenureMonths,
+    frequency,
+    weekday,
+    dayOfMonth,
+  });
+
+  const n = BigInt(dates.length);
+  const basePrincipalPerInst = totalPrincipalP / n;
+
+  // For flat interest, compute total interest over the full term using actual days / dayBasis
+  const totalTermDays = BigInt(Math.max(1, daysBetweenIso(accrualStart, dates[dates.length - 1])));
+  const totalFlatInterestP =
+    interestMethod === 'flat'
+      ? divRoundHalfUp(totalPrincipalP * annualRateBps * totalTermDays, 10000n * dayBasis)
+      : 0n;
+  const flatIntPerInst = interestMethod === 'flat' ? totalFlatInterestP / n : 0n;
+
+  let outstandingP = totalPrincipalP;
+  let prevDate = accrualStart;
+  let sumPrincipalP = 0n;
+  let sumInterestP = 0n;
+  const rows = [];
+
+  for (let i = 0; i < dates.length; i += 1) {
+    const dueDate = dates[i];
+    const actualDays = Math.max(1, daysBetweenIso(prevDate, dueDate));
+    const openingP = outstandingP;
+
+    const principalP = i === dates.length - 1 ? openingP : basePrincipalPerInst;
+    let interestP;
+    if (interestMethod === 'flat') {
+      interestP = i === dates.length - 1 ? totalFlatInterestP - flatIntPerInst * BigInt(i) : flatIntPerInst;
+    } else {
+      // Reducing balance: Opening Principal * Annual Rate * Actual Days / DayCountBasis
+      interestP = divRoundHalfUp(openingP * annualRateBps * BigInt(actualDays), 10000n * dayBasis);
+    }
+
+    const totalDueP = principalP + interestP;
+    const closingP = openingP - principalP;
+
+    sumPrincipalP += principalP;
+    sumInterestP += interestP;
+    outstandingP = closingP;
+    prevDate = dueDate;
+
+    rows.push({
+      installment_no: i + 1,
+      due_date: dueDate,
+      actual_days: actualDays,
+      opening_principal: fromPaise(openingP),
+      principal: fromPaise(principalP),
+      interest: fromPaise(interestP),
+      total_due: fromPaise(totalDueP),
+      outstanding: fromPaise(closingP),
+    });
+  }
+
+  return {
+    rows,
+    installmentCount: rows.length,
+    effectiveAnnualRate,
+    totalPrincipal: fromPaise(sumPrincipalP),
+    totalInterest: fromPaise(sumInterestP),
+    totalRepayment: fromPaise(sumPrincipalP + sumInterestP),
+  };
+}

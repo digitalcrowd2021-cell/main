@@ -383,6 +383,9 @@ function buildLoanScheduleBody(
     interest_method: string;
     tenure_months: number;
     applied_date: string;
+    repayment_frequency?: string;
+    interest_period?: string;
+    day_count_convention?: string;
     purpose?: string | null;
   },
   member: { member_number: string; full_name: string; mobile?: string | null; address?: string | null },
@@ -391,10 +394,13 @@ function buildLoanScheduleBody(
   schedule: Array<{
     installment_no: number;
     due_date: string;
+    opening_principal?: number | string;
     principal: number | string;
     interest: number | string;
     total_due: number | string;
+    paid_amount?: number | string;
     outstanding: number | string;
+    status?: string;
   }>,
   disbursements: Array<{
     disbursement_number: string;
@@ -414,9 +420,15 @@ function buildLoanScheduleBody(
       p: a.p + Number(r.principal),
       i: a.i + Number(r.interest),
       t: a.t + Number(r.total_due),
+      paid: a.paid + Number(r.paid_amount ?? 0),
     }),
-    { p: 0, i: 0, t: 0 },
+    { p: 0, i: 0, t: 0, paid: 0 },
   );
+  const totalOutstanding = Math.max(0, totals.t - totals.paid);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const overdueCount = schedule.filter(
+    (r) => r.status !== "paid" && String(r.due_date).slice(0, 10) < todayStr && Number(r.total_due) > Number(r.paid_amount ?? 0),
+  ).length;
   const requestedAmt = Number(application.requested_amount ?? 0);
   const approvedAmt = application.approved_amount != null ? Number(application.approved_amount) : null;
   const disbursedAmt =
@@ -439,8 +451,10 @@ ${header(society, "Loan Statement & Repayment Schedule", `Application ${applicat
 <div class="grid">
   <div class="field"><b>Borrower</b><span>${esc(member.full_name)} (${esc(member.member_number)})</span></div>
   <div class="field"><b>Product</b><span>${esc(product ? `${product.code} — ${product.name}` : "—")}</span></div>
-  <div class="field"><b>Interest</b><span>${esc(application.interest_rate)}% (${esc(application.interest_method)})</span></div>
-  <div class="field"><b>Tenure</b><span>${application.tenure_months} months</span></div>
+  <div class="field"><b>Interest</b><span>${esc(application.interest_rate)}% (${esc(application.interest_period ?? "annual")} · ${esc(application.interest_method)} · ${esc((application.day_count_convention ?? "actual_365").replace("_", "/").toUpperCase())})</span></div>
+  <div class="field"><b>Tenure & Frequency</b><span>${application.tenure_months} months · ${esc((application.repayment_frequency ?? "monthly").toUpperCase())}</span></div>
+  <div class="field"><b>Total Paid / Outstanding</b><span>${esc(formatCurrency(totals.paid))} / ${esc(formatCurrency(totalOutstanding))}</span></div>
+  <div class="field"><b>Overdue Installments</b><span>${overdueCount}</span></div>
   <div class="field"><b>Applied on</b><span>${esc(formatDate(application.applied_date))}</span></div>
   <div class="field"><b>Status</b><span>${esc(application.status.replace(/_/g, " ").toUpperCase())}</span></div>
   <div class="field"><b>Purpose</b><span>${esc(application.purpose ?? "—")}</span></div>
@@ -467,19 +481,24 @@ ${
 }
 <h3>Instalment schedule</h3>
 <table>
-  <thead><tr><th>#</th><th>Due date</th>${showPrincipal ? '<th class="num">Principal</th>' : ""}${showInterest ? '<th class="num">Interest</th>' : ""}<th class="num">Instalment</th><th class="num">Outstanding</th></tr></thead>
+  <thead><tr><th>No.</th><th>Due Date</th><th class="num">Opening Principal</th>${showPrincipal ? '<th class="num">Principal</th>' : ""}${showInterest ? '<th class="num">Interest</th>' : ""}<th class="num">Total Due</th><th class="num">Paid</th><th class="num">Closing Principal</th></tr></thead>
   <tbody>${schedule
     .map(
-      (r) => `<tr><td>${r.installment_no}</td><td>${esc(formatDate(r.due_date))}</td>
+      (r) => {
+        const opening = r.opening_principal != null ? Number(r.opening_principal) : Number(r.outstanding) + Number(r.principal);
+        return `<tr><td>${r.installment_no}</td><td>${esc(formatDate(r.due_date))}</td>
+      <td class="num">${esc(formatCurrency(opening))}</td>
       ${showPrincipal ? `<td class="num">${esc(formatCurrency(r.principal))}</td>` : ""}
       ${showInterest ? `<td class="num">${esc(formatCurrency(r.interest))}</td>` : ""}
       <td class="num">${esc(formatCurrency(r.total_due))}</td>
-      <td class="num">${esc(formatCurrency(r.outstanding))}</td></tr>`,
+      <td class="num">${esc(formatCurrency(r.paid_amount ?? 0))}</td>
+      <td class="num">${esc(formatCurrency(r.outstanding))}</td></tr>`;
+      },
     )
     .join("")}</tbody>
-  <tfoot><tr><td colspan="2">Totals</td>${showPrincipal ? `<td class="num">${esc(formatCurrency(totals.p))}</td>` : ""}${
+  <tfoot><tr><td colspan="3">Totals</td>${showPrincipal ? `<td class="num">${esc(formatCurrency(totals.p))}</td>` : ""}${
     showInterest ? `<td class="num">${esc(formatCurrency(totals.i))}</td>` : ""
-  }<td class="num">${esc(formatCurrency(totals.t))}</td><td></td></tr></tfoot>
+  }<td class="num">${esc(formatCurrency(totals.t))}</td><td class="num">${esc(formatCurrency(totals.paid))}</td><td class="num">${esc(formatCurrency(totalOutstanding))}</td></tr></tfoot>
 </table>
 <div class="signs"><div>Borrower</div><div>Guarantor</div><div>Secretary</div></div>
 ${footerBlock()}`;

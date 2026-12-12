@@ -254,6 +254,7 @@ function LoanDetail() {
     id: string;
     installment_no: number;
     due_date: string;
+    opening_principal?: number;
     principal: number;
     interest: number;
     total_due: number;
@@ -280,7 +281,8 @@ function LoanDetail() {
       ? Number(app.remaining_disbursement_amount ?? Math.max(0, Number(app.approved_amount) - Number(app.disbursed_amount ?? 0)))
       : 0;
   const decidable = ["submitted", "pending", "under_review"].includes(app.status);
-  const disbursable = ["approved", "partially_disbursed"].includes(app.status) && remainingDisbursement > 0;
+  const termsConfirmed = Boolean(app.terms_confirmed_at) || Number(app.disbursed_amount ?? 0) > 0;
+  const disbursable = ["approved", "partially_disbursed"].includes(app.status) && remainingDisbursement > 0 && termsConfirmed;
   const totals = schedule.reduce(
     (a, r) => ({ p: a.p + Number(r.principal), i: a.i + Number(r.interest), t: a.t + Number(r.total_due) }),
     { p: 0, i: 0, t: 0 },
@@ -699,18 +701,23 @@ function LoanDetail() {
                       <tr>
                         <th className="p-3 text-left">#</th>
                         <th className="p-3 text-left">Due date</th>
+                        <th className="p-3 text-right">Opening Principal</th>
                         {showPrincipal && <th className="p-3 text-right">Principal</th>}
                         {showInterest && <th className="p-3 text-right">Interest</th>}
                         <th className="p-3 text-right">Instalment</th>
-                        <th className="p-3 text-right">Outstanding</th>
+                        <th className="p-3 text-right">Paid</th>
+                        <th className="p-3 text-right">Closing Principal</th>
                         <th className="p-3 text-left">Status</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {schedule.map((s) => (
+                      {schedule.map((s) => {
+                        const opening = s.opening_principal != null ? Number(s.opening_principal) : Number(s.outstanding) + Number(s.principal);
+                        return (
                         <tr key={s.id} className="border-t">
                           <td className="p-3">{s.installment_no}</td>
                           <td className="p-3">{formatDate(s.due_date)}</td>
+                          <td className="p-3 text-right tabular-nums">{formatCurrency(opening)}</td>
                           {showPrincipal && (
                             <td className="p-3 text-right tabular-nums">{formatCurrency(s.principal)}</td>
                           )}
@@ -718,14 +725,16 @@ function LoanDetail() {
                             <td className="p-3 text-right tabular-nums">{formatCurrency(s.interest)}</td>
                           )}
                           <td className="p-3 text-right font-medium tabular-nums">{formatCurrency(s.total_due)}</td>
+                          <td className="p-3 text-right tabular-nums">{formatCurrency(s.paid_amount)}</td>
                           <td className="p-3 text-right tabular-nums">{formatCurrency(s.outstanding)}</td>
                           <td className="p-3 capitalize text-muted-foreground">{s.status}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                     <tfoot className="border-t bg-muted/40 font-medium">
                       <tr>
-                        <td className="p-3" colSpan={2}>
+                        <td className="p-3" colSpan={3}>
                           Totals
                         </td>
                         {showPrincipal && (

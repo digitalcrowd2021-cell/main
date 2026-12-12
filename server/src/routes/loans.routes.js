@@ -10,9 +10,12 @@ import {
   createLoanApplication,
   decideLoanApplication,
   disburseLoan,
+  previewLoanSchedule,
   resolveLoanDisbursement,
   recordLoanRepayment,
 } from '../services/loans.js';
+import { buildScheduleRows } from '../services/loan-math.js';
+import { writeAudit } from '../services/core.js';
 
 const router = Router();
 
@@ -297,6 +300,204 @@ router.post(
   wrap(async (req, res) => {
     const data = parse(z.object({ application_id: z.string().uuid() }), req.body);
     const result = await transaction((tx) => confirmLoanTerms(tx, req.user, data, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+router.post(
+  '/applications/preview-schedule',
+  requirePermission('loans', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        principal_amount: z.coerce.number().positive(),
+        interest_rate: z.coerce.number().min(0).max(60),
+        interest_method: z.enum(['flat', 'reducing']).default('reducing'),
+        interest_period: z.enum(['annual', 'monthly', 'daily']).default('annual'),
+        day_count_convention: z.enum(['actual_365', 'actual_360']).default('actual_365'),
+        tenure_months: z.coerce.number().int().min(1).max(360),
+        repayment_frequency: z.enum(['daily', 'weekly', 'monthly']).default('monthly'),
+        start_date: z.string().optional(),
+        first_due_date: z.string().optional().or(z.literal('')),
+        weekday: z.coerce.number().int().min(0).max(6).optional(),
+        day_of_month: z.coerce.number().int().min(1).max(28).optional(),
+      }),
+      req.body,
+    );
+    const result = previewLoanSchedule({
+      principalAmount: data.principal_amount,
+      annualRate: data.interest_rate,
+      interestMethod: data.interest_method,
+      interestPeriod: data.interest_period,
+      dayCountConvention: data.day_count_convention,
+      tenureMonths: data.tenure_months,
+      frequency: data.repayment_frequency,
+      startDate: data.start_date,
+      firstDueDate: data.first_due_date || null,
+      weekday: data.weekday ?? null,
+      dayOfMonth: data.day_of_month ?? null,
+    });
+    res.json(result);
+  }),
+);
+
+router.get(
+  '/diagnostics',
+  requireAnyPermission([
+    ['loans', 'view'],
+    ['ca_audit', 'view'],
+  ]),
+  wrap(async (_req, res) => {
+    const apps = await query(
+      `SELECT la.*, m.member_number, m.full_name
+         FROM loan_applications la
+         JOIN members m ON m.id = la.member_id
+        WHERE la.status IN ('approved', 'partially_disbursed', 'disbursed', 'active')
+        ORDER BY la.created_at DESC`,
+    );
+
+    const diagnostics = [];
+    for (const a of apps) {
+      const [scheds, repays] = await Promise.all([
+        query(`SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`, [a.id]),
+        query(
+          `SELECT COALESCE(SUM(principal_component), 0) AS prin, COALESCE(SUM(interest_component), 0) AS intr
+             FROM loan_repayments WHERE application_id = ? AND is_reversed = 0`,
+          [a.id],
+        ),
+      ]);
+      const principalBase = Number(a.disbursed_amount ?? 0) > 0 ? Number(a.disbursed_amount) : Number(a.approved_amount ?? a.requested_amount);
+      const existingInterest = money(scheds.reduce((s, r) => s + Number(r.interest ?? 0), 0));
+      const recalc = buildScheduleRows({
+        principalAmount: principalBase,
+        annualRate: Number(a.interest_rate),
+        interestMethod: 'reducing',
+        interestPeriod: 'annual',
+        dayCountConvention: a.day_count_convention || 'actual_365',
+        tenureMonths: Number(a.tenure_months),
+        frequency: a.repayment_frequency || 'monthly',
+        startDate: a.disbursed_date || a.applied_date,
+        firstDueDate: a.first_due_date,
+      });
+      const diff = money(existingInterest - recalc.totalInterest);
+      diagnostics.push({
+        application_id: a.id,
+        application_number: a.application_number,
+        member_number: a.member_number,
+        member_name: a.full_name,
+        status: a.status,
+        principal_base: principalBase,
+        existing_interest_rate: Number(a.interest_rate),
+        existing_interest_method: a.interest_method,
+        repayment_frequency: a.repayment_frequency || 'monthly',
+        tenure_months: a.tenure_months,
+        existing_installment_count: scheds.length,
+        existing_total_interest: existingInterest,
+        recalculated_interest: recalc.totalInterest,
+        difference: diff,
+        collected_principal: money(repays[0]?.prin ?? 0),
+        collected_interest: money(repays[0]?.intr ?? 0),
+        needs_review: Math.abs(diff) > 5,
+      });
+    }
+    res.json(diagnostics);
+  }),
+);
+
+router.post(
+  '/applications/recalculate-preview',
+  requirePermission('loans', 'approve'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ application_id: z.string().uuid() }), req.body);
+    const app = await queryOne(`SELECT * FROM loan_applications WHERE id = ? LIMIT 1`, [data.application_id]);
+    if (!app) throw notFound('Loan application not found');
+    const existingSched = await query(`SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`, [app.id]);
+    const principalBase = Number(app.disbursed_amount ?? 0) > 0 ? Number(app.disbursed_amount) : Number(app.approved_amount ?? app.requested_amount);
+    const corrected = buildScheduleRows({
+      principalAmount: principalBase,
+      annualRate: Number(app.interest_rate),
+      interestMethod: 'reducing',
+      interestPeriod: 'annual',
+      dayCountConvention: 'actual_365',
+      tenureMonths: Number(app.tenure_months),
+      frequency: app.repayment_frequency || 'monthly',
+      startDate: app.disbursed_date || app.applied_date,
+      firstDueDate: app.first_due_date,
+    });
+    const oldInterest = money(existingSched.reduce((s, r) => s + Number(r.interest ?? 0), 0));
+    res.json({
+      application_id: app.id,
+      application_number: app.application_number,
+      original: {
+        interest_method: app.interest_method,
+        installments: existingSched.length,
+        total_interest: oldInterest,
+      },
+      corrected,
+      interest_difference: money(oldInterest - corrected.totalInterest),
+    });
+  }),
+);
+
+router.post(
+  '/applications/apply-recalculation',
+  requirePermission('loans', 'approve'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ application_id: z.string().uuid(), reason: z.string().min(5) }), req.body);
+    const result = await transaction(async (tx) => {
+      const app = await tx.queryOne(`SELECT * FROM loan_applications WHERE id = ? FOR UPDATE`, [data.application_id]);
+      if (!app) throw notFound('Loan application not found');
+      const existing = await tx.query(`SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`, [app.id]);
+      const revRow = await tx.queryOne(`SELECT COALESCE(MAX(revision_no), 0) AS max_rev FROM loan_schedule_revisions WHERE application_id = ?`, [app.id]);
+      await tx.execute(
+        `INSERT INTO loan_schedule_revisions (id, application_id, revision_no, reason, previous_terms_json, previous_schedule_json, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          newId(),
+          app.id,
+          Number(revRow?.max_rev ?? 0) + 1,
+          `Admin approved recalculation: ${data.reason}`,
+          JSON.stringify({ interest_method: app.interest_method, interest_period: app.interest_period, day_count_convention: app.day_count_convention }),
+          JSON.stringify(existing),
+          req.user.id,
+        ],
+      );
+      await tx.execute(
+        `UPDATE loan_applications SET interest_method = 'reducing', interest_period = 'annual', day_count_convention = 'actual_365' WHERE id = ?`,
+        [app.id],
+      );
+      const paidTotalRow = await tx.queryOne(`SELECT COALESCE(SUM(principal_component), 0) AS prin_paid FROM loan_repayments WHERE application_id = ? AND is_reversed = 0`, [app.id]);
+      const principalBase = Number(app.disbursed_amount ?? 0) > 0 ? Number(app.disbursed_amount) : Number(app.approved_amount ?? app.requested_amount);
+      const remainingPrin = money(Math.max(0, principalBase - Number(paidTotalRow?.prin_paid ?? 0)));
+      const corrected = buildScheduleRows({
+        principalAmount: remainingPrin,
+        annualRate: Number(app.interest_rate),
+        interestMethod: 'reducing',
+        interestPeriod: 'annual',
+        dayCountConvention: 'actual_365',
+        tenureMonths: Number(app.tenure_months),
+        frequency: app.repayment_frequency || 'monthly',
+        startDate: app.disbursed_date || app.applied_date,
+        firstDueDate: app.first_due_date,
+      });
+      await tx.execute(`DELETE FROM loan_schedules WHERE application_id = ? AND paid_amount = 0`, [app.id]);
+      for (const r of corrected.rows) {
+        await tx.execute(
+          `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
+           VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
+        );
+      }
+      await writeAudit(tx, req.user, {
+        action: 'recalculate',
+        module: 'loans',
+        recordId: app.id,
+        description: `Applied Actual/365 reducing recalculation to ${app.application_number}: ${data.reason}`,
+        newValue: { remaining_principal: remainingPrin, new_total_interest: corrected.totalInterest },
+        ip: clientIp(req),
+      });
+      return { ok: true, new_total_interest: corrected.totalInterest, installments: corrected.installmentCount };
+    });
     res.json(result);
   }),
 );

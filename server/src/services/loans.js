@@ -1,6 +1,7 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { buildScheduleRows, generateDueDates } from './loan-math.js';
 
 /** create_loan_application() */
 export async function createLoanApplication(tx, actor, payload, ip) {
@@ -81,48 +82,54 @@ export async function createLoanApplication(tx, actor, payload, ip) {
   return { id: applicationId, application_number: applicationNumber };
 }
 
-function addDaysIso(isoDate, days) {
-  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + days));
-  return dt.toISOString().slice(0, 10);
-}
-
-function getScheduleParams(app, principalAmount) {
-  const amount = money(principalAmount);
-  const rate = Number(app.interest_rate);
-  const tenureMonths = Number(app.tenure_months || 1);
-  const frequency = app.repayment_frequency || 'monthly';
-  const interestPeriod = app.interest_period || 'annual';
-
-  const installmentCount =
-    frequency === 'daily'
-      ? Math.max(1, Math.round(tenureMonths * 30))
-      : frequency === 'weekly'
-        ? Math.max(1, Math.round(tenureMonths * 4))
-        : Math.max(1, tenureMonths);
-
-  // Convert configured rate into annual equivalent, then per-installment rate
-  const annualRatePct =
-    interestPeriod === 'daily' ? rate * 365 : interestPeriod === 'monthly' ? rate * 12 : rate;
-  const perPeriodRate =
-    frequency === 'daily'
-      ? annualRatePct / 100 / 365
-      : frequency === 'weekly'
-        ? (annualRatePct / 100 / 365) * 7
-        : annualRatePct / 100 / 12;
-
-  return { amount, tenureMonths, frequency, interestPeriod, annualRatePct, installmentCount, perPeriodRate };
-}
-
 function computeDueDate(firstDue, frequency, indexZeroBased) {
-  if (frequency === 'daily') return addDaysIso(firstDue, indexZeroBased);
-  if (frequency === 'weekly') return addDaysIso(firstDue, indexZeroBased * 7);
-  return addMonths(firstDue, indexZeroBased);
+  const { dates } = generateDueDates({
+    startDate: firstDue,
+    firstDueDate: firstDue,
+    tenureMonths: Math.max(1, indexZeroBased + 1),
+    frequency,
+  });
+  return dates[indexZeroBased] || addMonths(firstDue, indexZeroBased);
 }
 
-/** Build or rebuild repayment schedule based on actual disbursed principal & frequency. */
-async function rebuildLoanSchedule(tx, app, principalAmount, firstDueDate) {
-  const { amount, frequency, installmentCount, perPeriodRate } = getScheduleParams(app, principalAmount);
+/** Snapshot existing schedule into loan_schedule_revisions before regenerating. */
+async function snapshotScheduleRevision(tx, app, reason, actorId) {
+  const existing = await tx.query(
+    `SELECT installment_no, due_date, opening_principal, principal, interest, total_due, outstanding, paid_amount, status
+       FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`,
+    [app.id],
+  );
+  if (existing.length === 0) return;
+  const revRow = await tx.queryOne(
+    `SELECT COALESCE(MAX(revision_no), 0) AS max_rev FROM loan_schedule_revisions WHERE application_id = ?`,
+    [app.id],
+  );
+  await tx.execute(
+    `INSERT INTO loan_schedule_revisions (id, application_id, revision_no, reason, previous_terms_json, previous_schedule_json, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      newId(),
+      app.id,
+      Number(revRow?.max_rev ?? 0) + 1,
+      reason,
+      JSON.stringify({
+        approved_amount: app.approved_amount,
+        disbursed_amount: app.disbursed_amount,
+        interest_rate: app.interest_rate,
+        interest_method: app.interest_method,
+        interest_period: app.interest_period,
+        day_count_convention: app.day_count_convention || 'actual_365',
+        repayment_frequency: app.repayment_frequency,
+      }),
+      JSON.stringify(existing),
+      actorId ?? null,
+    ],
+  );
+}
+
+/** Build or rebuild repayment schedule using decimal-safe Actual/365 math. */
+async function rebuildLoanSchedule(tx, app, principalAmount, startDate, firstDueDate, revisionReason = null, actorId = null) {
+  const amount = money(principalAmount);
   if (amount <= 0) return 0;
 
   const existingPaid = await tx.queryOne(
@@ -133,28 +140,38 @@ async function rebuildLoanSchedule(tx, app, principalAmount, firstDueDate) {
     return 0;
   }
 
+  if (revisionReason) {
+    await snapshotScheduleRevision(tx, app, revisionReason, actorId);
+  }
+
   await tx.execute('DELETE FROM loan_schedules WHERE application_id = ?', [app.id]);
 
-  const firstDue = firstDueDate || app.first_due_date || computeDueDate(today(), frequency, 1);
+  const sched = buildScheduleRows({
+    principalAmount: amount,
+    annualRate: Number(app.interest_rate),
+    interestMethod: app.interest_method || 'reducing',
+    interestPeriod: app.interest_period || 'annual',
+    dayCountConvention: app.day_count_convention || 'actual_365',
+    tenureMonths: Number(app.tenure_months || 1),
+    frequency: app.repayment_frequency || 'monthly',
+    startDate: startDate || app.disbursed_date || today(),
+    firstDueDate: firstDueDate || app.first_due_date || null,
+    weekday: app.repayment_weekday ?? null,
+    dayOfMonth: app.repayment_day_of_month ?? null,
+  });
 
-  let outstanding = amount;
-  let principal = money(amount / installmentCount);
-  let interest = 0;
-  if (app.interest_method === 'flat') {
-    interest = money(money(amount * perPeriodRate * installmentCount) / installmentCount);
-  }
-
-  for (let i = 1; i <= installmentCount; i += 1) {
-    if (app.interest_method === 'reducing') interest = money(outstanding * perPeriodRate);
-    if (i === installmentCount) principal = money(outstanding);
-    outstanding = money(outstanding - principal);
+  for (const r of sched.rows) {
     await tx.execute(
-      `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, principal, interest, total_due, outstanding)
-       VALUES (?,?,?,?,?,?,?,?)`,
-      [newId(), app.id, i, computeDueDate(firstDue, frequency, i - 1), principal, interest, money(principal + interest), outstanding],
+      `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
     );
   }
-  return installmentCount;
+  return sched.installmentCount;
+}
+
+export function previewLoanSchedule(params) {
+  return buildScheduleRows(params);
 }
 
 /** Confirm approved loan terms & interest before disbursement (Module 6). */
@@ -487,6 +504,9 @@ export async function disburseLoan(tx, actor, payload, ip) {
   if (!['approved', 'partially_disbursed'].includes(app.status) && !isLegacyZeroDisbursed) {
     throw badRequest(`Only approved or partially disbursed loans can be disbursed (currently ${app.status})`);
   }
+  if (!app.terms_confirmed_at && completedTotal === 0 && !isLegacyZeroDisbursed) {
+    throw badRequest('Loan interest & repayment terms must be confirmed before first disbursement');
+  }
   if (remainingBefore <= 0) {
     throw badRequest('Loan is already fully disbursed');
   }
@@ -586,7 +606,15 @@ export async function disburseLoan(tx, actor, payload, ip) {
       [nextStatus, totalDisbursed, remainingAfter, date, mode, journalId, actor.id, orNull(payload.remarks), app.id],
     );
 
-    await rebuildLoanSchedule(tx, app, totalDisbursed, app.first_due_date || addMonths(date, 1));
+    await rebuildLoanSchedule(
+      tx,
+      app,
+      totalDisbursed,
+      app.disbursed_date || date,
+      app.first_due_date || null,
+      completedTotal > 0 ? `Partial disbursement ${disbNumber} (${amount.toFixed(2)})` : null,
+      actor.id,
+    );
 
     await writeAudit(tx, actor, {
       action: 'disburse',
@@ -718,7 +746,15 @@ export async function resolveLoanDisbursement(tx, actor, payload, ip) {
       [appStatus, totalDisbursed, remaining, date, mode, journalId, actor.id, app.id],
     );
 
-    await rebuildLoanSchedule(tx, app, totalDisbursed, app.first_due_date || addMonths(date, 1));
+    await rebuildLoanSchedule(
+      tx,
+      app,
+      totalDisbursed,
+      app.disbursed_date || date,
+      app.first_due_date || null,
+      completedBefore > 0 ? `Partial disbursement ${disb.disbursement_number} (${amount.toFixed(2)})` : null,
+      actor.id,
+    );
   } else {
     await tx.execute(
       `UPDATE loan_disbursements
