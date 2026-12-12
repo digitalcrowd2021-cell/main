@@ -10,7 +10,8 @@ export const num = (value, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-export const today = () => new Date().toISOString().slice(0, 10);
+export const today = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 export const nowUtc = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 

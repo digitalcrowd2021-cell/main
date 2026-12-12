@@ -10,7 +10,7 @@ export const pool = mysql.createPool({
   connectTimeout: 10000,
   namedPlaceholders: false,
   dateStrings: ['DATE'],
-  timezone: 'Z',
+  timezone: '+05:30',
   decimalNumbers: true,
   multipleStatements: false,
 });
