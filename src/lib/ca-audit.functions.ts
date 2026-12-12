@@ -33,6 +33,9 @@ export const savingsReportsApi = {
 export const loanProfitApi = {
   profitReport: (from: string, to: string) => api.post<any>("/loans/reports/profit", { from, to }),
   confirmTerms: (application_id: string) => api.post<any>("/loans/applications/confirm-terms", { application_id }),
+  recalculatePreview: (application_id: string) => api.post<any>("/loans/applications/recalculate-preview", { application_id }),
+  applyRecalculation: (application_id: string, reason: string) =>
+    api.post<any>("/loans/applications/apply-recalculation", { application_id, reason }),
 };
 
 export const fdRatesApi = {

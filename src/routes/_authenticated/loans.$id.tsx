@@ -81,6 +81,10 @@ function LoanDetail() {
   );
   const [disbursing, setDisbursing] = useState(false);
   const [disburseModalOpen, setDisburseModalOpen] = useState(false);
+  const [recalcOpen, setRecalcOpen] = useState(false);
+  const [recalcPreview, setRecalcPreview] = useState<any>(null);
+  const [recalcReason, setRecalcReason] = useState("Correct interest to Actual/365 annual reducing balance");
+  const [recalcBusy, setRecalcBusy] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [showPrincipal, setShowPrincipal] = useState(true);
   const [showInterest, setShowInterest] = useState(true);
@@ -679,6 +683,19 @@ function LoanDetail() {
                 >
                   <Download className="mr-1.5 size-3.5" /> {downloadingPdf ? "Generating…" : "Download PDF"}
                 </Button>
+                {can("loans", "approve") && schedule.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const prev = await loanProfitApi.recalculatePreview(app.id);
+                      setRecalcPreview(prev);
+                      setRecalcOpen(true);
+                    }}
+                  >
+                    Recalculate Interest
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="outline"
@@ -1070,6 +1087,60 @@ function LoanDetail() {
             </Button>
             <Button onClick={submitDisbursement} disabled={disbursing}>
               {disbursing ? "Processing…" : disburseStatus === "completed" ? "Confirm Disbursement" : `Record as ${disburseStatus}`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={recalcOpen} onOpenChange={setRecalcOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Recalculate Interest Preview — {app.application_number}</DialogTitle>
+          </DialogHeader>
+          {recalcPreview && (
+            <div className="space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-3 rounded-md border bg-muted/40 p-3 text-xs">
+                <div>
+                  <p className="text-muted-foreground">Current Scheduled Interest</p>
+                  <p className="font-semibold text-destructive">{formatCurrency(recalcPreview.original?.total_interest ?? 0)}</p>
+                  <p className="text-muted-foreground capitalize">{recalcPreview.original?.interest_method} · {recalcPreview.original?.installments} inst.</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Corrected (Actual/365 Reducing)</p>
+                  <p className="font-semibold text-success">{formatCurrency(recalcPreview.corrected?.totalInterest ?? 0)}</p>
+                  <p className="text-muted-foreground">Reducing · {recalcPreview.corrected?.installmentCount} inst.</p>
+                </div>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">
+                  Difference: <strong>{formatCurrency(recalcPreview.interest_difference ?? 0)}</strong>. Existing receipts and repayment transactions are preserved.
+                </p>
+              </div>
+              <div>
+                <Label className="mb-1.5 block">Approval Reason</Label>
+                <Input value={recalcReason} onChange={(e) => setRecalcReason(e.target.value)} />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRecalcOpen(false)} disabled={recalcBusy}>Cancel</Button>
+            <Button
+              disabled={recalcBusy || recalcReason.trim().length < 5}
+              onClick={async () => {
+                setRecalcBusy(true);
+                try {
+                  await loanProfitApi.applyRecalculation(app.id, recalcReason.trim());
+                  toast.success("Loan schedule recalculated (Actual/365 reducing) & audit logged");
+                  setRecalcOpen(false);
+                  await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Recalculation failed");
+                } finally {
+                  setRecalcBusy(false);
+                }
+              }}
+            >
+              {recalcBusy ? "Applying…" : "Approve & Apply Correction"}
             </Button>
           </DialogFooter>
         </DialogContent>

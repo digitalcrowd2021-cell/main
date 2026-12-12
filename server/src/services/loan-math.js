@@ -120,10 +120,12 @@ export function buildScheduleRows({
     return { rows: [], totalPrincipal: 0, totalInterest: 0, totalRepayment: 0, installmentCount: 0, effectiveAnnualRate: 0 };
   }
 
-  // Convert configured rate to Annual % (and basis points: 1% = 100 bps, 12% = 1200 bps)
+  // Always treat rate as Annual % unless explicitly 'monthly'; never multiply an annual rate by 365.
   const rawRate = Number(annualRate || 0);
-  const effectiveAnnualRate =
-    interestPeriod === 'daily' ? rawRate * 365 : interestPeriod === 'monthly' ? rawRate * 12 : rawRate;
+  const effectiveAnnualRate = interestPeriod === 'monthly' ? rawRate * 12 : rawRate;
+  if (effectiveAnnualRate > 100) {
+    throw new Error(`Invalid effective annual interest rate (${effectiveAnnualRate}%). Rate must be annual % p.a.`);
+  }
   const annualRateBps = BigInt(Math.round(effectiveAnnualRate * 100));
   const dayBasis = dayCountConvention === 'actual_360' ? 360n : 365n;
 

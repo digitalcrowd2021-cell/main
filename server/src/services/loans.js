@@ -16,7 +16,7 @@ export async function createLoanApplication(tx, actor, payload, ip) {
   }
 
   const frequency = payload.repayment_frequency || product.repayment_frequency || 'monthly';
-  const interestPeriod = payload.interest_period || product.interest_period || 'annual';
+  const interestPeriod = payload.interest_period === 'monthly' ? 'monthly' : 'annual';
   const processingFee =
     payload.processing_fee_amount != null
       ? money(payload.processing_fee_amount)
