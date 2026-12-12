@@ -2,9 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
 import { parse, wrap, notFound } from '../lib/http.js';
-import { requirePermission } from '../lib/auth.js';
-import { clientIp, newId } from '../lib/util.js';
-import { defaultSocietyId } from '../services/core.js';
+import { requireAnyPermission, requirePermission } from '../lib/auth.js';
+import { clientIp, money, newId, today } from '../lib/util.js';
+import { defaultSocietyId, writeAudit } from '../services/core.js';
 import { openDepositAccount, postDepositTransaction, reverseDepositTransaction } from '../services/deposits.js';
 
 const router = Router();
@@ -299,6 +299,171 @@ router.post(
     );
     const result = await transaction((tx) => reverseDepositTransaction(tx, req.user, data, clientIp(req)));
     res.json(result);
+  }),
+);
+
+/* ------------------------------------------------ FD Interest Rate Management */
+
+router.get(
+  '/fd-rates/list',
+  requireAnyPermission([
+    ['deposits', 'view'],
+    ['ca_audit', 'view'],
+  ]),
+  wrap(async (_req, res) => {
+    const rows = await query(
+      `SELECT r.*, dp.code AS product_code, dp.name AS product_name,
+              u1.full_name AS created_by_name, u2.full_name AS updated_by_name
+         FROM fd_interest_rates r
+         LEFT JOIN deposit_products dp ON dp.id = r.product_id
+         LEFT JOIN users u1 ON u1.id = r.created_by
+         LEFT JOIN users u2 ON u2.id = r.updated_by
+        ORDER BY r.is_active DESC, r.effective_from DESC, r.min_tenure_months ASC`,
+    );
+    res.json(rows);
+  }),
+);
+
+router.post(
+  '/fd-rates/save',
+  requirePermission('deposits', 'create'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        id: z.string().uuid().optional(),
+        product_id: z.string().uuid().optional().or(z.literal('')),
+        min_tenure_months: z.coerce.number().int().min(1).max(360),
+        max_tenure_months: z.coerce.number().int().min(1).max(360),
+        member_category: z.enum(['all', 'general', 'senior_citizen', 'staff']).default('all'),
+        interest_rate: z.coerce.number().min(0).max(30),
+        effective_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        effective_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+        is_active: z.boolean().default(true),
+      }),
+      req.body,
+    );
+    await transaction(async (tx) => {
+      const societyId = await defaultSocietyId(tx);
+      if (data.id) {
+        const prev = await tx.queryOne(`SELECT * FROM fd_interest_rates WHERE id = ? FOR UPDATE`, [data.id]);
+        if (!prev) throw notFound('FD interest rate not found');
+        await tx.execute(
+          `UPDATE fd_interest_rates
+              SET product_id = ?, min_tenure_months = ?, max_tenure_months = ?, member_category = ?,
+                  interest_rate = ?, effective_from = ?, effective_to = ?, is_active = ?, updated_by = ?
+            WHERE id = ?`,
+          [
+            data.product_id || null,
+            data.min_tenure_months,
+            data.max_tenure_months,
+            data.member_category,
+            data.interest_rate,
+            data.effective_from,
+            data.effective_to || null,
+            data.is_active ? 1 : 0,
+            req.user.id,
+            data.id,
+          ],
+        );
+        await writeAudit(tx, req.user, {
+          action: 'update',
+          module: 'deposits',
+          recordId: data.id,
+          description: `Updated FD rate from ${prev.interest_rate}% to ${data.interest_rate}% (${data.min_tenure_months}-${data.max_tenure_months}m)`,
+          oldValue: prev,
+          newValue: data,
+          ip: clientIp(req),
+        });
+      } else {
+        const id = newId();
+        await tx.execute(
+          `INSERT INTO fd_interest_rates
+            (id, society_id, product_id, min_tenure_months, max_tenure_months, member_category, interest_rate, effective_from, effective_to, is_active, created_by, updated_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            societyId,
+            data.product_id || null,
+            data.min_tenure_months,
+            data.max_tenure_months,
+            data.member_category,
+            data.interest_rate,
+            data.effective_from,
+            data.effective_to || null,
+            data.is_active ? 1 : 0,
+            req.user.id,
+            req.user.id,
+          ],
+        );
+        await writeAudit(tx, req.user, {
+          action: 'create',
+          module: 'deposits',
+          recordId: id,
+          description: `Created FD rate ${data.interest_rate}% (${data.min_tenure_months}-${data.max_tenure_months}m, ${data.member_category})`,
+          newValue: data,
+          ip: clientIp(req),
+        });
+      }
+    });
+    res.json({ ok: true });
+  }),
+);
+
+router.post(
+  '/fd-reports',
+  requireAnyPermission([
+    ['deposits', 'view'],
+    ['ca_audit', 'view'],
+    ['reports', 'view'],
+  ]),
+  wrap(async (_req, res) => {
+    const todayStr = today();
+    const [accounts, interestTxns] = await Promise.all([
+      query(
+        `SELECT da.*, m.member_number, m.full_name, dp.code AS product_code, dp.name AS product_name
+           FROM deposit_accounts da
+           JOIN members m ON m.id = da.member_id
+           JOIN deposit_products dp ON dp.id = da.product_id
+          WHERE da.deposit_type = 'fixed'
+          ORDER BY da.maturity_date ASC`,
+      ),
+      query(
+        `SELECT dt.deposit_account_id, COALESCE(SUM(dt.amount), 0) AS interest_paid
+           FROM deposit_transactions dt
+           JOIN deposit_accounts da ON da.id = dt.deposit_account_id
+          WHERE da.deposit_type = 'fixed' AND dt.txn_type = 'interest' AND dt.is_reversed = 0
+          GROUP BY dt.deposit_account_id`,
+      ),
+    ]);
+
+    const paidMap = new Map(interestTxns.map((r) => [r.deposit_account_id, money(r.interest_paid)]));
+    const enriched = accounts.map((a) => {
+      const paid = paidMap.get(a.id) ?? 0;
+      const expectedInterest = money(Math.max(0, Number(a.maturity_amount ?? a.principal_amount) - Number(a.principal_amount ?? 0)));
+      const payable = money(Math.max(0, expectedInterest - paid));
+      return { ...a, interest_paid: paid, interest_payable: payable };
+    });
+
+    const activeFds = enriched.filter((a) => a.status === 'active');
+    const maturedFds = enriched.filter((a) => a.status === 'matured' || (a.status === 'active' && a.maturity_date && a.maturity_date <= todayStr));
+    const upcomingMaturity = activeFds.filter((a) => {
+      if (!a.maturity_date) return false;
+      const diffDays = (new Date(`${a.maturity_date}T00:00:00Z`).getTime() - new Date(`${todayStr}T00:00:00Z`).getTime()) / 86400000;
+      return diffDays >= 0 && diffDays <= 90;
+    });
+
+    res.json({
+      activeFds,
+      maturedFds,
+      upcomingMaturity,
+      accounts: enriched,
+      summary: {
+        totalActivePrincipal: money(activeFds.reduce((s, a) => s + Number(a.balance ?? 0), 0)),
+        totalFdLiability: money(activeFds.reduce((s, a) => s + Number(a.maturity_amount ?? a.balance ?? 0), 0)),
+        totalInterestPayable: money(activeFds.reduce((s, a) => s + a.interest_payable, 0)),
+        totalInterestPaid: money(enriched.reduce((s, a) => s + a.interest_paid, 0)),
+      },
+    });
   }),
 );
 

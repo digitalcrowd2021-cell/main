@@ -34,6 +34,8 @@ export const loanApplicationSchema = z.object({
   requested_amount: z.coerce.number().min(1),
   tenure_months: z.coerce.number().int().min(1).max(360),
   interest_rate: z.coerce.number().min(0).max(60).optional(),
+  repayment_frequency: z.enum(["daily", "weekly", "monthly"]).optional(),
+  interest_period: z.enum(["annual", "monthly", "daily"]).optional(),
   purpose: z.string().optional().or(z.literal("")),
   applied_date: z.string().optional().or(z.literal("")),
   first_due_date: z.string().optional().or(z.literal("")),
@@ -82,6 +84,8 @@ export const decideLoanApplication = createServerFn({ method: "POST" })
         application_id: z.string().uuid(),
         decision: z.enum(["approve", "reject", "review"]),
         approved_amount: z.coerce.number().min(1).optional(),
+        repayment_frequency: z.enum(["daily", "weekly", "monthly"]).optional(),
+        interest_period: z.enum(["annual", "monthly", "daily"]).optional(),
         first_due_date: z.string().optional().or(z.literal("")),
         remarks: z.string().optional().or(z.literal("")),
       })

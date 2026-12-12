@@ -14,12 +14,21 @@ export async function createLoanApplication(tx, actor, payload, ip) {
     throw badRequest(`Requested amount exceeds product maximum of ${product.max_amount}`);
   }
 
+  const frequency = payload.repayment_frequency || product.repayment_frequency || 'monthly';
+  const interestPeriod = payload.interest_period || product.interest_period || 'annual';
+  const processingFee =
+    payload.processing_fee_amount != null
+      ? money(payload.processing_fee_amount)
+      : money((money(payload.requested_amount) * Number(product.processing_fee_rate ?? 0)) / 100);
+  const latePenaltyRate = Number(payload.late_penalty_rate ?? product.late_penalty_rate ?? 0);
+
   const applicationNumber = await nextSeriesNumber(tx, societyId, 'loan_app');
   const applicationId = newId();
   await tx.execute(
     `INSERT INTO loan_applications (id, society_id, member_id, product_id, application_number, requested_amount,
-        tenure_months, interest_rate, interest_method, purpose, status, applied_date, first_due_date, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        tenure_months, interest_rate, interest_method, repayment_frequency, interest_period, repayment_weekday,
+        repayment_day_of_month, processing_fee_amount, late_penalty_rate, purpose, status, applied_date, first_due_date, created_by)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       applicationId,
       societyId,
@@ -30,6 +39,12 @@ export async function createLoanApplication(tx, actor, payload, ip) {
       Number(payload.tenure_months),
       Number(payload.interest_rate ?? product.interest_rate),
       product.interest_method,
+      frequency,
+      interestPeriod,
+      payload.repayment_weekday ?? null,
+      payload.repayment_day_of_month ?? null,
+      processingFee,
+      latePenaltyRate,
       orNull(payload.purpose),
       payload.status || 'submitted',
       payload.applied_date || today(),
@@ -66,9 +81,48 @@ export async function createLoanApplication(tx, actor, payload, ip) {
   return { id: applicationId, application_number: applicationNumber };
 }
 
-/** Build or rebuild repayment schedule based on actual disbursed principal. */
-async function rebuildLoanSchedule(tx, app, principalAmount, firstDueDate) {
+function addDaysIso(isoDate, days) {
+  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getScheduleParams(app, principalAmount) {
   const amount = money(principalAmount);
+  const rate = Number(app.interest_rate);
+  const tenureMonths = Number(app.tenure_months || 1);
+  const frequency = app.repayment_frequency || 'monthly';
+  const interestPeriod = app.interest_period || 'annual';
+
+  const installmentCount =
+    frequency === 'daily'
+      ? Math.max(1, Math.round(tenureMonths * 30))
+      : frequency === 'weekly'
+        ? Math.max(1, Math.round(tenureMonths * 4))
+        : Math.max(1, tenureMonths);
+
+  // Convert configured rate into annual equivalent, then per-installment rate
+  const annualRatePct =
+    interestPeriod === 'daily' ? rate * 365 : interestPeriod === 'monthly' ? rate * 12 : rate;
+  const perPeriodRate =
+    frequency === 'daily'
+      ? annualRatePct / 100 / 365
+      : frequency === 'weekly'
+        ? (annualRatePct / 100 / 365) * 7
+        : annualRatePct / 100 / 12;
+
+  return { amount, tenureMonths, frequency, interestPeriod, annualRatePct, installmentCount, perPeriodRate };
+}
+
+function computeDueDate(firstDue, frequency, indexZeroBased) {
+  if (frequency === 'daily') return addDaysIso(firstDue, indexZeroBased);
+  if (frequency === 'weekly') return addDaysIso(firstDue, indexZeroBased * 7);
+  return addMonths(firstDue, indexZeroBased);
+}
+
+/** Build or rebuild repayment schedule based on actual disbursed principal & frequency. */
+async function rebuildLoanSchedule(tx, app, principalAmount, firstDueDate) {
+  const { amount, frequency, installmentCount, perPeriodRate } = getScheduleParams(app, principalAmount);
   if (amount <= 0) return 0;
 
   const existingPaid = await tx.queryOne(
@@ -76,34 +130,65 @@ async function rebuildLoanSchedule(tx, app, principalAmount, firstDueDate) {
     [app.id],
   );
   if (Number(existingPaid?.total_paid ?? 0) > 0) {
-    // Preserve paid installments; do not overwrite an active repayment history.
     return 0;
   }
 
   await tx.execute('DELETE FROM loan_schedules WHERE application_id = ?', [app.id]);
 
-  const rate = Number(app.interest_rate);
-  const n = Number(app.tenure_months);
-  const firstDue = firstDueDate || app.first_due_date || addMonths(today(), 1);
+  const firstDue = firstDueDate || app.first_due_date || computeDueDate(today(), frequency, 1);
 
   let outstanding = amount;
-  let principal = money(amount / n);
+  let principal = money(amount / installmentCount);
   let interest = 0;
   if (app.interest_method === 'flat') {
-    interest = money(money((amount * rate * n) / 100 / 12) / n);
+    interest = money(money(amount * perPeriodRate * installmentCount) / installmentCount);
   }
 
-  for (let i = 1; i <= n; i += 1) {
-    if (app.interest_method === 'reducing') interest = money((outstanding * rate) / 100 / 12);
-    if (i === n) principal = money(outstanding);
+  for (let i = 1; i <= installmentCount; i += 1) {
+    if (app.interest_method === 'reducing') interest = money(outstanding * perPeriodRate);
+    if (i === installmentCount) principal = money(outstanding);
     outstanding = money(outstanding - principal);
     await tx.execute(
       `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, principal, interest, total_due, outstanding)
        VALUES (?,?,?,?,?,?,?,?)`,
-      [newId(), app.id, i, addMonths(firstDue, i - 1), principal, interest, money(principal + interest), outstanding],
+      [newId(), app.id, i, computeDueDate(firstDue, frequency, i - 1), principal, interest, money(principal + interest), outstanding],
     );
   }
-  return n;
+  return installmentCount;
+}
+
+/** Confirm approved loan terms & interest before disbursement (Module 6). */
+export async function confirmLoanTerms(tx, actor, payload, ip) {
+  const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [payload.application_id]);
+  if (!app) throw notFound('Loan application not found');
+  if (!['approved', 'partially_disbursed', 'disbursed'].includes(app.status)) {
+    throw badRequest('Only approved loans can have their terms confirmed');
+  }
+  if (app.terms_confirmed_at) {
+    return { ok: true, already_confirmed: true, terms_confirmed_at: app.terms_confirmed_at };
+  }
+
+  await tx.execute(
+    `UPDATE loan_applications SET terms_confirmed_at = NOW(6), terms_confirmed_by = ? WHERE id = ?`,
+    [actor.id, app.id],
+  );
+
+  await writeAudit(tx, actor, {
+    action: 'confirm_terms',
+    module: 'loans',
+    recordId: app.id,
+    description: `Confirmed interest & repayment terms for loan ${app.application_number}`,
+    newValue: {
+      approved_amount: app.approved_amount,
+      interest_rate: app.interest_rate,
+      interest_method: app.interest_method,
+      repayment_frequency: app.repayment_frequency,
+      interest_period: app.interest_period,
+    },
+    ip,
+  });
+
+  return { ok: true, terms_confirmed_at: new Date().toISOString() };
 }
 
 /** decide_loan_application(): approve (without activating schedule until disbursed), reject or send back for review. */
@@ -132,12 +217,16 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
   if (decision !== 'approve') throw badRequest(`Unknown decision ${decision}`);
 
   const amount = money(payload.approved_amount ?? app.requested_amount);
-  const firstDue = payload.first_due_date || app.first_due_date || addMonths(today(), 1);
+  const frequency = payload.repayment_frequency || app.repayment_frequency || 'monthly';
+  const interestPeriod = payload.interest_period || app.interest_period || 'annual';
+  const firstDue = payload.first_due_date || app.first_due_date || computeDueDate(today(), frequency, 1);
 
   await tx.execute(
     `UPDATE loan_applications
         SET status = 'approved',
             approved_amount = ?,
+            repayment_frequency = ?,
+            interest_period = ?,
             disbursed_amount = 0,
             remaining_disbursement_amount = ?,
             decided_by = ?,
@@ -145,7 +234,7 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
             decision_remarks = ?,
             first_due_date = ?
       WHERE id = ?`,
-    [amount, amount, actor.id, orNull(payload.remarks), firstDue, app.id],
+    [amount, frequency, interestPeriod, amount, actor.id, orNull(payload.remarks), firstDue, app.id],
   );
 
   await tx.execute('DELETE FROM loan_schedules WHERE application_id = ?', [app.id]);
@@ -165,9 +254,11 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
 /** record_loan_repayment(): FIFO allocation across unpaid schedules + double-entry posting. */
 export async function recordLoanRepayment(tx, actor, payload, ip) {
   const amount = money(payload.amount);
+  const penaltyInput = money(payload.penalty_component ?? 0);
   const mode = payload.payment_mode || 'cash';
   const date = payload.txn_date || today();
   if (!Number.isFinite(amount) || amount <= 0) throw badRequest('Amount must be greater than zero');
+  if (penaltyInput < 0 || penaltyInput > amount) throw badRequest('Invalid penalty component');
 
   const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [payload.application_id]);
   if (!app) throw notFound('Loan application not found');
@@ -175,7 +266,7 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
     throw badRequest('Collections can only be recorded on a disbursed loan');
   }
 
-  let remaining = amount;
+  let remaining = money(amount - penaltyInput);
   let principalTotal = 0;
   let interestTotal = 0;
 
@@ -206,24 +297,25 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
 
   const txnNumber = await nextSeriesNumber(tx, app.society_id, 'loan_repayment');
   const receiptNumber = await nextSeriesNumber(tx, app.society_id, 'receipt');
+  const jLines = [{ code: cashOrBankCode(mode), debit: amount, credit: 0 }];
+  if (principalTotal > 0) jLines.push({ code: '1200', credit: principalTotal, debit: 0, member_id: app.member_id });
+  if (interestTotal > 0) jLines.push({ code: '4000', credit: interestTotal, debit: 0, member_id: app.member_id });
+  if (penaltyInput > 0) jLines.push({ code: '4300', credit: penaltyInput, debit: 0, member_id: app.member_id });
+
   const journalId = await postJournal(tx, actor.id, {
     societyId: app.society_id,
     entryDate: date,
     narration: payload.narration || 'Loan repayment collection',
     module: 'loans',
     referenceId: txnNumber,
-    lines: [
-      { code: cashOrBankCode(mode), debit: amount, credit: 0 },
-      { code: '1200', credit: principalTotal, debit: 0, member_id: app.member_id },
-      { code: '4000', credit: interestTotal, debit: 0, member_id: app.member_id },
-    ],
+    lines: jLines,
   });
 
   const txnId = newId();
   await tx.execute(
     `INSERT INTO loan_repayments (id, society_id, application_id, member_id, schedule_id, receipt_number, txn_number,
-        amount, principal_component, interest_component, payment_mode, txn_date, narration, journal_entry_id, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        amount, principal_component, interest_component, penalty_component, payment_mode, txn_date, narration, journal_entry_id, created_by)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       txnId,
       app.society_id,
@@ -235,6 +327,7 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
       amount,
       principalTotal,
       interestTotal,
+      penaltyInput,
       mode,
       date,
       orNull(payload.narration),

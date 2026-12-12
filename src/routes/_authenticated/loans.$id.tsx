@@ -26,6 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { EditDateButton } from "@/components/edit-date-dialog";
 import { downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
+import { loanProfitApi } from "@/lib/ca-audit.functions";
 import { useSession } from "@/hooks/use-session";
 
 export const Route = createFileRoute("/_authenticated/loans/$id")({
@@ -216,6 +217,10 @@ function LoanDetail() {
     pending_disbursement_amount?: number;
     interest_rate: number;
     interest_method: string;
+    repayment_frequency?: string;
+    interest_period?: string;
+    processing_fee_amount?: number;
+    terms_confirmed_at?: string | null;
     tenure_months: number;
     applied_date: string;
     first_due_date: string | null;
@@ -447,8 +452,23 @@ function LoanDetail() {
                 label="Remaining disbursement"
                 value={app.approved_amount != null ? formatCurrency(remainingDisbursement) : "—"}
               />
-              <Field label="Interest" value={`${app.interest_rate}% p.a. (${app.interest_method})`} />
-              <Field label="Tenure" value={`${app.tenure_months} months`} />
+              <Field label="Interest" value={`${app.interest_rate}% (${app.interest_period ?? "annual"}, ${app.interest_method})`} />
+              <Field label="Tenure & Frequency" value={`${app.tenure_months} months · ${(app.repayment_frequency ?? "monthly").toUpperCase()}`} />
+              {app.status === "approved" && !app.terms_confirmed_at && can("loans", "approve") && (
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
+                  <span>Review interest rate, frequency & schedule, then confirm loan terms before disbursement.</span>
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      await loanProfitApi.confirmTerms(app.id);
+                      toast.success("Loan terms confirmed");
+                      await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
+                    }}
+                  >
+                    <Check className="mr-1.5 size-3.5" /> Confirm Terms
+                  </Button>
+                </div>
+              )}
               <Field label="Applied on" value={formatDate(app.applied_date)} />
               <Field label="First due" value={app.first_due_date ? formatDate(app.first_due_date) : "—"} />
               <Field label="Purpose" value={app.purpose || "—"} className="sm:col-span-2" />

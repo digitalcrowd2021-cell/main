@@ -71,6 +71,8 @@ function NewLoanPage() {
   const [amount, setAmount] = useState("50000");
   const [tenure, setTenure] = useState("24");
   const [rate, setRate] = useState("");
+  const [repaymentFrequency, setRepaymentFrequency] = useState<"daily" | "weekly" | "monthly">("monthly");
+  const [interestPeriod, setInterestPeriod] = useState<"annual" | "monthly" | "daily">("annual");
   const [purpose, setPurpose] = useState("");
   const [appliedDate, setAppliedDate] = useState(new Date().toISOString().slice(0, 10));
   const [firstDue, setFirstDue] = useState("");
@@ -89,6 +91,8 @@ function NewLoanPage() {
           requested_amount: Number(amount),
           tenure_months: Number(tenure),
           interest_rate: effectiveRate,
+          repayment_frequency: repaymentFrequency,
+          interest_period: interestPeriod,
           purpose,
           applied_date: appliedDate,
           first_due_date: firstDue,
@@ -185,6 +189,30 @@ function NewLoanPage() {
                     value={rate}
                     onChange={(e) => setRate(e.target.value)}
                   />
+                </div>
+                <div>
+                  <Label className="mb-1.5 block">Repayment frequency</Label>
+                  <select
+                    className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                    value={repaymentFrequency}
+                    onChange={(e) => setRepaymentFrequency(e.target.value as "daily" | "weekly" | "monthly")}
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="daily">Daily</option>
+                  </select>
+                </div>
+                <div>
+                  <Label className="mb-1.5 block">Interest period</Label>
+                  <select
+                    className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                    value={interestPeriod}
+                    onChange={(e) => setInterestPeriod(e.target.value as "annual" | "monthly" | "daily")}
+                  >
+                    <option value="annual">Annual (% p.a.)</option>
+                    <option value="monthly">Monthly (% p.m.)</option>
+                    <option value="daily">Daily (% per day)</option>
+                  </select>
                 </div>
                 <div>
                   <Label className="mb-1.5 block">Applied on</Label>

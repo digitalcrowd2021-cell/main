@@ -118,6 +118,16 @@ export async function writeAudit(tx, actor, entry) {
  * `lines` = [{ code, debit, credit, member_id?, narration? }]
  */
 export async function postJournal(tx, actorId, { societyId, entryDate, narration, module, referenceId, lines }) {
+  const lockRow = await tx.queryOne(
+    `SELECT lock_until_date, reason FROM financial_period_locks
+      WHERE society_id = ? AND is_active = 1 AND lock_until_date >= ?
+      ORDER BY lock_until_date DESC LIMIT 1`,
+    [societyId, entryDate],
+  ).catch(() => null);
+  if (lockRow) {
+    throw badRequest(`Financial period locked through ${lockRow.lock_until_date}${lockRow.reason ? ` (${lockRow.reason})` : ''}`);
+  }
+
   let debit = 0;
   let credit = 0;
   for (const line of lines) {

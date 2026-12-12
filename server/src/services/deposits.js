@@ -28,7 +28,21 @@ export async function openDepositAccount(tx, actor, payload, ip) {
   let maturityDate = null;
   let maturityAmount = null;
   let seriesKey;
-  const rate = Number(product.interest_rate);
+  let rate = Number(product.interest_rate);
+  if (product.product_type === 'fixed') {
+    const category = payload.member_category || 'all';
+    const rateRow = await tx.queryOne(
+      `SELECT interest_rate FROM fd_interest_rates
+        WHERE society_id = ? AND is_active = 1
+          AND (product_id IS NULL OR product_id = ?)
+          AND min_tenure_months <= ? AND max_tenure_months >= ?
+          AND member_category IN (?, 'all')
+          AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+        ORDER BY (member_category = ?) DESC, effective_from DESC LIMIT 1`,
+      [societyId, product.id, tenure, tenure, category, opened, opened, category],
+    ).catch(() => null);
+    if (rateRow) rate = Number(rateRow.interest_rate);
+  }
 
   if (product.product_type === 'fixed') {
     if (amount < Number(product.min_amount)) throw badRequest(`Amount is below product minimum of ${product.min_amount}`);

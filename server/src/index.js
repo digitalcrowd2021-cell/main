@@ -32,6 +32,8 @@ import memberTransferRoutes from './routes/member-transfer.routes.js';
 import adminTransfersRoutes from './routes/admin-transfers.routes.js';
 import notificationsRoutes from './routes/notifications.routes.js';
 import complianceRoutes, { memberConsentRouter } from './routes/compliance.routes.js';
+import caAuditRoutes from './routes/ca-audit.routes.js';
+import savingsReportsRoutes from './routes/savings-reports.routes.js';
 // import maintenanceRoutes from './routes/maintenance.routes.js';
 import { migrateExpenses } from './services/migrate-expenses.js';
 // import { migrateMaintenance } from './services/migrate-maintenance.js';
@@ -39,6 +41,7 @@ import { migrateLoanDisbursements } from './services/migrate-loan-disbursements.
 import { migrateMembershipFees } from './services/migrate-membership-fees.js';
 import { migrateFundTransfers } from './services/migrate-fund-transfers.js';
 import { migrateProductionModules } from './services/migrate-production-modules.js';
+import { migrateCaUpgrade } from './services/migrate-ca-upgrade.js';
 import { startNotificationWorker } from './services/notifications.js';
 import { initializeBackupScheduler } from './services/backup.service.js';
 
@@ -117,6 +120,8 @@ app.use('/api/memberships', membershipsFeeAliasRouter);
 app.use('/api/admin', adminTransfersRoutes);
 app.use('/api/admin/notifications', notificationsRoutes);
 app.use('/api/admin/compliance', complianceRoutes);
+app.use('/api/ca-audit', caAuditRoutes);
+app.use('/api/savings-reports', savingsReportsRoutes);
 
 app.use((_req, res) => res.status(404).json({ error: 'Endpoint not found' }));
 app.use(errorHandler);
@@ -130,6 +135,7 @@ async function start() {
     try { await migrateMembershipFees(); } catch (e) { console.error('[migrate] membership fees error:', e.message); }
     try { await migrateFundTransfers(); } catch (e) { console.error('[migrate] fund transfers error:', e.message); }
     try { await migrateProductionModules(); } catch (e) { console.error('[migrate] production modules error:', e.message); }
+    try { await migrateCaUpgrade(); } catch (e) { console.error('[migrate] ca upgrade error:', e.message); }
     try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {

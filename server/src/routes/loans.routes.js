@@ -6,6 +6,7 @@ import { requirePermission, requireAnyPermission } from '../lib/auth.js';
 import { clientIp, money, newId } from '../lib/util.js';
 import { defaultSocietyId } from '../services/core.js';
 import {
+  confirmLoanTerms,
   createLoanApplication,
   decideLoanApplication,
   disburseLoan,
@@ -20,6 +21,10 @@ const loanProductSchema = z.object({
   name: z.string().min(2, 'Name is required'),
   interest_method: z.enum(['flat', 'reducing']),
   interest_rate: z.coerce.number().min(0).max(60),
+  repayment_frequency: z.enum(['daily', 'weekly', 'monthly']).default('monthly'),
+  interest_period: z.enum(['annual', 'monthly', 'daily']).default('annual'),
+  processing_fee_rate: z.coerce.number().min(0).max(20).default(0),
+  late_penalty_rate: z.coerce.number().min(0).max(50).default(0),
   max_amount: z.coerce.number().min(0).optional(),
   max_tenure_months: z.coerce.number().int().min(1).max(360).optional(),
   is_active: z.boolean().default(true),
@@ -47,6 +52,12 @@ const loanApplicationSchema = z.object({
   requested_amount: z.coerce.number().min(1),
   tenure_months: z.coerce.number().int().min(1).max(360),
   interest_rate: z.coerce.number().min(0).max(60).optional(),
+  repayment_frequency: z.enum(['daily', 'weekly', 'monthly']).optional(),
+  interest_period: z.enum(['annual', 'monthly', 'daily']).optional(),
+  repayment_weekday: z.coerce.number().int().min(0).max(6).optional(),
+  repayment_day_of_month: z.coerce.number().int().min(1).max(28).optional(),
+  processing_fee_amount: z.coerce.number().min(0).optional(),
+  late_penalty_rate: z.coerce.number().min(0).max(50).optional(),
   purpose: z.string().optional().or(z.literal('')),
   applied_date: z.string().optional().or(z.literal('')),
   first_due_date: z.string().optional().or(z.literal('')),
@@ -75,18 +86,25 @@ router.post(
       if (!existing) throw notFound('Loan product not found');
       const v = data.values;
       await execute(
-        `UPDATE loan_products SET code=?, name=?, interest_method=?, interest_rate=?, max_amount=?,
-            max_tenure_months=?, is_active=? WHERE id = ?`,
-        [v.code, v.name, v.interest_method, v.interest_rate, v.max_amount ?? null, v.max_tenure_months ?? null, v.is_active ? 1 : 0, data.id],
+        `UPDATE loan_products SET code=?, name=?, interest_method=?, interest_rate=?, repayment_frequency=?, interest_period=?,
+            processing_fee_rate=?, late_penalty_rate=?, max_amount=?, max_tenure_months=?, is_active=? WHERE id = ?`,
+        [
+          v.code, v.name, v.interest_method, v.interest_rate, v.repayment_frequency, v.interest_period,
+          v.processing_fee_rate, v.late_penalty_rate, v.max_amount ?? null, v.max_tenure_months ?? null, v.is_active ? 1 : 0, data.id,
+        ],
       );
       return res.json({ ok: true });
     }
     const societyId = await defaultSocietyId({ queryOne });
     const v = data.values;
     await execute(
-      `INSERT INTO loan_products (id, society_id, code, name, interest_method, interest_rate, max_amount, max_tenure_months, is_active)
-        VALUES (?,?,?,?,?,?,?,?,?)`,
-      [newId(), societyId, v.code, v.name, v.interest_method, v.interest_rate, v.max_amount ?? null, v.max_tenure_months ?? null, v.is_active ? 1 : 0],
+      `INSERT INTO loan_products (id, society_id, code, name, interest_method, interest_rate, repayment_frequency, interest_period,
+          processing_fee_rate, late_penalty_rate, max_amount, max_tenure_months, is_active)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        newId(), societyId, v.code, v.name, v.interest_method, v.interest_rate, v.repayment_frequency, v.interest_period,
+        v.processing_fee_rate, v.late_penalty_rate, v.max_amount ?? null, v.max_tenure_months ?? null, v.is_active ? 1 : 0,
+      ],
     );
     res.json({ ok: true });
   }),
@@ -261,12 +279,24 @@ router.post(
         application_id: z.string().uuid(),
         decision: z.enum(['approve', 'reject', 'review']),
         approved_amount: z.coerce.number().min(1).optional(),
+        repayment_frequency: z.enum(['daily', 'weekly', 'monthly']).optional(),
+        interest_period: z.enum(['annual', 'monthly', 'daily']).optional(),
         first_due_date: z.string().optional().or(z.literal('')),
         remarks: z.string().optional().or(z.literal('')),
       }),
       req.body,
     );
     const result = await transaction((tx) => decideLoanApplication(tx, req.user, data, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+router.post(
+  '/applications/confirm-terms',
+  requirePermission('loans', 'approve'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ application_id: z.string().uuid() }), req.body);
+    const result = await transaction((tx) => confirmLoanTerms(tx, req.user, data, clientIp(req)));
     res.json(result);
   }),
 );
@@ -329,6 +359,7 @@ router.post(
       z.object({
         application_id: z.string().uuid(),
         amount: z.coerce.number().min(0.01),
+        penalty_component: z.coerce.number().min(0).default(0),
         payment_mode: z.enum(['cash', 'bank', 'transfer', 'adjustment']).default('cash'),
         txn_date: z.string().optional().or(z.literal('')),
         narration: z.string().optional().or(z.literal('')),
@@ -379,6 +410,110 @@ router.post(
     const data = parse(z.object({ id: z.string().uuid(), is_received: z.boolean() }), req.body);
     await execute('UPDATE loan_documents SET is_received = ? WHERE id = ?', [data.is_received ? 1 : 0, data.id]);
     res.json({ ok: true });
+  }),
+);
+
+router.post(
+  '/reports/profit',
+  requireAnyPermission([
+    ['loans', 'view'],
+    ['reports', 'view'],
+    ['ca_audit', 'view'],
+  ]),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ from: z.string().optional(), to: z.string().optional() }), req.body ?? {});
+    const from = data.from || '2000-01-01';
+    const to = data.to || '2099-12-31';
+
+    const [apps, repays, scheds] = await Promise.all([
+      query(
+        `SELECT la.id, la.application_number, la.status, la.approved_amount, la.disbursed_amount, la.processing_fee_amount,
+                m.member_number, m.full_name, lp.code AS product_code, lp.name AS product_name
+           FROM loan_applications la
+           JOIN members m ON m.id = la.member_id
+           JOIN loan_products lp ON lp.id = la.product_id
+          ORDER BY la.created_at DESC`,
+      ),
+      query(
+        `SELECT application_id,
+                COALESCE(SUM(principal_component), 0) AS principal_recovered,
+                COALESCE(SUM(interest_component), 0) AS interest_collected,
+                COALESCE(SUM(penalty_component), 0) AS penalty_collected
+           FROM loan_repayments
+          WHERE is_reversed = 0 AND txn_date >= ? AND txn_date <= ?
+          GROUP BY application_id`,
+        [from, to],
+      ),
+      query(
+        `SELECT application_id,
+                COALESCE(SUM(interest), 0) AS total_interest_scheduled
+           FROM loan_schedules
+          GROUP BY application_id`,
+      ),
+    ]);
+
+    const repMap = new Map(repays.map((r) => [r.application_id, r]));
+    const schMap = new Map(scheds.map((s) => [s.application_id, s]));
+
+    let totalDisbursed = 0;
+    let totalPrincipalRecovered = 0;
+    let totalInterestCollected = 0;
+    let totalPenaltyCollected = 0;
+    let totalProcessingFees = 0;
+    let totalInterestScheduled = 0;
+
+    const loanRows = apps.map((a) => {
+      const r = repMap.get(a.id);
+      const s = schMap.get(a.id);
+      const disb = money(a.disbursed_amount ?? 0);
+      const prinRec = money(r?.principal_recovered ?? 0);
+      const intCol = money(r?.interest_collected ?? 0);
+      const penCol = money(r?.penalty_collected ?? 0);
+      const procFee = money(a.processing_fee_amount ?? 0);
+      const intSch = money(s?.total_interest_scheduled ?? 0);
+      const outPrin = money(Math.max(0, disb - prinRec));
+      const intRec = money(Math.max(0, intSch - intCol));
+      totalDisbursed = money(totalDisbursed + disb);
+      totalPrincipalRecovered = money(totalPrincipalRecovered + prinRec);
+      totalInterestCollected = money(totalInterestCollected + intCol);
+      totalPenaltyCollected = money(totalPenaltyCollected + penCol);
+      totalProcessingFees = money(totalProcessingFees + procFee);
+      totalInterestScheduled = money(totalInterestScheduled + intSch);
+      return {
+        application_id: a.id,
+        application_number: a.application_number,
+        member_number: a.member_number,
+        member_name: a.full_name,
+        product_code: a.product_code,
+        product_name: a.product_name,
+        status: a.status,
+        disbursed: disb,
+        principal_recovered: prinRec,
+        outstanding_principal: outPrin,
+        interest_collected: intCol,
+        interest_receivable: intRec,
+        penalty_collected: penCol,
+        processing_fee: procFee,
+        realized_income: money(intCol + penCol + procFee),
+      };
+    });
+
+    res.json({
+      from,
+      to,
+      summary: {
+        totalPrincipalDisbursed: totalDisbursed,
+        totalPrincipalRecovered,
+        outstandingPrincipal: money(Math.max(0, totalDisbursed - totalPrincipalRecovered)),
+        totalInterestEarned: totalInterestScheduled,
+        totalInterestCollected,
+        interestReceivable: money(Math.max(0, totalInterestScheduled - totalInterestCollected)),
+        processingFeeIncome: totalProcessingFees,
+        penaltyIncome: totalPenaltyCollected,
+        netRealizedLoanIncome: money(totalInterestCollected + totalPenaltyCollected + totalProcessingFees),
+      },
+      loans: loanRows,
+    });
   }),
 );
 

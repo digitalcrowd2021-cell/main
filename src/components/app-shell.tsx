@@ -113,6 +113,7 @@ const NAV: NavGroup[] = [
     label: "Reports",
     icon: FileBarChart,
     items: [
+      { label: "CA & Auditor Portal", to: "/ca-audit", permission: ["ca_audit", "view"] },
       { label: "Member Reports", to: "/members", permission: ["reports", "view"] },
       { label: "Deposit Reports", to: "/reports/deposits", permission: ["reports", "view"] },
       { label: "Loan Reports", to: "/reports/loans", permission: ["reports", "view"] },
