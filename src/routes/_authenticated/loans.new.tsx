@@ -72,7 +72,7 @@ function NewLoanPage() {
   const [tenure, setTenure] = useState("24");
   const [rate, setRate] = useState("");
   const [repaymentFrequency, setRepaymentFrequency] = useState<"daily" | "weekly" | "monthly">("monthly");
-  const [interestPeriod, setInterestPeriod] = useState<"annual" | "monthly">("annual");
+  const interestPeriod = "annual" as const;
   const [purpose, setPurpose] = useState("");
   const [appliedDate, setAppliedDate] = useState(new Date().toISOString().slice(0, 10));
   const [firstDue, setFirstDue] = useState("");
@@ -204,14 +204,7 @@ function NewLoanPage() {
                 </div>
                 <div>
                   <Label className="mb-1.5 block">Interest basis</Label>
-                  <select
-                    className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                    value={interestPeriod}
-                    onChange={(e) => setInterestPeriod(e.target.value as "annual" | "monthly")}
-                  >
-                    <option value="annual">Annual (% p.a.)</option>
-                    <option value="monthly">Monthly (% p.m.)</option>
-                  </select>
+                  <Input value="Annual (% p.a.)" readOnly className="bg-muted/40" />
                 </div>
                 <div>
                   <Label className="mb-1.5 block">Applied on</Label>

@@ -16,7 +16,7 @@ export async function createLoanApplication(tx, actor, payload, ip) {
   }
 
   const frequency = payload.repayment_frequency || product.repayment_frequency || 'monthly';
-  const interestPeriod = payload.interest_period === 'monthly' ? 'monthly' : 'annual';
+  const interestPeriod = 'annual';
   const processingFee =
     payload.processing_fee_amount != null
       ? money(payload.processing_fee_amount)
@@ -146,11 +146,14 @@ async function rebuildLoanSchedule(tx, app, principalAmount, startDate, firstDue
 
   await tx.execute('DELETE FROM loan_schedules WHERE application_id = ?', [app.id]);
 
+  const rawPeriod = app.interest_period || 'annual';
+  const safePeriod = rawPeriod === 'monthly' && Number(app.interest_rate) * 12 <= 60 ? 'monthly' : 'annual';
+
   const sched = buildScheduleRows({
     principalAmount: amount,
     annualRate: Number(app.interest_rate),
     interestMethod: app.interest_method || 'reducing',
-    interestPeriod: app.interest_period || 'annual',
+    interestPeriod: safePeriod,
     dayCountConvention: app.day_count_convention || 'actual_365',
     tenureMonths: Number(app.tenure_months || 1),
     frequency: app.repayment_frequency || 'monthly',
