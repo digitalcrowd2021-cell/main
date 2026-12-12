@@ -754,33 +754,49 @@ export async function resolveLoanDisbursement(tx, actor, payload, ip) {
 
     const mode = disb.payment_mode === 'bank' ? 'bank' : 'cash';
     const code = cashOrBankCode(mode);
+    const upfrontInt = money(disb.upfront_interest_amount ?? 0);
+    const netDisbursed = upfrontInt > 0 ? money(disb.net_disbursement_amount ?? (amount - upfrontInt)) : amount;
+    const destCode = disb.interest_destination_code === '4000' ? '4000' : '2410';
 
     const balanceRow = await tx.queryOne(
       `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
          FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
          JOIN account_heads ah ON ah.id = jl.account_id
-        WHERE ah.society_id = ? AND ah.code = ?`,
+        WHERE ah.society_id = ? AND ah.code = ?
+          AND je.is_reversal = 0
+          AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)`,
       [disb.society_id, code],
     );
     const available = money(balanceRow?.balance ?? 0);
-    if (available < amount && !payload.override_balance) {
+    if (available < netDisbursed && !payload.override_balance) {
       throw badRequest(
-        `Insufficient ${mode} balance for disbursement. Available ${available.toFixed(2)}, required ${amount.toFixed(2)}.`,
+        `Insufficient ${mode} balance for disbursement. Available ${available.toFixed(2)}, required ${netDisbursed.toFixed(2)}.`,
       );
     }
 
     let journalId = disb.journal_entry_id;
     if (!journalId) {
+      const lines = [
+        { code: '1200', debit: amount, credit: 0, member_id: disb.member_id, narration: `Gross Loan Receivable (${app.application_number} / ${disb.disbursement_number})` },
+        { code, credit: netDisbursed, debit: 0, narration: `${mode === 'bank' ? 'Bank' : 'Cash'} net payout (${disb.disbursement_number})` },
+      ];
+      if (upfrontInt > 0) {
+        lines.push({
+          code: destCode,
+          credit: upfrontInt,
+          debit: 0,
+          member_id: disb.member_id,
+          narration: `Upfront interest withheld (${disb.upfront_interest_ref || disb.disbursement_number}, ${disb.interest_period_days ?? 30}d @ ${app.interest_rate}% p.a.)`,
+        });
+      }
       journalId = await postJournal(tx, actor.id, {
         societyId: disb.society_id,
         entryDate: date,
         narration: payload.remarks || disb.remarks || `Loan disbursement ${app.application_number}`,
         module: 'loans',
         referenceId: disb.disbursement_number,
-        lines: [
-          { code: '1200', debit: amount, credit: 0, member_id: disb.member_id },
-          { code, credit: amount, debit: 0 },
-        ],
+        lines,
       });
     }
 

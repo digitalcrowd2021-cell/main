@@ -588,14 +588,15 @@ ${header(society, "Loan Disbursement Receipt", `Voucher ${disbursement.disbursem
   <div class="field"><b>Payment Mode</b><span style="text-transform:capitalize">${esc(disbursement.payment_mode)}</span></div>
   <div class="field"><b>Disbursement Status</b><span style="text-transform:capitalize">${esc(disbursement.status)}</span></div>
   <div class="field"><b>Reference / UTR</b><span>${esc(disbursement.reference_no || "—")}</span></div>
-  ${upfrontInt > 0 ? `<div class="field"><b>Upfront Interest Ref</b><span>${esc(disbursement.upfront_interest_ref || "—")} (${disbursement.interest_period_days ?? 30} days)</span></div>` : ""}
+  ${upfrontInt > 0 ? `<div class="field"><b>Interest Period</b><span>${disbursement.interest_period_days ?? 30} days</span></div>` : ""}
+  ${upfrontInt > 0 ? `<div class="field"><b>Upfront Interest Ref</b><span>${esc(disbursement.upfront_interest_ref || "—")}</span></div>` : ""}
   <div class="field" style="grid-column:span 2"><b>Remarks</b><span>${esc(disbursement.remarks || "—")}</span></div>
 </div>
 <div class="cards" style="margin-top:14px;">
-  <div class="card"><span>Approved Loan</span><strong>${esc(formatCurrency(approvedAmt))}</strong></div>
+  <div class="card"><span>Approved Loan Amount</span><strong>${esc(formatCurrency(approvedAmt))}</strong></div>
   <div class="card"><span>Gross Disbursed</span><strong>${esc(formatCurrency(grossAmt))}</strong></div>
-  ${upfrontInt > 0 ? `<div class="card"><span>Upfront Interest Withheld</span><strong>${esc(formatCurrency(upfrontInt))}</strong></div>` : ""}
-  <div class="card" style="border-left:4px solid #059669;"><span>Net Amount Paid</span><strong>${esc(formatCurrency(netPaid))}</strong></div>
+  ${upfrontInt > 0 ? `<div class="card"><span>Interest Deducted</span><strong>${esc(formatCurrency(upfrontInt))}</strong></div>` : ""}
+  <div class="card" style="border-left:4px solid #059669;"><span>Net Amount Disbursed</span><strong>${esc(formatCurrency(netPaid))}</strong></div>
   <div class="card"><span>Total Disbursed to Date</span><strong>${esc(formatCurrency(disbursedTotal))}</strong></div>
   <div class="card"><span>Remaining Disbursement</span><strong>${esc(formatCurrency(remainingAmt))}</strong></div>
 </div>

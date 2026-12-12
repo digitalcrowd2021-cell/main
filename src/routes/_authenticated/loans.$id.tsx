@@ -355,6 +355,104 @@ function LoanDetail() {
     }
   };
 
+  const upfrontInterestPanel = (
+    <div className="space-y-3 rounded-md border border-primary/20 bg-primary/5 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <Label className="text-xs font-semibold uppercase tracking-wide">Upfront Interest Deduction</Label>
+          <p className="text-[11px] text-muted-foreground">Deduct interest upfront</p>
+        </div>
+        <Switch checked={upfrontEnabled} onCheckedChange={setUpfrontEnabled} aria-label="Deduct interest upfront" />
+      </div>
+      {upfrontEnabled && (
+        <div className="space-y-2.5 text-xs">
+          <div className="grid grid-cols-2 gap-2 rounded border bg-background/80 p-2 text-[11px]">
+            <div>
+              <span className="text-muted-foreground">Approved Principal:</span>{" "}
+              <strong className="tabular-nums">{formatCurrency(app.approved_amount ?? 0)}</strong>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Interest Rate:</span>{" "}
+              <strong>{app.interest_rate}% p.a.</strong>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Interest Basis:</span>{" "}
+              <strong>Annual (% p.a.)</strong>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Calc. Method:</span>{" "}
+              <strong>{app.interest_method === "reducing_balance" ? "Reducing Balance" : "Flat"}</strong>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <Label className="mb-1 block text-[11px]">Interest Period (Days)</Label>
+              <Input type="number" min={1} value={upfrontDays} onChange={(e) => setUpfrontDays(e.target.value)} />
+            </div>
+            <div>
+              <Label className="mb-1 block text-[11px]">Day-Count Convention</Label>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+                value={upfrontDayCount}
+                onChange={(e) => setUpfrontDayCount(e.target.value as "actual_365" | "actual_360")}
+              >
+                <option value="actual_365">Actual/365</option>
+                <option value="actual_360">Actual/360</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <Label className="mb-1 block text-[11px]">Interest Destination</Label>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+                value={upfrontDestCode}
+                onChange={(e) => setUpfrontDestCode(e.target.value as "2410" | "4000")}
+              >
+                <option value="2410">2410 · Unearned Interest (Liability)</option>
+                <option value="4000">4000 · Loan Interest Income</option>
+              </select>
+            </div>
+            <div>
+              <Label className="mb-1 block text-[11px]">Repayment Treatment</Label>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+                value={upfrontPolicy}
+                onChange={(e) => setUpfrontPolicy(e.target.value as "periodic" | "upfront_only" | "upfront_and_periodic")}
+              >
+                <option value="upfront_only">Interest Deducted Upfront Only</option>
+                <option value="upfront_and_periodic">Upfront + Remaining Periodic</option>
+                <option value="periodic">Periodic Only</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2 rounded border bg-background p-2">
+            <div>
+              <span className="text-muted-foreground">Gross Loan</span>
+              <p className="font-semibold tabular-nums">{formatCurrency(grossDisburseAmt)}</p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Upfront Int. ({app.interest_rate}%)</span>
+              <p className="font-semibold text-destructive tabular-nums">-{formatCurrency(computedUpfrontInterest)}</p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Net Disbursement</span>
+              <p className="font-semibold text-success tabular-nums">{formatCurrency(computedNetDisbursement)}</p>
+            </div>
+          </div>
+          <AmountInWords value={computedNetDisbursement} />
+          <p className="rounded border border-primary/20 bg-background/80 px-2 py-1.5 text-[11px] text-muted-foreground">
+            {upfrontPolicy === "upfront_only"
+              ? `Repayment obligation: Member repays full sanctioned principal (${formatCurrency(grossDisburseAmt)}) with ₹0.00 installment interest (interest deducted upfront).`
+              : upfrontPolicy === "upfront_and_periodic"
+                ? `Repayment obligation: Member repays full sanctioned principal (${formatCurrency(grossDisburseAmt)}) plus periodic schedule interest.`
+                : "Repayment obligation: Standard periodic interest schedule applies."}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <>
       <PageHeader
@@ -812,7 +910,9 @@ function LoanDetail() {
                     value={disburseAmount}
                     onChange={(e) => setDisburseAmount(e.target.value)}
                   />
+                  <AmountInWords value={grossDisburseAmt} />
                 </div>
+                {upfrontInterestPanel}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <Label className="mb-1.5 block">Mode</Label>
@@ -871,7 +971,7 @@ function LoanDetail() {
                   />
                 </div>
                 <Button className="w-full" disabled={disbursing} onClick={submitDisbursement}>
-                  {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse now" : `Record as ${disburseStatus}`}
+                  {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse Now" : `Record as ${disburseStatus}`}
                 </Button>
               </CardContent>
             </Card>
@@ -961,7 +1061,7 @@ function LoanDetail() {
       </div>
 
       <Dialog open={disburseModalOpen} onOpenChange={setDisburseModalOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Disburse Loan — {app.application_number}</DialogTitle>
           </DialogHeader>
@@ -992,73 +1092,7 @@ function LoanDetail() {
               />
               <AmountInWords value={grossDisburseAmt} />
             </div>
-            <div className="space-y-3 rounded-md border border-primary/20 bg-primary/5 p-3">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-semibold uppercase tracking-wide">Upfront Interest Deduction</Label>
-                <Switch checked={upfrontEnabled} onCheckedChange={setUpfrontEnabled} />
-              </div>
-              {upfrontEnabled && (
-                <div className="space-y-2.5 text-xs">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <Label className="mb-1 block text-[11px]">Interest Period (Days)</Label>
-                      <Input type="number" min={1} value={upfrontDays} onChange={(e) => setUpfrontDays(e.target.value)} />
-                    </div>
-                    <div>
-                      <Label className="mb-1 block text-[11px]">Day-Count Convention</Label>
-                      <select
-                        className="h-9 w-full rounded-md border bg-background px-2 text-xs"
-                        value={upfrontDayCount}
-                        onChange={(e) => setUpfrontDayCount(e.target.value as "actual_365" | "actual_360")}
-                      >
-                        <option value="actual_365">Actual/365</option>
-                        <option value="actual_360">Actual/360</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <Label className="mb-1 block text-[11px]">Interest Destination</Label>
-                      <select
-                        className="h-9 w-full rounded-md border bg-background px-2 text-xs"
-                        value={upfrontDestCode}
-                        onChange={(e) => setUpfrontDestCode(e.target.value as "2410" | "4000")}
-                      >
-                        <option value="2410">2410 · Unearned Interest (Liability)</option>
-                        <option value="4000">4000 · Loan Interest Income</option>
-                      </select>
-                    </div>
-                    <div>
-                      <Label className="mb-1 block text-[11px]">Repayment Treatment</Label>
-                      <select
-                        className="h-9 w-full rounded-md border bg-background px-2 text-xs"
-                        value={upfrontPolicy}
-                        onChange={(e) => setUpfrontPolicy(e.target.value as "periodic" | "upfront_only" | "upfront_and_periodic")}
-                      >
-                        <option value="upfront_only">Interest Deducted Upfront Only</option>
-                        <option value="upfront_and_periodic">Upfront + Remaining Periodic</option>
-                        <option value="periodic">Periodic Only</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 rounded border bg-background p-2">
-                    <div>
-                      <span className="text-muted-foreground">Gross</span>
-                      <p className="font-semibold tabular-nums">{formatCurrency(grossDisburseAmt)}</p>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Upfront Int. ({app.interest_rate}%)</span>
-                      <p className="font-semibold text-destructive tabular-nums">-{formatCurrency(computedUpfrontInterest)}</p>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Net Paid</span>
-                      <p className="font-semibold text-success tabular-nums">{formatCurrency(computedNetDisbursement)}</p>
-                    </div>
-                  </div>
-                  <AmountInWords value={computedNetDisbursement} />
-                </div>
-              )}
-            </div>
+            {upfrontInterestPanel}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label className="mb-1.5 block">Payment Method</Label>
@@ -1122,7 +1156,7 @@ function LoanDetail() {
               Cancel
             </Button>
             <Button onClick={submitDisbursement} disabled={disbursing}>
-              {disbursing ? "Processing…" : disburseStatus === "completed" ? "Confirm Disbursement" : `Record as ${disburseStatus}`}
+              {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse Now" : `Record as ${disburseStatus}`}
             </Button>
           </DialogFooter>
         </DialogContent>
