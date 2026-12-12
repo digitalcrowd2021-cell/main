@@ -1,4 +1,9 @@
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import {
+  LETTERHEAD_BASE_CSS,
+  buildLetterheadHeader,
+  type LetterheadSociety,
+} from "@/lib/letterhead";
 
 function esc(value: unknown): string {
   return String(value ?? "").replace(/[&<>"]/g, (c) =>
@@ -6,41 +11,7 @@ function esc(value: unknown): string {
   );
 }
 
-const BASE_CSS = `
-  @page { size: A4; margin: 12mm; }
-  * { box-sizing: border-box; }
-  body { font-family: ui-sans-serif, system-ui, sans-serif; color:#1c2333; font-size:11px; margin:0; }
-  .society { font-size:17px; font-weight:700; letter-spacing:.01em; }
-  .sub { color:#5b6479; font-size:10px; }
-  .doc-title { font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; color:#2c3a63; }
-  header { border-bottom:2px solid #2c3a63; padding-bottom:8px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:flex-end; gap:16px; }
-  table { width:100%; border-collapse:collapse; margin-top:8px; }
-  th { background:#eef1f7; text-align:left; font-size:9.5px; text-transform:uppercase; letter-spacing:.04em; }
-  th, td { border:1px solid #d3d9e6; padding:5px 7px; }
-  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
-  tbody tr:nth-child(even) { background:#fafbfd; }
-  tfoot td { font-weight:700; background:#f2f5fa; }
-  .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:6px 24px; margin:10px 0; }
-  .field { display:flex; gap:6px; font-size:11px; }
-  .field b { min-width:120px; color:#5b6479; font-weight:500; }
-  .cards { display:flex; gap:10px; margin:10px 0; flex-wrap:wrap; }
-  .card { border:1px solid #d3d9e6; border-radius:6px; padding:8px 12px; min-width:150px; }
-  .card span { display:block; font-size:9px; text-transform:uppercase; letter-spacing:.05em; color:#6b7488; }
-  .card strong { font-size:14px; }
-  footer { margin-top:14px; padding-top:8px; border-top:1px solid #d3d9e6; font-size:9px; color:#6b7488; display:flex; justify-content:space-between; }
-  .signs { margin-top:34px; display:flex; justify-content:space-between; font-size:10px; }
-  .signs div { text-align:center; border-top:1px solid #97a0b5; padding-top:4px; width:150px; }
-  h3 { font-size:11.5px; margin:14px 0 2px; color:#2c3a63; text-transform:uppercase; letter-spacing:.05em; }
-  .brand { display:flex; align-items:center; gap:10px; }
-  .logo { width:48px; height:48px; border-radius:8px; flex:0 0 auto; object-fit:contain; }
-  .watermark { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; z-index:-1;
-    pointer-events:none; }
-  .watermark img { transform:rotate(-30deg); max-width:70%; max-height:70%; opacity:.08; object-fit:contain; }
-  .watermark span { transform:rotate(-30deg); font-size:58px; font-weight:800; letter-spacing:.12em;
-    color:#2c3a63; opacity:.06; text-align:center; text-transform:uppercase; max-width:90%; line-height:1.2; }
-  body { position:relative; }
-  @media print { .watermark { display:flex !important; } }
-`;
+const BASE_CSS = LETTERHEAD_BASE_CSS;
 
 function buildHtml(title: string, body: string, extraCss = "", autoPrint = false) {
   return `<!doctype html><html><head><meta charset="utf-8"/><title>${esc(title)}</title>
@@ -156,6 +127,14 @@ async function downloadHtmlAsPdf(filename: string, title: string, body: string, 
       heightLeft -= pageHeight;
     }
 
+    const totalPages = pdf.getNumberOfPages();
+    for (let p = 1; p <= totalPages; p++) {
+      pdf.setPage(p);
+      pdf.setFontSize(8);
+      pdf.setTextColor(107, 116, 136);
+      pdf.text(`Page ${p} of ${totalPages}`, pageWidth - 12, pageHeight - 5, { align: "right" });
+    }
+
     const safeName = filename.replace(/[^a-zA-Z0-9._-]+/g, "-");
     pdf.save(safeName.endsWith(".pdf") ? safeName : `${safeName}.pdf`);
   } finally {
@@ -163,43 +142,10 @@ async function downloadHtmlAsPdf(filename: string, title: string, body: string, 
   }
 }
 
-export type PrintSociety = {
-  name?: string | null;
-  address?: string | null;
-  city?: string | null;
-  state?: string | null;
-  registration_number?: string | null;
-  contact_number?: string | null;
-};
-
-function logoUrl(): string {
-  return `${window.location.origin}/pasbooklogo.jpeg`;
-}
-
-function watermark(society: PrintSociety | null | undefined) {
-  const name = society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.";
-  return `<div class="watermark"><img src="${esc(logoUrl())}" alt="" /></div>`;
-}
+export type PrintSociety = LetterheadSociety;
 
 function header(society: PrintSociety | null | undefined, docTitle: string, right?: string) {
-  const name = society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.";
-  return `${watermark(society)}
-<header>
-  <div class="brand">
-    <img class="logo" src="${esc(logoUrl())}" alt="${esc(name)}" />
-    <div>
-      <div class="society">${esc(name)}</div>
-      <div class="sub">${esc([society?.address, society?.city, society?.state].filter(Boolean).join(", "))}</div>
-      <div class="sub">Reg. No. ${esc(society?.registration_number || "TG/ADB/MACS/2026-10/CRDT")} &nbsp;•&nbsp; ${esc(
-        society?.contact_number || "+91 94407 77484",
-      )}</div>
-    </div>
-  </div>
-  <div style="text-align:right">
-    <div class="doc-title">${esc(docTitle)}</div>
-    ${right ? `<div class="sub">${esc(right)}</div>` : ""}
-  </div>
-</header>`;
+  return buildLetterheadHeader(society, docTitle, right);
 }
 
 function footerBlock() {
