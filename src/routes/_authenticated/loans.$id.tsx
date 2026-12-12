@@ -156,73 +156,7 @@ function LoanDetail() {
   });
 
   if (isLoading || !data) {
-    const grossDisburseAmt = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
-  const dayBasisNum = upfrontDayCount === "actual_360" ? 360 : 365;
-  const upfrontDaysNum = Math.max(0, Math.round(Number(upfrontDays || 0)));
-  const computedUpfrontInterest =
-    upfrontEnabled && grossDisburseAmt > 0 && upfrontDaysNum > 0
-      ? Math.round(((grossDisburseAmt * Number(app.interest_rate) * upfrontDaysNum) / (100 * dayBasisNum)) * 100) / 100
-      : 0;
-  const computedNetDisbursement = Math.max(0, Math.round((grossDisburseAmt - computedUpfrontInterest) * 100) / 100);
-
-  const submitDisbursement = async () => {
-    const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      toast.error("Disbursement amount must be greater than zero");
-      return;
-    }
-    if (parsedAmount > remainingDisbursement) {
-      toast.error(`Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`);
-      return;
-    }
-    setDisbursing(true);
-    try {
-      const res = (await disburse({
-        data: {
-          application_id: app.id,
-          amount: parsedAmount,
-          payment_mode: disburseMode,
-          txn_date: disburseDate,
-          status: disburseStatus,
-          reference_no: disburseRef,
-          failure_reason: disburseFailureReason,
-          remarks: disburseRemarks,
-          idempotency_key: disburseKey,
-          upfront_interest_enabled: upfrontEnabled,
-          upfront_interest_days: upfrontEnabled ? upfrontDaysNum : undefined,
-          interest_destination_code: upfrontDestCode,
-          interest_collection_policy: upfrontEnabled ? upfrontPolicy : "periodic",
-          day_count_convention: upfrontDayCount,
-        },
-      })) as { status?: string; disbursement_number?: string };
-      toast.success(
-        disburseStatus === "completed"
-          ? `Disbursed ${formatCurrency(parsedAmount)} (${res.disbursement_number ?? ""})`
-          : `Disbursement recorded as ${disburseStatus}`,
-      );
-      setDisburseAmount("");
-      setDisburseRef("");
-      setDisburseRemarks("");
-      setDisburseFailureReason("");
-      setDisburseStatus("completed");
-      setDisburseModalOpen(false);
-      setDisburseKey(
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      );
-      await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
-      await queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
-      await queryClient.invalidateQueries({ queryKey: ["loan-report"] });
-      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Disbursement failed");
-    } finally {
-      setDisbursing(false);
-    }
-  };
-
-  return (
+    return (
       <div className="space-y-4">
         <Skeleton className="h-12 w-72" />
         <Skeleton className="h-64 w-full" />
