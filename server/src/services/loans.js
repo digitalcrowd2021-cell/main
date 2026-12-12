@@ -518,14 +518,82 @@ export async function disburseLoan(tx, actor, payload, ip) {
     throw badRequest('Loan is already fully disbursed');
   }
 
-  const amount = money(payload.amount ?? remainingBefore);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw badRequest('Disbursement amount must be greater than zero');
-  }
-  if (amount > remainingBefore) {
-    throw badRequest(
-      `Disbursement (${amount.toFixed(2)}) cannot exceed remaining approved amount (${remainingBefore.toFixed(2)})`,
-    );
+  const upfrontEnabled = Boolean(payload.upfront_interest_enabled);
+  const upfrontDays = upfrontEnabled ? Math.max(1, Math.round(Number(payload.upfront_interest_days ?? 30))) : null;
+  const destCode = payload.interest_destination_code === '4000' ? '4000' : '2410';
+  const dayCount = payload.day_count_convention || app.day_count_convention || 'actual_365';
+  const collectionPolicy = payload.interest_collection_policy || app.interest_collection_policy || 'periodic';
+
+  const maxNetCalc = upfrontEnabled
+    ? computeUpfrontInterest({
+        principalAmount: remainingBefore,
+        annualRate: Number(app.interest_rate),
+        days: upfrontDays,
+        dayCountConvention: dayCount,
+      })
+    : { grossAmount: remainingBefore, upfrontInterest: 0, netDisbursement: remainingBefore };
+
+  let amount = money(payload.amount ?? remainingBefore);
+  let upfrontInterest = 0;
+  let netDisbursed = amount;
+
+  if (upfrontEnabled) {
+    if (payload.net_amount != null) {
+      const reqNet = money(payload.net_amount);
+      if (!Number.isFinite(reqNet) || reqNet <= 0) {
+        throw badRequest('Net disbursement amount must be greater than zero');
+      }
+      if (reqNet > maxNetCalc.netDisbursement) {
+        throw badRequest(
+          `Net disbursement (${reqNet.toFixed(2)}) cannot exceed maximum net disbursement (${maxNetCalc.netDisbursement.toFixed(2)})`,
+        );
+      }
+      if (Math.abs(reqNet - maxNetCalc.netDisbursement) < 0.005) {
+        amount = remainingBefore;
+        upfrontInterest = money(maxNetCalc.upfrontInterest);
+        netDisbursed = money(maxNetCalc.netDisbursement);
+      } else {
+        const dayBasis = dayCount === 'actual_360' ? 360 : 365;
+        const rateRatio = (Number(app.interest_rate) * upfrontDays) / (100 * dayBasis);
+        if (rateRatio >= 1) {
+          throw badRequest('Upfront interest rate/period cannot equal or exceed 100% of principal');
+        }
+        amount = money(Math.min(remainingBefore, money(reqNet / (1 - rateRatio))));
+        upfrontInterest = money(Math.max(0, amount - reqNet));
+        netDisbursed = reqNet;
+      }
+    } else {
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw badRequest('Disbursement amount must be greater than zero');
+      }
+      if (amount > remainingBefore) {
+        throw badRequest(
+          `Disbursement (${amount.toFixed(2)}) cannot exceed remaining approved amount (${remainingBefore.toFixed(2)})`,
+        );
+      }
+      const upfrontCalc = computeUpfrontInterest({
+        principalAmount: amount,
+        annualRate: Number(app.interest_rate),
+        days: upfrontDays,
+        dayCountConvention: dayCount,
+      });
+      upfrontInterest = money(upfrontCalc.upfrontInterest);
+      netDisbursed = money(upfrontCalc.netDisbursement);
+      if (netDisbursed > maxNetCalc.netDisbursement) {
+        throw badRequest(
+          `Net disbursement (${netDisbursed.toFixed(2)}) cannot exceed maximum net disbursement (${maxNetCalc.netDisbursement.toFixed(2)})`,
+        );
+      }
+    }
+  } else {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw badRequest('Disbursement amount must be greater than zero');
+    }
+    if (amount > remainingBefore) {
+      throw badRequest(
+        `Disbursement (${amount.toFixed(2)}) cannot exceed remaining approved amount (${remainingBefore.toFixed(2)})`,
+      );
+    }
   }
 
   const mode = payload.payment_mode === 'bank' ? 'bank' : 'cash';
@@ -534,24 +602,6 @@ export async function disburseLoan(tx, actor, payload, ip) {
   const code = cashOrBankCode(mode);
   const disbNumber = await nextSeriesNumber(tx, app.society_id, 'loan_disbursement');
   const disbId = newId();
-
-  const upfrontEnabled = Boolean(payload.upfront_interest_enabled);
-  const upfrontDays = upfrontEnabled ? Math.max(1, Math.round(Number(payload.upfront_interest_days ?? 30))) : null;
-  const destCode = payload.interest_destination_code === '4000' ? '4000' : '2410';
-  const dayCount = payload.day_count_convention || app.day_count_convention || 'actual_365';
-  const collectionPolicy = payload.interest_collection_policy || app.interest_collection_policy || 'periodic';
-
-  const upfrontCalc = upfrontEnabled
-    ? computeUpfrontInterest({
-        principalAmount: amount,
-        annualRate: Number(app.interest_rate),
-        days: upfrontDays,
-        dayCountConvention: dayCount,
-      })
-    : { grossAmount: amount, upfrontInterest: 0, netDisbursement: amount };
-
-  const upfrontInterest = money(upfrontCalc.upfrontInterest);
-  const netDisbursed = money(upfrontCalc.netDisbursement);
   const upfrontRef = upfrontEnabled && upfrontInterest > 0 ? `UIR-${disbNumber}` : null;
 
   let journalId = null;

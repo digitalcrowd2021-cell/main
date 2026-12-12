@@ -510,6 +510,7 @@ router.post(
       z.object({
         application_id: z.string().uuid(),
         amount: z.coerce.number().finite().positive('Disbursement amount must be greater than zero').optional(),
+        net_amount: z.coerce.number().finite().positive('Net disbursement amount must be greater than zero').optional(),
         payment_mode: z.enum(['cash', 'bank']).default('cash'),
         txn_date: z.string().optional().or(z.literal('')),
         remarks: z.string().optional().or(z.literal('')),

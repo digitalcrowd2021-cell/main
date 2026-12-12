@@ -289,23 +289,93 @@ function LoanDetail() {
     }
   };
 
-  const grossDisburseAmt = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
   const dayBasisNum = upfrontDayCount === "actual_360" ? 360 : 365;
   const upfrontDaysNum = Math.max(0, Math.round(Number(upfrontDays || 0)));
-  const computedUpfrontInterest =
-    upfrontEnabled && grossDisburseAmt > 0 && upfrontDaysNum > 0
-      ? Math.round(((grossDisburseAmt * Number(app.interest_rate) * upfrontDaysNum) / (100 * dayBasisNum)) * 100) / 100
+  const calcUpfrontForPrincipal = (principal: number, days: number, basis: number) =>
+    principal > 0 && days > 0
+      ? Math.round(((principal * Number(app.interest_rate) * days) / (100 * basis)) * 100) / 100
       : 0;
-  const computedNetDisbursement = Math.max(0, Math.round((grossDisburseAmt - computedUpfrontInterest) * 100) / 100);
+
+  const maxFullUpfrontInterest = upfrontEnabled
+    ? calcUpfrontForPrincipal(remainingDisbursement, upfrontDaysNum, dayBasisNum)
+    : 0;
+  const maxNetDisbursement = upfrontEnabled
+    ? Math.max(0, Math.round((remainingDisbursement - maxFullUpfrontInterest) * 100) / 100)
+    : remainingDisbursement;
+  const maxInputAmount = upfrontEnabled ? maxNetDisbursement : remainingDisbursement;
+
+  const enteredAmountNum = disburseAmount ? Number(disburseAmount) : maxInputAmount;
+  const amountExceedsMax =
+    disburseAmount !== "" && (!Number.isFinite(enteredAmountNum) || enteredAmountNum <= 0 || enteredAmountNum > maxInputAmount);
+
+  let grossDisburseAmt = remainingDisbursement;
+  let computedUpfrontInterest = 0;
+  let computedNetDisbursement = remainingDisbursement;
+
+  if (upfrontEnabled) {
+    const targetNet = Math.min(maxNetDisbursement, Math.max(0, Number.isFinite(enteredAmountNum) ? enteredAmountNum : maxNetDisbursement));
+    if (Math.abs(targetNet - maxNetDisbursement) < 0.005) {
+      grossDisburseAmt = remainingDisbursement;
+      computedUpfrontInterest = maxFullUpfrontInterest;
+      computedNetDisbursement = maxNetDisbursement;
+    } else {
+      const rateRatio = (Number(app.interest_rate) * upfrontDaysNum) / (100 * dayBasisNum);
+      grossDisburseAmt =
+        rateRatio < 1
+          ? Math.min(remainingDisbursement, Math.round((targetNet / (1 - rateRatio)) * 100) / 100)
+          : remainingDisbursement;
+      computedUpfrontInterest = Math.max(0, Math.round((grossDisburseAmt - targetNet) * 100) / 100);
+      computedNetDisbursement = Math.max(0, Math.round(targetNet * 100) / 100);
+    }
+  } else {
+    grossDisburseAmt = Number.isFinite(enteredAmountNum) ? enteredAmountNum : remainingDisbursement;
+    computedUpfrontInterest = 0;
+    computedNetDisbursement = grossDisburseAmt;
+  }
+
+  const handleUpfrontToggle = (checked: boolean) => {
+    setUpfrontEnabled(checked);
+    if (checked) {
+      const nextInt = calcUpfrontForPrincipal(remainingDisbursement, upfrontDaysNum || 30, dayBasisNum);
+      const nextMaxNet = Math.max(0, Math.round((remainingDisbursement - nextInt) * 100) / 100);
+      setDisburseAmount(String(nextMaxNet));
+    } else {
+      setDisburseAmount("");
+    }
+  };
+
+  const handleUpfrontDaysChange = (val: string) => {
+    setUpfrontDays(val);
+    const nextDays = Math.max(0, Math.round(Number(val || 0)));
+    const nextInt = calcUpfrontForPrincipal(remainingDisbursement, nextDays, dayBasisNum);
+    const nextMaxNet = Math.max(0, Math.round((remainingDisbursement - nextInt) * 100) / 100);
+    if (disburseAmount === "" || Math.abs(Number(disburseAmount) - maxNetDisbursement) < 0.01 || Number(disburseAmount) > nextMaxNet) {
+      setDisburseAmount(String(nextMaxNet));
+    }
+  };
+
+  const handleDayCountChange = (val: "actual_365" | "actual_360") => {
+    setUpfrontDayCount(val);
+    const nextBasis = val === "actual_360" ? 360 : 365;
+    const nextInt = calcUpfrontForPrincipal(remainingDisbursement, upfrontDaysNum, nextBasis);
+    const nextMaxNet = Math.max(0, Math.round((remainingDisbursement - nextInt) * 100) / 100);
+    if (disburseAmount === "" || Math.abs(Number(disburseAmount) - maxNetDisbursement) < 0.01 || Number(disburseAmount) > nextMaxNet) {
+      setDisburseAmount(String(nextMaxNet));
+    }
+  };
 
   const submitDisbursement = async () => {
-    const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    const parsedInput = disburseAmount ? Number(disburseAmount) : maxInputAmount;
+    if (!Number.isFinite(parsedInput) || parsedInput <= 0) {
       toast.error("Disbursement amount must be greater than zero");
       return;
     }
-    if (parsedAmount > remainingDisbursement) {
-      toast.error(`Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`);
+    if (parsedInput > maxInputAmount) {
+      toast.error(
+        upfrontEnabled
+          ? `Amount cannot exceed maximum net disbursement (${formatCurrency(maxNetDisbursement)})`
+          : `Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`,
+      );
       return;
     }
     setDisbursing(true);
@@ -313,7 +383,8 @@ function LoanDetail() {
       const res = (await disburse({
         data: {
           application_id: app.id,
-          amount: parsedAmount,
+          amount: grossDisburseAmt,
+          net_amount: upfrontEnabled ? computedNetDisbursement : undefined,
           payment_mode: disburseMode,
           txn_date: disburseDate,
           status: disburseStatus,
@@ -330,7 +401,7 @@ function LoanDetail() {
       })) as { status?: string; disbursement_number?: string };
       toast.success(
         disburseStatus === "completed"
-          ? `Disbursed ${formatCurrency(parsedAmount)} (${res.disbursement_number ?? ""})`
+          ? `Disbursed net ${formatCurrency(computedNetDisbursement)} (${res.disbursement_number ?? ""})`
           : `Disbursement recorded as ${disburseStatus}`,
       );
       setDisburseAmount("");
@@ -362,7 +433,7 @@ function LoanDetail() {
           <Label className="text-xs font-semibold uppercase tracking-wide">Upfront Interest Deduction</Label>
           <p className="text-[11px] text-muted-foreground">Deduct interest upfront</p>
         </div>
-        <Switch checked={upfrontEnabled} onCheckedChange={setUpfrontEnabled} aria-label="Deduct interest upfront" />
+        <Switch checked={upfrontEnabled} onCheckedChange={handleUpfrontToggle} aria-label="Deduct interest upfront" />
       </div>
       {upfrontEnabled && (
         <div className="space-y-2.5 text-xs">
@@ -387,14 +458,14 @@ function LoanDetail() {
           <div className="grid grid-cols-2 gap-2">
             <div>
               <Label className="mb-1 block text-[11px]">Interest Period (Days)</Label>
-              <Input type="number" min={1} value={upfrontDays} onChange={(e) => setUpfrontDays(e.target.value)} />
+              <Input type="number" min={1} value={upfrontDays} onChange={(e) => handleUpfrontDaysChange(e.target.value)} />
             </div>
             <div>
               <Label className="mb-1 block text-[11px]">Day-Count Convention</Label>
               <select
                 className="h-9 w-full rounded-md border bg-background px-2 text-xs"
                 value={upfrontDayCount}
-                onChange={(e) => setUpfrontDayCount(e.target.value as "actual_365" | "actual_360")}
+                onChange={(e) => handleDayCountChange(e.target.value as "actual_365" | "actual_360")}
               >
                 <option value="actual_365">Actual/365</option>
                 <option value="actual_360">Actual/360</option>
@@ -901,16 +972,22 @@ function LoanDetail() {
                   <strong>{formatCurrency(remainingDisbursement)}</strong>
                 </p>
                 <div>
-                  <Label className="mb-1.5 block">Amount to disburse (max {formatCurrency(remainingDisbursement)})</Label>
+                  <Label className="mb-1.5 block">Amount to Disburse (max {formatCurrency(maxInputAmount)})</Label>
                   <Input
                     type="number"
-                    min={1}
-                    max={remainingDisbursement}
-                    placeholder={String(remainingDisbursement)}
+                    min={0.01}
+                    step="0.01"
+                    max={maxInputAmount}
+                    placeholder={String(maxInputAmount)}
                     value={disburseAmount}
                     onChange={(e) => setDisburseAmount(e.target.value)}
                   />
-                  <AmountInWords value={grossDisburseAmt} />
+                  {amountExceedsMax && (
+                    <p className="mt-1 text-xs text-destructive">
+                      Amount cannot exceed {formatCurrency(maxInputAmount)}.
+                    </p>
+                  )}
+                  <AmountInWords value={upfrontEnabled ? computedNetDisbursement : grossDisburseAmt} />
                 </div>
                 {upfrontInterestPanel}
                 <div className="grid grid-cols-2 gap-3">
@@ -970,7 +1047,7 @@ function LoanDetail() {
                     onChange={(e) => setDisburseRemarks(e.target.value)}
                   />
                 </div>
-                <Button className="w-full" disabled={disbursing} onClick={submitDisbursement}>
+                <Button className="w-full" disabled={disbursing || amountExceedsMax} onClick={submitDisbursement}>
                   {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse Now" : `Record as ${disburseStatus}`}
                 </Button>
               </CardContent>
@@ -1081,16 +1158,22 @@ function LoanDetail() {
               </div>
             </div>
             <div>
-              <Label className="mb-1.5 block">Disbursement Amount (max {formatCurrency(remainingDisbursement)})</Label>
+              <Label className="mb-1.5 block">Amount to Disburse (max {formatCurrency(maxInputAmount)})</Label>
               <Input
                 type="number"
-                min={1}
-                max={remainingDisbursement}
-                placeholder={String(remainingDisbursement)}
+                min={0.01}
+                step="0.01"
+                max={maxInputAmount}
+                placeholder={String(maxInputAmount)}
                 value={disburseAmount}
                 onChange={(e) => setDisburseAmount(e.target.value)}
               />
-              <AmountInWords value={grossDisburseAmt} />
+              {amountExceedsMax && (
+                <p className="mt-1 text-xs text-destructive">
+                  Amount cannot exceed {formatCurrency(maxInputAmount)}.
+                </p>
+              )}
+              <AmountInWords value={upfrontEnabled ? computedNetDisbursement : grossDisburseAmt} />
             </div>
             {upfrontInterestPanel}
             <div className="grid grid-cols-2 gap-3">
@@ -1155,7 +1238,7 @@ function LoanDetail() {
             <Button variant="outline" onClick={() => setDisburseModalOpen(false)} disabled={disbursing}>
               Cancel
             </Button>
-            <Button onClick={submitDisbursement} disabled={disbursing}>
+            <Button onClick={submitDisbursement} disabled={disbursing || amountExceedsMax}>
               {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse Now" : `Record as ${disburseStatus}`}
             </Button>
           </DialogFooter>
