@@ -1050,58 +1050,6 @@ function LoanDetail() {
 }
 
 function Field({ label, value, className }: { label: string; value: string; className?: string }) {
-  const submitDisbursement = async () => {
-    const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      toast.error("Disbursement amount must be greater than zero");
-      return;
-    }
-    if (parsedAmount > remainingDisbursement) {
-      toast.error(`Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`);
-      return;
-    }
-    setDisbursing(true);
-    try {
-      const res = (await disburse({
-        data: {
-          application_id: app.id,
-          amount: parsedAmount,
-          payment_mode: disburseMode,
-          txn_date: disburseDate,
-          status: disburseStatus,
-          reference_no: disburseRef,
-          failure_reason: disburseFailureReason,
-          remarks: disburseRemarks,
-          idempotency_key: disburseKey,
-        },
-      })) as { status?: string; disbursement_number?: string };
-      toast.success(
-        disburseStatus === "completed"
-          ? `Disbursed ${formatCurrency(parsedAmount)} (${res.disbursement_number ?? ""})`
-          : `Disbursement recorded as ${disburseStatus}`,
-      );
-      setDisburseAmount("");
-      setDisburseRef("");
-      setDisburseRemarks("");
-      setDisburseFailureReason("");
-      setDisburseStatus("completed");
-      setDisburseModalOpen(false);
-      setDisburseKey(
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      );
-      await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
-      await queryClient.invalidateQueries({ queryKey: ["loan-applications"] });
-      await queryClient.invalidateQueries({ queryKey: ["loan-report"] });
-      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Disbursement failed");
-    } finally {
-      setDisbursing(false);
-    }
-  };
-
   return (
     <div className={className}>
       <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
