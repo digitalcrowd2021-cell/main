@@ -119,12 +119,24 @@ export async function postSavingsTransaction(tx, actor, payload) {
     const destBalance = money(Number(dest.balance) + amount);
     await tx.execute('UPDATE savings_accounts SET balance = ? WHERE id = ?', [destBalance, dest.id]);
 
+    journalId = await postJournal(tx, actor.id, {
+      societyId,
+      entryDate: date,
+      narration: payload.narration || `Internal savings transfer (${txnNumber})`,
+      module: 'fund_transfer',
+      referenceId: txnNumber,
+      lines: [
+        { code: '2000', debit: amount, credit: 0, member_id: account.member_id, narration: payload.narration || 'Transfer Out' },
+        { code: '2000', debit: 0, credit: amount, member_id: dest.member_id, narration: payload.narration || 'Transfer In' },
+      ],
+    });
+
     const inTxnNumber = await nextSeriesNumber(tx, societyId, 'savings_txn');
     const inReceipt = await nextSeriesNumber(tx, societyId, 'receipt');
     await tx.execute(
       `INSERT INTO savings_transactions (id, society_id, savings_account_id, member_id, txn_number, receipt_number,
-          txn_type, amount, balance_after, payment_mode, counterparty_account_id, txn_date, narration, created_by)
-       VALUES (?,?,?,?,?,?,'transfer_in',?,?,'transfer',?,?,?,?)`,
+          txn_type, amount, balance_after, payment_mode, counterparty_account_id, txn_date, narration, journal_entry_id, created_by)
+       VALUES (?,?,?,?,?,?,'transfer_in',?,?,'transfer',?,?,?,?,?)`,
       [
         newId(),
         societyId,
@@ -137,6 +149,7 @@ export async function postSavingsTransaction(tx, actor, payload) {
         account.id,
         date,
         payload.narration || 'Inward transfer',
+        journalId,
         actor.id,
       ],
     );

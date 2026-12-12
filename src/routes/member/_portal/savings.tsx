@@ -79,22 +79,30 @@ function MemberSavings() {
           <CardDescription>Each entry carries its official receipt number.</CardDescription>
         </CardHeader>
         <CardContent className="divide-y">
-          {transactions.map((t: any) => (
-            <div key={t.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-              <div className="min-w-0">
-                <p className="truncate font-medium">{t.receipt_number}</p>
-                <p className="text-xs capitalize text-muted-foreground">
-                  {formatDate(t.txn_date)} · {t.txn_type} · {t.payment_mode}
-                </p>
+          {transactions.map((t: any) => {
+            const typeLabel =
+              t.txn_type === "transfer_out"
+                ? "Fund Transfer · Debit"
+                : t.txn_type === "transfer_in"
+                  ? "Fund Transfer · Credit"
+                  : t.txn_type;
+            return (
+              <div key={t.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{t.narration || t.receipt_number}</p>
+                  <p className="text-xs capitalize text-muted-foreground">
+                    {formatDate(t.txn_date)} · {typeLabel} · {t.receipt_number}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className={t.is_reversed ? "font-medium line-through" : "font-medium"}>
+                    {formatCurrency(t.amount)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">Bal {formatCurrency(t.balance_after)}</p>
+                </div>
               </div>
-              <div className="text-right">
-                <p className={t.is_reversed ? "font-medium line-through" : "font-medium"}>
-                  {formatCurrency(t.amount)}
-                </p>
-                <p className="text-xs text-muted-foreground">Bal {formatCurrency(t.balance_after)}</p>
-              </div>
-            </div>
-          ))}
+            );
+          })}
           {transactions.length === 0 && <p className="py-3 text-sm text-muted-foreground">No transactions yet.</p>}
         </CardContent>
       </Card>

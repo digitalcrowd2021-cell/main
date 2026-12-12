@@ -722,9 +722,15 @@ function MemberFundTransferPage() {
                   {historyRows.map((t) => (
                     <div key={t.id} className="flex flex-col gap-3 rounded-md border p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0">
-                        <p className="font-medium break-words">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="secondary" className="text-[10px]">Fund Transfer</Badge>
+                          <Badge variant="outline" className="text-[10px] capitalize">
+                            {t.direction === "debit" ? "Debit" : "Credit"}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 font-medium break-words">
                           {t.direction === "debit"
-                            ? `Sent to ${t.receiver_name} (${t.receiver_masked_account})`
+                            ? `Transfer to ${t.receiver_name} (${t.receiver_masked_account})`
                             : `Received from ${t.sender_name} (${t.sender_masked_account})`}
                         </p>
                         <p className="text-xs text-muted-foreground">
@@ -736,7 +742,7 @@ function MemberFundTransferPage() {
                           {t.direction === "debit" ? "-" : "+"}
                           {formatCurrency(t.direction === "debit" ? t.total_debit : t.amount)}
                         </span>
-                        <Badge variant="outline">{t.status}</Badge>
+                        <Badge variant="outline">{t.status === "SUCCESS" ? "Successful" : t.status}</Badge>
                         <Button size="sm" variant="outline" onClick={() => handleOpenReceipt(t.id)}>
                           <Receipt className="size-3.5" />
                         </Button>

@@ -7,7 +7,7 @@ export async function collectionExpectedTotals(db, societyId, date) {
   const rows = await db.query(
     `SELECT payment_mode, amount FROM savings_transactions
        WHERE society_id = ? AND txn_date = ? AND is_reversed = 0
-         AND txn_type IN ('deposit','transfer_in','interest')
+         AND txn_type IN ('deposit','interest') AND payment_mode <> 'transfer'
      UNION ALL
      SELECT payment_mode, amount FROM deposit_transactions
        WHERE society_id = ? AND txn_date = ? AND is_reversed = 0

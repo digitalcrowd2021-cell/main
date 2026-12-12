@@ -59,7 +59,7 @@ router.post(
                     st.created_at, m.member_number, m.full_name
                FROM savings_transactions st
                JOIN members m ON m.id = st.member_id
-               ${whereSql(["st.txn_type IN ('deposit','transfer_in','interest')"])
+               ${whereSql(["st.txn_type IN ('deposit','interest')", "st.payment_mode <> 'transfer'"])
                  .replaceAll('txn_date', 'st.txn_date')
                  .replaceAll('payment_mode', 'st.payment_mode')}
               ORDER BY st.txn_date DESC
@@ -193,7 +193,7 @@ router.post(
     const [savings, deposits, loans] = await Promise.all([
       query(
         `SELECT amount, payment_mode FROM savings_transactions
-           WHERE txn_date = ? AND is_reversed = 0 AND txn_type IN ('deposit','transfer_in','interest')`,
+           WHERE txn_date = ? AND is_reversed = 0 AND txn_type IN ('deposit','interest') AND payment_mode <> 'transfer'`,
         [data.collection_date],
       ),
       query(

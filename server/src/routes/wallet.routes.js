@@ -42,6 +42,7 @@ router.post(
          LEFT JOIN journal_lines jl ON jl.account_id = ah.id
          LEFT JOIN journal_entries je ON je.id = jl.entry_id
                AND je.is_reversal = 0
+               AND je.module <> 'fund_transfer'
                AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)
         WHERE ah.code IN ('1000', '1010')
         GROUP BY ah.id, ah.code, ah.name`,
@@ -67,6 +68,7 @@ router.post(
         WHERE ah.code IN ('1000', '1010')
           AND je.entry_date = ?
           AND je.is_reversal = 0
+          AND je.module <> 'fund_transfer'
           AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)
         GROUP BY ah.code`,
       [selectedDate],
@@ -112,6 +114,7 @@ router.post(
         WHERE ah.code IN ('1000', '1010')
           AND je.entry_date = ?
           AND je.is_reversal = 0
+          AND je.module <> 'fund_transfer'
           AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)
         ORDER BY je.created_at DESC, jl.id DESC`,
       [selectedDate],

@@ -466,12 +466,18 @@ router.get(
       rows: rows.map((r) => ({
         id: r.id,
         reference_number: r.reference_number,
+        transaction_type: 'Fund Transfer',
         direction: r.sender_member_id === req.member.id ? 'debit' : 'credit',
         amount: Number(r.amount),
         fee_amount: Number(r.fee_amount),
         total_debit: Number(r.total_debit),
         status: r.status,
-        description: r.description,
+        status_label: r.status === 'SUCCESS' ? 'Successful' : r.status,
+        description:
+          r.sender_member_id === req.member.id
+            ? `Transfer to ${r.receiver_name}`
+            : `Received from ${r.sender_name}`,
+        narration: r.description,
         sender_name: r.sender_name,
         sender_masked_account: maskAccountNumber(r.sender_account_number),
         receiver_name: r.receiver_name,
