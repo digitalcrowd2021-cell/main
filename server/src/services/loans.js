@@ -1,7 +1,8 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
-import { buildScheduleRows, generateDueDates } from './loan-math.js';
+import { buildScheduleRows, computeUpfrontInterest, generateDueDates } from './loan-math.js';
+import { amountInWords } from '../lib/amount-in-words.js';
 
 /** create_loan_application() */
 export async function createLoanApplication(tx, actor, payload, ip) {
@@ -163,11 +164,14 @@ async function rebuildLoanSchedule(tx, app, principalAmount, startDate, firstDue
     dayOfMonth: app.repayment_day_of_month ?? null,
   });
 
+  const isUpfrontOnly = app.interest_collection_policy === 'upfront_only';
   for (const r of sched.rows) {
+    const instInterest = isUpfrontOnly ? 0 : r.interest;
+    const instTotal = isUpfrontOnly ? r.principal : r.total_due;
     await tx.execute(
       `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
+      [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, instInterest, instTotal, r.outstanding],
     );
   }
   return sched.installmentCount;
@@ -531,6 +535,25 @@ export async function disburseLoan(tx, actor, payload, ip) {
   const disbNumber = await nextSeriesNumber(tx, app.society_id, 'loan_disbursement');
   const disbId = newId();
 
+  const upfrontEnabled = Boolean(payload.upfront_interest_enabled);
+  const upfrontDays = upfrontEnabled ? Math.max(1, Math.round(Number(payload.upfront_interest_days ?? 30))) : null;
+  const destCode = payload.interest_destination_code === '4000' ? '4000' : '2410';
+  const dayCount = payload.day_count_convention || app.day_count_convention || 'actual_365';
+  const collectionPolicy = payload.interest_collection_policy || app.interest_collection_policy || 'periodic';
+
+  const upfrontCalc = upfrontEnabled
+    ? computeUpfrontInterest({
+        principalAmount: amount,
+        annualRate: Number(app.interest_rate),
+        days: upfrontDays,
+        dayCountConvention: dayCount,
+      })
+    : { grossAmount: amount, upfrontInterest: 0, netDisbursement: amount };
+
+  const upfrontInterest = money(upfrontCalc.upfrontInterest);
+  const netDisbursed = money(upfrontCalc.netDisbursement);
+  const upfrontRef = upfrontEnabled && upfrontInterest > 0 ? `UIR-${disbNumber}` : null;
+
   let journalId = null;
   let available = null;
 
@@ -546,10 +569,24 @@ export async function disburseLoan(tx, actor, payload, ip) {
       [app.society_id, code],
     );
     available = money(balanceRow?.balance ?? 0);
-    if (available < amount && !payload.override_balance) {
+    if (available < netDisbursed && !payload.override_balance) {
       throw badRequest(
-        `Insufficient ${mode} balance for disbursement. Available ${available.toFixed(2)}, required ${amount.toFixed(2)}.`,
+        `Insufficient ${mode} balance for disbursement. Available ${available.toFixed(2)}, required ${netDisbursed.toFixed(2)}.`,
       );
+    }
+
+    const journalLines = [
+      { code: '1200', debit: amount, credit: 0, member_id: app.member_id, narration: `Gross Loan Receivable (${app.application_number} / ${disbNumber})` },
+      { code, credit: netDisbursed, debit: 0, narration: `${mode === 'bank' ? 'Bank' : 'Cash'} net payout (${disbNumber})` },
+    ];
+    if (upfrontInterest > 0) {
+      journalLines.push({
+        code: destCode,
+        credit: upfrontInterest,
+        debit: 0,
+        member_id: app.member_id,
+        narration: `Upfront interest withheld (${upfrontRef}, ${upfrontDays}d @ ${app.interest_rate}% p.a.)`,
+      });
     }
 
     journalId = await postJournal(tx, actor.id, {
@@ -558,18 +595,17 @@ export async function disburseLoan(tx, actor, payload, ip) {
       narration: payload.remarks || `Loan disbursement ${app.application_number} (${disbNumber})`,
       module: 'loans',
       referenceId: disbNumber,
-      lines: [
-        { code: '1200', debit: amount, credit: 0, member_id: app.member_id, narration: `Loan Receivable (${app.application_number})` },
-        { code, credit: amount, debit: 0, narration: `${mode === 'bank' ? 'Bank' : 'Cash'} disbursement (${disbNumber})` },
-      ],
+      lines: journalLines,
     });
   }
 
   await tx.execute(
     `INSERT INTO loan_disbursements
-      (id, society_id, application_id, member_id, disbursement_number, amount, payment_mode, txn_date, status,
+      (id, society_id, application_id, member_id, disbursement_number, amount, gross_amount,
+       upfront_interest_enabled, upfront_interest_amount, net_disbursement_amount, interest_period_days,
+       interest_destination_code, upfront_interest_ref, payment_mode, txn_date, status,
        idempotency_key, reference_no, failure_reason, journal_entry_id, remarks, disbursed_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       disbId,
       app.society_id,
@@ -577,6 +613,13 @@ export async function disburseLoan(tx, actor, payload, ip) {
       app.member_id,
       disbNumber,
       amount,
+      amount,
+      upfrontEnabled ? 1 : 0,
+      upfrontInterest,
+      netDisbursed,
+      upfrontDays,
+      destCode,
+      upfrontRef,
       mode,
       date,
       reqStatus,
@@ -604,14 +647,16 @@ export async function disburseLoan(tx, actor, payload, ip) {
               disbursement_journal_id = ?,
               disbursed_by = ?,
               disbursed_at = NOW(6),
-              disbursement_remarks = ?
+              disbursement_remarks = ?,
+              interest_collection_policy = ?
         WHERE id = ?`,
-      [nextStatus, totalDisbursed, remainingAfter, date, mode, journalId, actor.id, orNull(payload.remarks), app.id],
+      [nextStatus, totalDisbursed, remainingAfter, date, mode, journalId, actor.id, orNull(payload.remarks), collectionPolicy, app.id],
     );
 
+    const updatedApp = { ...app, interest_collection_policy: collectionPolicy };
     await rebuildLoanSchedule(
       tx,
-      app,
+      updatedApp,
       totalDisbursed,
       app.disbursed_date || date,
       app.first_due_date || null,
@@ -623,8 +668,19 @@ export async function disburseLoan(tx, actor, payload, ip) {
       action: 'disburse',
       module: 'loans',
       recordId: app.id,
-      description: `Disbursed ${amount.toFixed(2)} (${disbNumber}) for loan ${app.application_number} by ${mode}`,
-      newValue: { disbursement_id: disbId, disbursement_number: disbNumber, amount, mode, date, totalDisbursed, remainingAfter, available_before: available },
+      description: `Disbursed gross ${amount.toFixed(2)}, upfront interest ${upfrontInterest.toFixed(2)}, net ${netDisbursed.toFixed(2)} (${disbNumber})`,
+      newValue: {
+        disbursement_id: disbId,
+        disbursement_number: disbNumber,
+        gross_amount: amount,
+        upfront_interest_amount: upfrontInterest,
+        net_disbursement_amount: netDisbursed,
+        upfront_interest_ref: upfrontRef,
+        mode,
+        date,
+        totalDisbursed,
+        remainingAfter,
+      },
       ip,
     });
 
@@ -634,6 +690,11 @@ export async function disburseLoan(tx, actor, payload, ip) {
       status: reqStatus,
       application_status: nextStatus,
       amount,
+      gross_amount: amount,
+      upfront_interest_amount: upfrontInterest,
+      net_disbursement_amount: netDisbursed,
+      net_disbursement_words: amountInWords(netDisbursed),
+      upfront_interest_ref: upfrontRef,
       total_disbursed: totalDisbursed,
       remaining_disbursement: remainingAfter,
       payment_mode: mode,

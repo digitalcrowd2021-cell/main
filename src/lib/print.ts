@@ -455,6 +455,7 @@ ${header(society, "Loan Statement & Repayment Schedule", `Application ${applicat
   <div class="field"><b>Tenure & Frequency</b><span>${application.tenure_months} months · ${esc((application.repayment_frequency ?? "monthly").toUpperCase())}</span></div>
   <div class="field"><b>Total Paid / Outstanding</b><span>${esc(formatCurrency(totals.paid))} / ${esc(formatCurrency(totalOutstanding))}</span></div>
   <div class="field"><b>Overdue Installments</b><span>${overdueCount}</span></div>
+  <div class="field" style="grid-column:span 2"><b>Total Repayment in Words</b><span>${esc(amountInWords(totals.t))}</span></div>
   <div class="field"><b>Applied on</b><span>${esc(formatDate(application.applied_date))}</span></div>
   <div class="field"><b>Status</b><span>${esc(application.status.replace(/_/g, " ").toUpperCase())}</span></div>
   <div class="field"><b>Purpose</b><span>${esc(application.purpose ?? "—")}</span></div>
@@ -556,6 +557,12 @@ export function printLoanDisbursementReceipt(
     disbursement_number: string;
     txn_date: string;
     amount: number | string;
+    gross_amount?: number | string;
+    upfront_interest_enabled?: number | boolean;
+    upfront_interest_amount?: number | string;
+    net_disbursement_amount?: number | string;
+    upfront_interest_ref?: string | null;
+    interest_period_days?: number | null;
     payment_mode: string;
     status: string;
     reference_no?: string | null;
@@ -567,6 +574,9 @@ export function printLoanDisbursementReceipt(
   const remainingAmt = Number(
     application.remaining_disbursement_amount ?? Math.max(0, approvedAmt - disbursedTotal),
   );
+  const grossAmt = Number(disbursement.gross_amount || disbursement.amount || 0);
+  const upfrontInt = Number(disbursement.upfront_interest_amount ?? 0);
+  const netPaid = upfrontInt > 0 ? Number(disbursement.net_disbursement_amount ?? (grossAmt - upfrontInt)) : grossAmt;
   const body = `
 ${header(society, "Loan Disbursement Receipt", `Voucher ${disbursement.disbursement_number}`)}
 <div class="grid">
@@ -574,17 +584,23 @@ ${header(society, "Loan Disbursement Receipt", `Voucher ${disbursement.disbursem
   <div class="field"><b>Disbursement Date</b><span>${esc(formatDate(disbursement.txn_date))}</span></div>
   <div class="field"><b>Loan Application</b><span>${esc(application.application_number)}</span></div>
   <div class="field"><b>Loan Product</b><span>${esc(product ? `${product.code} — ${product.name}` : "—")}</span></div>
+  <div class="field"><b>Interest Rate</b><span>${esc(application.interest_rate)}% p.a.</span></div>
   <div class="field"><b>Payment Mode</b><span style="text-transform:capitalize">${esc(disbursement.payment_mode)}</span></div>
   <div class="field"><b>Disbursement Status</b><span style="text-transform:capitalize">${esc(disbursement.status)}</span></div>
   <div class="field"><b>Reference / UTR</b><span>${esc(disbursement.reference_no || "—")}</span></div>
-  <div class="field"><b>Remarks</b><span>${esc(disbursement.remarks || "—")}</span></div>
+  ${upfrontInt > 0 ? `<div class="field"><b>Upfront Interest Ref</b><span>${esc(disbursement.upfront_interest_ref || "—")} (${disbursement.interest_period_days ?? 30} days)</span></div>` : ""}
+  <div class="field" style="grid-column:span 2"><b>Remarks</b><span>${esc(disbursement.remarks || "—")}</span></div>
 </div>
 <div class="cards" style="margin-top:14px;">
-  <div class="card"><span>Requested Loan</span><strong>${esc(formatCurrency(application.requested_amount))}</strong></div>
   <div class="card"><span>Approved Loan</span><strong>${esc(formatCurrency(approvedAmt))}</strong></div>
-  <div class="card" style="border-left:4px solid #059669;"><span>Amount Disbursed (This Voucher)</span><strong>${esc(formatCurrency(disbursement.amount))}</strong></div>
+  <div class="card"><span>Gross Disbursed</span><strong>${esc(formatCurrency(grossAmt))}</strong></div>
+  ${upfrontInt > 0 ? `<div class="card"><span>Upfront Interest Withheld</span><strong>${esc(formatCurrency(upfrontInt))}</strong></div>` : ""}
+  <div class="card" style="border-left:4px solid #059669;"><span>Net Amount Paid</span><strong>${esc(formatCurrency(netPaid))}</strong></div>
   <div class="card"><span>Total Disbursed to Date</span><strong>${esc(formatCurrency(disbursedTotal))}</strong></div>
   <div class="card"><span>Remaining Disbursement</span><strong>${esc(formatCurrency(remainingAmt))}</strong></div>
+</div>
+<div style="margin-top:10px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:12px;">
+  <b>Amount in Words:</b> ${esc(amountInWords(netPaid))}
 </div>
 <div class="signs" style="margin-top:46px;"><div>Borrower Signature</div><div>Cashier / Accountant</div><div>Authorized Signatory</div></div>
 ${footerBlock()}`;

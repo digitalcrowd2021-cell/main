@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogT
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import { AmountInWords } from "@/components/ui/amount-in-words";
 import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
 import type { ThermalReceiptData } from "@/lib/thermal-print";
 import { ThermalReceiptDialog } from "@/components/thermal-receipt-dialog";
@@ -408,6 +409,7 @@ export function TransactionDialog({
             <div>
               <Label className="mb-1.5 block">Amount</Label>
               <Input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <AmountInWords value={amount} />
             </div>
           </div>
           {txnType === "transfer_out" && (

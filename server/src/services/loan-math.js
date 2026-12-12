@@ -198,3 +198,43 @@ export function buildScheduleRows({
     totalRepayment: fromPaise(sumPrincipalP + sumInterestP),
   };
 }
+
+/**
+ * Decimal-safe upfront interest calculation:
+ *   Interest = Principal * Annual Rate * Days / (100 * DayCountBasis)
+ *   Net Disbursement = Principal - Interest
+ */
+export function computeUpfrontInterest({
+  principalAmount,
+  annualRate,
+  days,
+  dayCountConvention = 'actual_365',
+}) {
+  const grossP = toPaise(principalAmount);
+  const periodDays = Math.max(0, Math.round(Number(days || 0)));
+  const rate = Number(annualRate || 0);
+  if (grossP <= 0n || periodDays <= 0 || rate <= 0) {
+    return {
+      grossAmount: fromPaise(grossP),
+      upfrontInterest: 0,
+      netDisbursement: fromPaise(grossP),
+      days: periodDays,
+      annualRate: rate,
+      dayCountConvention,
+    };
+  }
+  const annualRateBps = BigInt(Math.round(rate * 100));
+  const dayBasis = dayCountConvention === 'actual_360' ? 360n : 365n;
+  const interestP = divRoundHalfUp(grossP * annualRateBps * BigInt(periodDays), 10000n * dayBasis);
+  if (interestP >= grossP) {
+    throw new Error('Upfront interest deduction cannot equal or exceed gross disbursement amount');
+  }
+  return {
+    grossAmount: fromPaise(grossP),
+    upfrontInterest: fromPaise(interestP),
+    netDisbursement: fromPaise(grossP - interestP),
+    days: periodDays,
+    annualRate: rate,
+    dayCountConvention,
+  };
+}

@@ -47,6 +47,7 @@ import {
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { AmountInWords } from "@/components/ui/amount-in-words";
 import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
 import { recentFinancialYears } from "@/lib/fy";
 import { printExpenseVoucher } from "@/lib/print";
@@ -383,6 +384,7 @@ function ExpensesPage() {
                           </SelectContent>
                         </Select>
                       </div>
+                      <AmountInWords value={amount} />
                     </div>
 
                     {paymentMode === "cash" && (
@@ -437,6 +439,7 @@ function ExpensesPage() {
                           onChange={(e) => setAmount(e.target.value)}
                         />
                       </div>
+                      <AmountInWords value={amount} />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
@@ -473,6 +476,7 @@ function ExpensesPage() {
                           Click "Auto Generate" or leave empty to auto-assign from voucher.
                         </p>
                       </div>
+                      <AmountInWords value={amount} />
                     </div>
 
                     <div>

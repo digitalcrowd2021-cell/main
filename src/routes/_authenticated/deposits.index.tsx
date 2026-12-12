@@ -23,6 +23,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogT
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { AmountInWords } from "@/components/ui/amount-in-words";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
@@ -302,7 +303,7 @@ function OpenDepositDialog({ products }: { products: DepositProduct[] }) {
               <SelectContent>{products.filter((p) => p.is_active).map((p) => <SelectItem key={p.id} value={p.id}>{p.code} — {p.name}</SelectItem>)}</SelectContent>
             </Select>
           </div>
-          <div><Label className="mb-1.5 block">Opening amount</Label><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
+          <div><Label className="mb-1.5 block">Opening amount</Label><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /><AmountInWords value={amount} /></div>
           {selected?.product_type === "recurring" && <div><Label className="mb-1.5 block">Installment amount</Label><Input type="number" min={1} value={installment} onChange={(e) => setInstallment(e.target.value)} /></div>}
           <div><Label className="mb-1.5 block">Tenure months</Label><Input type="number" min={1} value={tenure} onChange={(e) => setTenure(e.target.value)} /></div>
           <div><Label className="mb-1.5 block">Opened date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
@@ -359,7 +360,7 @@ export function DepositTransactionDialog({ accounts, fixedAccountId }: { account
           {!fixedAccountId && <div><Label className="mb-1.5 block">Account</Label><Select value={accountId} onValueChange={setAccountId}><SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger><SelectContent>{accounts.filter((a) => a.status === "active").map((a) => <SelectItem key={a.id} value={a.id}>{a.account_number} — {a.members?.full_name} ({formatCurrency(a.balance)})</SelectItem>)}</SelectContent></Select></div>}
           <div className="grid grid-cols-2 gap-3">
             <div><Label className="mb-1.5 block">Type</Label><Select value={txnType} onValueChange={setTxnType}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="collection">Daily collection</SelectItem><SelectItem value="installment">RD installment</SelectItem><SelectItem value="deposit">Additional deposit</SelectItem><SelectItem value="interest">Interest credit</SelectItem><SelectItem value="maturity">Maturity payout</SelectItem><SelectItem value="closure">Closure payout</SelectItem><SelectItem value="refund">Refund</SelectItem><SelectItem value="penalty">Penalty</SelectItem></SelectContent></Select></div>
-            <div><Label className="mb-1.5 block">Amount</Label><Input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
+            <div><Label className="mb-1.5 block">Amount</Label><Input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} /><AmountInWords value={amount} /></div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div><Label className="mb-1.5 block">Mode</Label><Select value={mode} onValueChange={setMode}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="bank">Bank</SelectItem><SelectItem value="adjustment">Adjustment</SelectItem></SelectContent></Select></div>

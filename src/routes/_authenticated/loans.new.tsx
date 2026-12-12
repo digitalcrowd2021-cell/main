@@ -15,6 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { formatCurrency } from "@/lib/format";
+import { AmountInWords } from "@/components/ui/amount-in-words";
 import { RELATIONSHIPS } from "@/lib/constants";
 
 export const Route = createFileRoute("/_authenticated/loans/new")({
@@ -165,6 +166,7 @@ function NewLoanPage() {
                 <div>
                   <Label className="mb-1.5 block">Requested amount</Label>
                   <Input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} />
+                  <AmountInWords value={amount} />
                   {overCeiling && (
                     <p className="mt-1 text-xs text-destructive">
                       Exceeds product ceiling of {formatCurrency(product!.max_amount!)}

@@ -24,6 +24,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { AmountInWords } from "@/components/ui/amount-in-words";
 import { EditDateButton } from "@/components/edit-date-dialog";
 import { downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
 import { loanProfitApi } from "@/lib/ca-audit.functions";
@@ -81,6 +82,11 @@ function LoanDetail() {
   );
   const [disbursing, setDisbursing] = useState(false);
   const [disburseModalOpen, setDisburseModalOpen] = useState(false);
+  const [upfrontEnabled, setUpfrontEnabled] = useState(false);
+  const [upfrontDays, setUpfrontDays] = useState("30");
+  const [upfrontDestCode, setUpfrontDestCode] = useState<"2410" | "4000">("2410");
+  const [upfrontPolicy, setUpfrontPolicy] = useState<"periodic" | "upfront_only" | "upfront_and_periodic">("upfront_only");
+  const [upfrontDayCount, setUpfrontDayCount] = useState<"actual_365" | "actual_360">("actual_365");
   const [recalcOpen, setRecalcOpen] = useState(false);
   const [recalcPreview, setRecalcPreview] = useState<any>(null);
   const [recalcReason, setRecalcReason] = useState("Correct interest to Actual/365 annual reducing balance");
@@ -150,7 +156,16 @@ function LoanDetail() {
   });
 
   if (isLoading || !data) {
-    const submitDisbursement = async () => {
+    const grossDisburseAmt = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
+  const dayBasisNum = upfrontDayCount === "actual_360" ? 360 : 365;
+  const upfrontDaysNum = Math.max(0, Math.round(Number(upfrontDays || 0)));
+  const computedUpfrontInterest =
+    upfrontEnabled && grossDisburseAmt > 0 && upfrontDaysNum > 0
+      ? Math.round(((grossDisburseAmt * Number(app.interest_rate) * upfrontDaysNum) / (100 * dayBasisNum)) * 100) / 100
+      : 0;
+  const computedNetDisbursement = Math.max(0, Math.round((grossDisburseAmt - computedUpfrontInterest) * 100) / 100);
+
+  const submitDisbursement = async () => {
     const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       toast.error("Disbursement amount must be greater than zero");
@@ -173,6 +188,11 @@ function LoanDetail() {
           failure_reason: disburseFailureReason,
           remarks: disburseRemarks,
           idempotency_key: disburseKey,
+          upfront_interest_enabled: upfrontEnabled,
+          upfront_interest_days: upfrontEnabled ? upfrontDaysNum : undefined,
+          interest_destination_code: upfrontDestCode,
+          interest_collection_policy: upfrontEnabled ? upfrontPolicy : "periodic",
+          day_count_convention: upfrontDayCount,
         },
       })) as { status?: string; disbursement_number?: string };
       toast.success(
@@ -335,6 +355,15 @@ function LoanDetail() {
     }
   };
 
+  const grossDisburseAmt = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
+  const dayBasisNum = upfrontDayCount === "actual_360" ? 360 : 365;
+  const upfrontDaysNum = Math.max(0, Math.round(Number(upfrontDays || 0)));
+  const computedUpfrontInterest =
+    upfrontEnabled && grossDisburseAmt > 0 && upfrontDaysNum > 0
+      ? Math.round(((grossDisburseAmt * Number(app.interest_rate) * upfrontDaysNum) / (100 * dayBasisNum)) * 100) / 100
+      : 0;
+  const computedNetDisbursement = Math.max(0, Math.round((grossDisburseAmt - computedUpfrontInterest) * 100) / 100);
+
   const submitDisbursement = async () => {
     const parsedAmount = disburseAmount ? Number(disburseAmount) : remainingDisbursement;
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -358,6 +387,11 @@ function LoanDetail() {
           failure_reason: disburseFailureReason,
           remarks: disburseRemarks,
           idempotency_key: disburseKey,
+          upfront_interest_enabled: upfrontEnabled,
+          upfront_interest_days: upfrontEnabled ? upfrontDaysNum : undefined,
+          interest_destination_code: upfrontDestCode,
+          interest_collection_policy: upfrontEnabled ? upfrontPolicy : "periodic",
+          day_count_convention: upfrontDayCount,
         },
       })) as { status?: string; disbursement_number?: string };
       toast.success(
@@ -1022,6 +1056,74 @@ function LoanDetail() {
                 value={disburseAmount}
                 onChange={(e) => setDisburseAmount(e.target.value)}
               />
+              <AmountInWords value={grossDisburseAmt} />
+            </div>
+            <div className="space-y-3 rounded-md border border-primary/20 bg-primary/5 p-3">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-semibold uppercase tracking-wide">Upfront Interest Deduction</Label>
+                <Switch checked={upfrontEnabled} onCheckedChange={setUpfrontEnabled} />
+              </div>
+              {upfrontEnabled && (
+                <div className="space-y-2.5 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label className="mb-1 block text-[11px]">Interest Period (Days)</Label>
+                      <Input type="number" min={1} value={upfrontDays} onChange={(e) => setUpfrontDays(e.target.value)} />
+                    </div>
+                    <div>
+                      <Label className="mb-1 block text-[11px]">Day-Count Convention</Label>
+                      <select
+                        className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+                        value={upfrontDayCount}
+                        onChange={(e) => setUpfrontDayCount(e.target.value as "actual_365" | "actual_360")}
+                      >
+                        <option value="actual_365">Actual/365</option>
+                        <option value="actual_360">Actual/360</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label className="mb-1 block text-[11px]">Interest Destination</Label>
+                      <select
+                        className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+                        value={upfrontDestCode}
+                        onChange={(e) => setUpfrontDestCode(e.target.value as "2410" | "4000")}
+                      >
+                        <option value="2410">2410 · Unearned Interest (Liability)</option>
+                        <option value="4000">4000 · Loan Interest Income</option>
+                      </select>
+                    </div>
+                    <div>
+                      <Label className="mb-1 block text-[11px]">Repayment Treatment</Label>
+                      <select
+                        className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+                        value={upfrontPolicy}
+                        onChange={(e) => setUpfrontPolicy(e.target.value as "periodic" | "upfront_only" | "upfront_and_periodic")}
+                      >
+                        <option value="upfront_only">Interest Deducted Upfront Only</option>
+                        <option value="upfront_and_periodic">Upfront + Remaining Periodic</option>
+                        <option value="periodic">Periodic Only</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 rounded border bg-background p-2">
+                    <div>
+                      <span className="text-muted-foreground">Gross</span>
+                      <p className="font-semibold tabular-nums">{formatCurrency(grossDisburseAmt)}</p>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Upfront Int. ({app.interest_rate}%)</span>
+                      <p className="font-semibold text-destructive tabular-nums">-{formatCurrency(computedUpfrontInterest)}</p>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Net Paid</span>
+                      <p className="font-semibold text-success tabular-nums">{formatCurrency(computedNetDisbursement)}</p>
+                    </div>
+                  </div>
+                  <AmountInWords value={computedNetDisbursement} />
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>

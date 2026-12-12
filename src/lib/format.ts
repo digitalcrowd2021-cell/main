@@ -90,7 +90,7 @@ export function initials(name: string | null | undefined): string {
     .join("");
 }
 
-export function amountInWords(value: string | number): string {
+export function amountInWords(value: string | number | null | undefined): string {
   const units = [
     "Zero","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve",
     "Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen",
@@ -98,24 +98,32 @@ export function amountInWords(value: string | number): string {
   const tens = ["","","Twenty","Thirty","Forty","Fifty","Sixty","Seventy","Eighty","Ninety"];
 
   const two = (n: number): string =>
-    n < 20 ? units[n]! : `${tens[Math.floor(n / 10)]!}${n % 10 ? " " + units[n % 10]! : ""}`;
+    n < 20 ? units[n]! : `${tens[Math.floor(n / 10)]!}${n % 10 ? "-" + units[n % 10]! : ""}`;
 
-  const paise = toPaise(value);
-  const rupees = Number(paise / 100n);
-  const fraction = Number(paise % 100n);
-
-  const parts: string[] = [];
-  const push = (n: number, label: string) => {
-    if (n > 0) parts.push(`${two(n)} ${label}`.trim());
+  const intWords = (num: number): string => {
+    if (num === 0) return "Zero";
+    const parts: string[] = [];
+    const crore = Math.floor(num / 10000000);
+    if (crore > 0) parts.push(`${crore >= 100 ? intWords(crore) : two(crore)} Crore`);
+    const lakh = Math.floor((num % 10000000) / 100000);
+    if (lakh > 0) parts.push(`${two(lakh)} Lakh`);
+    const thousand = Math.floor((num % 100000) / 1000);
+    if (thousand > 0) parts.push(`${two(thousand)} Thousand`);
+    const hundred = Math.floor((num % 1000) / 100);
+    if (hundred > 0) parts.push(`${units[hundred]!} Hundred`);
+    const last = num % 100;
+    if (last > 0) parts.push(two(last));
+    return parts.join(" ");
   };
-  push(Math.floor(rupees / 10000000), "Crore");
-  push(Math.floor((rupees % 10000000) / 100000), "Lakh");
-  push(Math.floor((rupees % 100000) / 1000), "Thousand");
-  push(Math.floor((rupees % 1000) / 100), "Hundred");
-  const last = rupees % 100;
-  if (last > 0) parts.push(two(last));
-  if (parts.length === 0) parts.push("Zero");
 
-  const rupeeWords = `${parts.join(" ")} Rupees`;
-  return fraction > 0 ? `${rupeeWords} and ${two(fraction)} Paise Only` : `${rupeeWords} Only`;
+  if (value === null || value === undefined || value === "") return "Rupees Zero Only.";
+  const raw = String(value).replace(/,/g, "").trim();
+  if (!raw || raw === "-" || raw === ".") return "Rupees Zero Only.";
+  const neg = raw.startsWith("-");
+  const paiseAbs = toPaise(raw);
+  const rupees = Number(paiseAbs / 100n);
+  const fraction = Number(paiseAbs % 100n);
+  const prefix = neg && paiseAbs > 0n ? "Minus " : "";
+  const rupeeWords = `${prefix}Rupees ${intWords(rupees)}`;
+  return fraction > 0 ? `${rupeeWords} and ${two(fraction)} Paise Only.` : `${rupeeWords} Only.`;
 }

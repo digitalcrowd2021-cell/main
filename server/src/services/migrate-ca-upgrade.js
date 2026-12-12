@@ -20,6 +20,7 @@ export async function migrateCaUpgrade() {
   await ensureColumn('loan_products', 'interest_period', "VARCHAR(20) NOT NULL DEFAULT 'annual'");
   await ensureColumn('loan_products', 'processing_fee_rate', 'DECIMAL(6,2) NOT NULL DEFAULT 0.00');
   await ensureColumn('loan_products', 'late_penalty_rate', 'DECIMAL(6,2) NOT NULL DEFAULT 0.00');
+  await ensureColumn('loan_products', 'interest_collection_policy', "VARCHAR(40) NOT NULL DEFAULT 'periodic'");
 
   await ensureColumn('loan_applications', 'repayment_frequency', "VARCHAR(20) NOT NULL DEFAULT 'monthly'");
   await ensureColumn('loan_applications', 'interest_period', "VARCHAR(20) NOT NULL DEFAULT 'annual'");
@@ -30,6 +31,15 @@ export async function migrateCaUpgrade() {
   await ensureColumn('loan_applications', 'terms_confirmed_at', 'DATETIME(6) NULL');
   await ensureColumn('loan_applications', 'terms_confirmed_by', 'CHAR(36) NULL');
   await ensureColumn('loan_applications', 'day_count_convention', "VARCHAR(20) NOT NULL DEFAULT 'actual_365'");
+  await ensureColumn('loan_applications', 'interest_collection_policy', "VARCHAR(40) NOT NULL DEFAULT 'periodic'");
+
+  await ensureColumn('loan_disbursements', 'gross_amount', 'DECIMAL(18,2) NOT NULL DEFAULT 0.00');
+  await ensureColumn('loan_disbursements', 'upfront_interest_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
+  await ensureColumn('loan_disbursements', 'upfront_interest_amount', 'DECIMAL(18,2) NOT NULL DEFAULT 0.00');
+  await ensureColumn('loan_disbursements', 'net_disbursement_amount', 'DECIMAL(18,2) NOT NULL DEFAULT 0.00');
+  await ensureColumn('loan_disbursements', 'interest_period_days', 'INT NULL');
+  await ensureColumn('loan_disbursements', 'interest_destination_code', "VARCHAR(20) NOT NULL DEFAULT '2410'");
+  await ensureColumn('loan_disbursements', 'upfront_interest_ref', 'VARCHAR(60) NULL');
 
   await ensureColumn('loan_schedules', 'opening_principal', 'DECIMAL(18,2) NOT NULL DEFAULT 0.00');
   await ensureColumn('loan_schedules', 'actual_days', 'INT NOT NULL DEFAULT 0');
@@ -91,6 +101,7 @@ export async function migrateCaUpgrade() {
   // 4. Chart of Accounts additions (without duplicating existing codes)
   const extraHeads = [
     { code: '2400', name: 'Interest Payable', account_type: 'liability' },
+    { code: '2410', name: 'Unearned Loan Interest', account_type: 'liability' },
     { code: '3200', name: 'Retained Earnings', account_type: 'equity' },
     { code: '4210', name: 'Audit Fee Income', account_type: 'income' },
     { code: '4300', name: 'Penalty & Late Fee Income', account_type: 'income' },

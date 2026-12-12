@@ -518,6 +518,11 @@ router.post(
         failure_reason: z.string().optional().or(z.literal('')),
         idempotency_key: z.string().max(120).optional().or(z.literal('')),
         override_balance: z.boolean().optional(),
+        upfront_interest_enabled: z.boolean().optional().default(false),
+        upfront_interest_days: z.coerce.number().int().min(1).max(3650).optional(),
+        interest_destination_code: z.enum(['2410', '4000']).optional().default('2410'),
+        interest_collection_policy: z.enum(['periodic', 'upfront_only', 'upfront_and_periodic']).optional().default('periodic'),
+        day_count_convention: z.enum(['actual_365', 'actual_360']).optional(),
       }),
       req.body,
     );
