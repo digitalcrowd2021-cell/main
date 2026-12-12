@@ -23,7 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
+import { downloadTablePdf, exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
 import { recentFinancialYears } from "@/lib/fy";
 
 export const Route = createFileRoute("/_authenticated/accounting/")({
@@ -191,8 +191,28 @@ function AccountingPage() {
                 <Scale className="size-4 text-primary" /> Trial balance — {fy.label}
               </CardTitle>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => exportToCsv("trial-balance", trialColumns, trialRows)}>
+                <Button variant="outline" size="sm" onClick={() => exportToCsv(`Unity_Trial_Balance_${fy.label}`, trialColumns, trialRows)}>
                   <Download className="mr-1.5 size-4" /> Excel/CSV
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    await downloadTablePdf(
+                      `Unity_Trial_Balance_${fy.label}`,
+                      {
+                        societyName: session?.society?.name ?? "Unity Co-operative Society",
+                        reportTitle: "Trial Balance",
+                        range: `${formatDate(fy.start)} – ${formatDate(fy.end)}`,
+                        generatedBy: session?.profile?.full_name ?? undefined,
+                      },
+                      trialColumns,
+                      trialRows,
+                    );
+                    toast.success("PDF downloaded");
+                  }}
+                >
+                  <Download className="mr-1.5 size-4" /> PDF
                 </Button>
                 <Button
                   variant="outline"
@@ -210,7 +230,7 @@ function AccountingPage() {
                     )
                   }
                 >
-                  <Printer className="mr-1.5 size-4" /> Print / PDF
+                  <Printer className="mr-1.5 size-4" /> Print
                 </Button>
               </div>
             </CardHeader>
@@ -303,9 +323,47 @@ function Book({ book, from, to, label }: { book: "cash" | "bank"; from: string; 
         <CardTitle className="text-base capitalize">
           {book} book — {label} {data?.head ? `(${data.head.name})` : ""}
         </CardTitle>
-        <Button variant="outline" size="sm" onClick={() => exportToCsv(`${book}-book`, columns, rows)}>
-          <Download className="mr-1.5 size-4" /> Excel/CSV
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => exportToCsv(`Unity_${book}_Book_${label}`, columns, rows)}>
+            <Download className="mr-1.5 size-4" /> Excel/CSV
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={async () => {
+              await downloadTablePdf(
+                `Unity_${book}_Book_${label}`,
+                {
+                  societyName: "Unity Co-operative Society",
+                  reportTitle: `${book === "cash" ? "Cash" : "Bank"} Book — ${label}`,
+                  range: `${formatDate(from)} – ${formatDate(to)}`,
+                },
+                columns,
+                rows,
+              );
+              toast.success("PDF downloaded");
+            }}
+          >
+            <Download className="mr-1.5 size-4" /> PDF
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              exportToPdf(
+                {
+                  societyName: "Unity Co-operative Society",
+                  reportTitle: `${book === "cash" ? "Cash" : "Bank"} Book — ${label}`,
+                  range: `${formatDate(from)} – ${formatDate(to)}`,
+                },
+                columns,
+                rows,
+              )
+            }
+          >
+            <Printer className="mr-1.5 size-4" /> Print
+          </Button>
+        </div>
       </CardHeader>
       <CardContent className="p-0">
         <div className="overflow-x-auto">

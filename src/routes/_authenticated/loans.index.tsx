@@ -2,7 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Banknote, Download, Plus, Settings2 } from "lucide-react";
+import { Banknote, Plus, Settings2 } from "lucide-react";
 import { listLoanApplications } from "@/lib/loans.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,8 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
-import { exportToCsv, type ExportColumn } from "@/lib/export";
+import { ExportActions } from "@/components/export-actions";
+import type { ExportColumn } from "@/lib/export";
 
 export const Route = createFileRoute("/_authenticated/loans/")({
   head: () => ({
@@ -106,9 +107,13 @@ function LoansPage() {
                 <Settings2 className="mr-1.5 size-4" /> Loan products
               </Link>
             </Button>
-            <Button variant="outline" onClick={() => exportToCsv("loan-applications", columns, rows)}>
-              <Download className="mr-1.5 size-4" /> Excel/CSV
-            </Button>
+            <ExportActions
+              module="loans"
+              reportTitle="Loan Applications Register"
+              fileName="Unity_Loan_Applications"
+              columns={columns}
+              rows={rows}
+            />
             <Button asChild>
               <Link to="/loans/new">
                 <Plus className="mr-1.5 size-4" /> New application

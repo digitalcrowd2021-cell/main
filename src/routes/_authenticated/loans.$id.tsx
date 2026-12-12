@@ -26,7 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { AmountInWords } from "@/components/ui/amount-in-words";
 import { EditDateButton } from "@/components/edit-date-dialog";
-import { downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
+import { downloadLoanDisbursementReceiptPdf, downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
 import { loanProfitApi } from "@/lib/ca-audit.functions";
 import { useSession } from "@/hooks/use-session";
 
@@ -62,7 +62,7 @@ const statusTone: Record<string, string> = {
 function LoanDetail() {
   const { id } = Route.useParams();
   const queryClient = useQueryClient();
-  const { can } = useSession();
+  const { can, session } = useSession();
 
   const fetchApplication = useServerFn(getLoanApplication);
   const decide = useServerFn(decideLoanApplication);
@@ -248,7 +248,7 @@ function LoanDetail() {
 
   const handlePrintSchedule = () =>
     printLoanSchedule(
-      null,
+      session?.society,
       app,
       {
         member_number: app.members.member_number,
@@ -267,7 +267,7 @@ function LoanDetail() {
     setDownloadingPdf(true);
     try {
       await downloadLoanSchedulePdf(
-        null,
+        session?.society,
         app,
         {
           member_number: app.members.member_number,
@@ -702,28 +702,57 @@ function LoanDetail() {
                           <td className="p-3 text-right">
                             <div className="flex justify-end gap-1.5">
                               {d.status === "completed" && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() =>
-                                    printLoanDisbursementReceipt(
-                                      null,
-                                      app,
-                                      {
-                                        member_number: app.members.member_number,
-                                        full_name: app.members.full_name,
-                                        mobile: app.members.mobile,
-                                        address: [app.members.address, app.members.city, app.members.state]
-                                          .filter(Boolean)
-                                          .join(", "),
-                                      },
-                                      app.loan_products,
-                                      d,
-                                    )
-                                  }
-                                >
-                                  <Printer className="mr-1 size-3.5" /> Receipt
-                                </Button>
+                                <>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      printLoanDisbursementReceipt(
+                                        session?.society,
+                                        app,
+                                        {
+                                          member_number: app.members.member_number,
+                                          full_name: app.members.full_name,
+                                          mobile: app.members.mobile,
+                                          address: [app.members.address, app.members.city, app.members.state]
+                                            .filter(Boolean)
+                                            .join(", "),
+                                        },
+                                        app.loan_products,
+                                        d,
+                                      )
+                                    }
+                                  >
+                                    <Printer className="mr-1 size-3.5" /> Receipt
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={async () => {
+                                      try {
+                                        await downloadLoanDisbursementReceiptPdf(
+                                          session?.society,
+                                          app,
+                                          {
+                                            member_number: app.members.member_number,
+                                            full_name: app.members.full_name,
+                                            mobile: app.members.mobile,
+                                            address: [app.members.address, app.members.city, app.members.state]
+                                              .filter(Boolean)
+                                              .join(", "),
+                                          },
+                                          app.loan_products,
+                                          d,
+                                        );
+                                        toast.success("Receipt PDF downloaded");
+                                      } catch (err) {
+                                        toast.error(err instanceof Error ? err.message : "Failed to download receipt PDF");
+                                      }
+                                    }}
+                                  >
+                                    <Download className="mr-1 size-3.5" /> PDF
+                                  </Button>
+                                </>
                               )}
                               <EditDateButton
                                 size="icon"

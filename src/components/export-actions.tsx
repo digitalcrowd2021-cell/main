@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Printer, Lock } from "lucide-react";
+import { Download, FileText, Printer, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/hooks/use-session";
 import { logClientAudit } from "@/lib/audit.functions";
-import { exportToCsv, exportToPdf, type ExportColumn, type ReportMeta } from "@/lib/export";
+import { downloadTablePdf, exportToCsv, exportToPdf, type ExportColumn, type ReportMeta } from "@/lib/export";
 
 /**
  * RBAC-enforced export/print buttons.
@@ -84,18 +84,38 @@ export function ExportActions<T>({
         </Button>
       )}
       {canPrint && (
-        <Button
-          variant="outline"
-          disabled={empty || busy}
-          onClick={async () => {
-            setBusy(true);
-            exportToPdf(meta, columns, rows);
-            await record("print");
-            setBusy(false);
-          }}
-        >
-          <Printer className="mr-1.5 size-4" /> Print / PDF
-        </Button>
+        <>
+          <Button
+            variant="outline"
+            disabled={empty || busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await downloadTablePdf(fileName, meta, columns, rows);
+                await record("export");
+                toast.success("PDF downloaded");
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to generate PDF");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <FileText className="mr-1.5 size-4" /> Download PDF
+          </Button>
+          <Button
+            variant="outline"
+            disabled={empty || busy}
+            onClick={async () => {
+              setBusy(true);
+              exportToPdf(meta, columns, rows);
+              await record("print");
+              setBusy(false);
+            }}
+          >
+            <Printer className="mr-1.5 size-4" /> Print
+          </Button>
+        </>
       )}
     </>
   );

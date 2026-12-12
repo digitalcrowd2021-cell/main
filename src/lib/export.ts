@@ -12,17 +12,20 @@ function escapeCsv(value: unknown): string {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** Excel-compatible CSV download. */
+/** Excel-compatible CSV download (safe for desktop & mobile browsers). */
 export function exportToCsv<T>(filename: string, columns: ExportColumn<T>[], rows: T[]) {
   const head = columns.map((c) => escapeCsv(c.header)).join(",");
   const body = rows.map((r) => columns.map((c) => escapeCsv(c.value(r))).join(",")).join("\n");
   const blob = new Blob(["\uFEFF" + head + "\n" + body], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
+  a.style.display = "none";
   a.href = url;
   a.download = filename.endsWith(".csv") ? filename : `${filename}.csv`;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function escapeHtml(value: unknown): string {
@@ -31,7 +34,34 @@ function escapeHtml(value: unknown): string {
   );
 }
 
-/** Opens a print-ready, professionally formatted report (Print → Save as PDF). */
+function printHtmlWithFallback(html: string) {
+  const w = window.open("", "_blank", "width=1024,height=768");
+  if (w) {
+    w.document.write(html);
+    w.document.close();
+    return;
+  }
+  const iframe = document.createElement("iframe");
+  iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
+  iframe.setAttribute("aria-hidden", "true");
+  document.body.appendChild(iframe);
+  const doc = iframe.contentDocument;
+  if (doc) {
+    doc.open();
+    doc.write(html.replace(/<script>window\.onload\s*=\s*\(\)\s*=>\s*\{?\s*window\.print\(\);?\s*\}?<\/script>/i, ""));
+    doc.close();
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => iframe.remove(), 2500);
+    }, 250);
+  } else {
+    iframe.remove();
+    import("sonner").then(({ toast }) => toast.error("Unable to open print preview."));
+  }
+}
+
+/** Opens a print-ready, professionally formatted report (Print -> Save as PDF). */
 export function exportToPdf<T>(meta: ReportMeta, columns: ExportColumn<T>[], rows: T[]) {
   const generated = new Intl.DateTimeFormat("en-IN", {
     dateStyle: "medium",
@@ -73,11 +103,121 @@ export function exportToPdf<T>(meta: ReportMeta, columns: ExportColumn<T>[], row
 <script>window.onload = () => { window.print(); }</script>
 </body></html>`;
 
-  const w = window.open("", "_blank", "width=1024,height=768");
-  if (!w) {
-    import("sonner").then(({ toast }) => toast.error("Please allow popups in your browser to print or save as PDF."));
-    return;
+  printHtmlWithFallback(html);
+}
+
+/** Direct multi-page A4 PDF file download using jsPDF (safe for large tables & mobile). */
+export async function downloadTablePdf<T>(
+  filename: string,
+  meta: ReportMeta,
+  columns: ExportColumn<T>[],
+  rows: T[],
+) {
+  const { jsPDF } = await import("jspdf");
+  const landscape = columns.length > 6;
+  const pdf = new jsPDF({ orientation: landscape ? "landscape" : "portrait", unit: "mm", format: "a4", compress: true });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 12;
+  const usableWidth = pageWidth - margin * 2;
+  const colWidth = usableWidth / Math.max(1, columns.length);
+
+  const generated = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(new Date());
+
+  const drawHeader = (isFirstPage: boolean) => {
+    let y = margin;
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(isFirstPage ? 13 : 10);
+    pdf.setTextColor(28, 35, 51);
+    pdf.text(meta.societyName || "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.", margin, y + 4);
+    y += isFirstPage ? 7 : 5;
+
+    pdf.setFontSize(isFirstPage ? 11 : 9);
+    pdf.setTextColor(44, 58, 99);
+    pdf.text(meta.reportTitle, margin, y + 3);
+    y += 5;
+
+    if (isFirstPage) {
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(8.5);
+      pdf.setTextColor(91, 100, 121);
+      const parts = [
+        meta.range ? `Period: ${meta.range}` : "",
+        `Generated: ${generated}`,
+        meta.generatedBy ? `By: ${meta.generatedBy}` : "",
+        `Records: ${rows.length}`,
+      ].filter(Boolean);
+      pdf.text(parts.join("   |   "), margin, y + 3);
+      y += 5;
+    }
+
+    pdf.setDrawColor(44, 58, 99);
+    pdf.setLineWidth(0.5);
+    pdf.line(margin, y, pageWidth - margin, y);
+    y += 3;
+
+    // Table header
+    pdf.setFillColor(238, 241, 247);
+    pdf.rect(margin, y, usableWidth, 7, "F");
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(8);
+    pdf.setTextColor(28, 35, 51);
+    columns.forEach((c, idx) => {
+      const txt = pdf.splitTextToSize(String(c.header), colWidth - 2)[0] ?? "";
+      pdf.text(txt, margin + idx * colWidth + 1.5, y + 4.8);
+    });
+    return y + 7;
+  };
+
+  let y = drawHeader(true);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(8);
+
+  rows.forEach((row, rIdx) => {
+    const cellLines = columns.map((c) => {
+      const raw = c.value(row);
+      const str = raw === null || raw === undefined ? "" : String(raw);
+      return pdf.splitTextToSize(str, colWidth - 2.5);
+    });
+    const maxLines = Math.max(1, ...cellLines.map((l) => l.length));
+    const rowH = Math.max(6, maxLines * 3.8 + 2.2);
+
+    if (y + rowH > pageHeight - 14) {
+      pdf.addPage();
+      y = drawHeader(false);
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(8);
+    }
+
+    if (rIdx % 2 === 1) {
+      pdf.setFillColor(250, 251, 253);
+      pdf.rect(margin, y, usableWidth, rowH, "F");
+    }
+    pdf.setDrawColor(211, 217, 230);
+    pdf.setLineWidth(0.15);
+    pdf.rect(margin, y, usableWidth, rowH, "S");
+
+    pdf.setTextColor(28, 35, 51);
+    cellLines.forEach((lines, idx) => {
+      pdf.text(lines, margin + idx * colWidth + 1.5, y + 4);
+    });
+    y += rowH;
+  });
+
+  if (rows.length === 0) {
+    pdf.setTextColor(91, 100, 121);
+    pdf.text("No records found for the selected criteria.", margin + 2, y + 6);
   }
-  w.document.write(html);
-  w.document.close();
+
+  const totalPages = pdf.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    pdf.setPage(p);
+    pdf.setFontSize(8);
+    pdf.setTextColor(107, 116, 136);
+    pdf.text(meta.societyName || "Unity Co-operative Society", margin, pageHeight - 6);
+    pdf.text(`Page ${p} of ${totalPages}`, pageWidth - margin - 20, pageHeight - 6);
+  }
+
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]+/g, "-");
+  pdf.save(safeName.endsWith(".pdf") ? safeName : `${safeName}.pdf`);
 }

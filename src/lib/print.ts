@@ -51,9 +51,29 @@ ${autoPrint ? "<script>window.onload=()=>window.print();</script>" : ""}</body><
 function open(title: string, body: string, extraCss = "") {
   const html = buildHtml(title, body, extraCss, true);
   const w = window.open("", "_blank", "width=1024,height=768");
-  if (!w) return;
-  w.document.write(html);
-  w.document.close();
+  if (w) {
+    w.document.write(html);
+    w.document.close();
+    return;
+  }
+  // Popup-blocker / mobile WebView fallback using hidden iframe
+  const iframe = document.createElement("iframe");
+  iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
+  iframe.setAttribute("aria-hidden", "true");
+  document.body.appendChild(iframe);
+  const doc = iframe.contentDocument;
+  if (doc) {
+    doc.open();
+    doc.write(buildHtml(title, body, extraCss, false));
+    doc.close();
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => iframe.remove(), 2500);
+    }, 300);
+  } else {
+    iframe.remove();
+  }
 }
 
 /**
@@ -105,11 +125,15 @@ async function downloadHtmlAsPdf(filename: string, title: string, body: string, 
     iframe.style.height = `${contentHeight}px`;
 
     const canvas = await html2canvas(doc.body, {
-      scale: 2,
+      scale: contentHeight > 6000 ? 1 : 2,
       useCORS: true,
       backgroundColor: "#ffffff",
       width: 794,
       windowWidth: 794,
+      scrollX: 0,
+      scrollY: 0,
+      x: 0,
+      y: 0,
     });
 
     const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
@@ -406,6 +430,9 @@ function buildLoanScheduleBody(
     disbursement_number: string;
     txn_date: string;
     amount: number | string;
+    gross_amount?: number | string;
+    upfront_interest_amount?: number | string;
+    net_disbursement_amount?: number | string;
     payment_mode: string;
     status: string;
     reference_no?: string | null;
@@ -462,12 +489,16 @@ ${header(society, "Loan Statement & Repayment Schedule", `Application ${applicat
 </div>
 ${
   disbursements.length > 0
-    ? `<h3>Disbursement transactions</h3><table><thead><tr><th>Disbursement No.</th><th>Date</th><th>Mode</th><th>Status</th><th>Reference</th><th class="num">Amount</th></tr></thead><tbody>${disbursements
+    ? `<h3>Disbursement transactions</h3><table><thead><tr><th>Disbursement No.</th><th>Date</th><th>Mode</th><th>Status</th><th>Reference</th><th class="num">Gross</th><th class="num">Upfront Int.</th><th class="num">Net Paid</th></tr></thead><tbody>${disbursements
         .map(
-          (d) =>
-            `<tr><td>${esc(d.disbursement_number)}</td><td>${esc(formatDate(d.txn_date))}</td><td style="text-transform:capitalize">${esc(d.payment_mode)}</td><td style="text-transform:capitalize">${esc(d.status)}</td><td>${esc(d.reference_no || d.remarks || "—")}</td><td class="num">${esc(formatCurrency(d.amount))}</td></tr>`,
+          (d) => {
+            const g = Number(d.gross_amount || d.amount || 0);
+            const u = Number(d.upfront_interest_amount ?? 0);
+            const n = u > 0 ? Number(d.net_disbursement_amount ?? (g - u)) : g;
+            return `<tr><td>${esc(d.disbursement_number)}</td><td>${esc(formatDate(d.txn_date))}</td><td style="text-transform:capitalize">${esc(d.payment_mode)}</td><td style="text-transform:capitalize">${esc(d.status)}</td><td>${esc(d.reference_no || d.remarks || "—")}</td><td class="num">${esc(formatCurrency(g))}</td><td class="num">${esc(formatCurrency(u))}</td><td class="num">${esc(formatCurrency(n))}</td></tr>`;
+          },
         )
-        .join("")}</tbody><tfoot><tr><td colspan="5">Total Disbursed (Completed only)</td><td class="num">${esc(formatCurrency(disbursedAmt))}</td></tr></tfoot></table>`
+        .join("")}</tbody><tfoot><tr><td colspan="7">Total Disbursed (Completed only)</td><td class="num">${esc(formatCurrency(disbursedAmt))}</td></tr></tfoot></table>`
     : ""
 }
 ${
@@ -540,7 +571,7 @@ export async function downloadLoanSchedulePdf(
 }
 
 /** Printable official loan disbursement receipt reflecting exact disbursed vs approved/requested amounts. */
-export function printLoanDisbursementReceipt(
+function buildLoanDisbursementReceiptBody(
   society: PrintSociety | null | undefined,
   application: {
     application_number: string;
@@ -605,7 +636,35 @@ ${header(society, "Loan Disbursement Receipt", `Voucher ${disbursement.disbursem
 </div>
 <div class="signs" style="margin-top:46px;"><div>Borrower Signature</div><div>Cashier / Accountant</div><div>Authorized Signatory</div></div>
 ${footerBlock()}`;
+  return body;
+}
+
+/** Printable official loan disbursement receipt reflecting exact disbursed vs approved/requested amounts. */
+export function printLoanDisbursementReceipt(
+  society: PrintSociety | null | undefined,
+  application: Parameters<typeof buildLoanDisbursementReceiptBody>[1],
+  member: Parameters<typeof buildLoanDisbursementReceiptBody>[2],
+  product: Parameters<typeof buildLoanDisbursementReceiptBody>[3],
+  disbursement: Parameters<typeof buildLoanDisbursementReceiptBody>[4],
+) {
+  const body = buildLoanDisbursementReceiptBody(society, application, member, product, disbursement);
   open(`Disbursement Receipt ${disbursement.disbursement_number}`, body);
+}
+
+/** Direct A4 PDF download for loan disbursement receipt. */
+export async function downloadLoanDisbursementReceiptPdf(
+  society: PrintSociety | null | undefined,
+  application: Parameters<typeof buildLoanDisbursementReceiptBody>[1],
+  member: Parameters<typeof buildLoanDisbursementReceiptBody>[2],
+  product: Parameters<typeof buildLoanDisbursementReceiptBody>[3],
+  disbursement: Parameters<typeof buildLoanDisbursementReceiptBody>[4],
+) {
+  const body = buildLoanDisbursementReceiptBody(society, application, member, product, disbursement);
+  await downloadHtmlAsPdf(
+    `Unity_Disbursement_Receipt_${disbursement.disbursement_number}.pdf`,
+    `Disbursement Receipt ${disbursement.disbursement_number}`,
+    body,
+  );
 }
 
 /** Printable consolidated member ledger page. */

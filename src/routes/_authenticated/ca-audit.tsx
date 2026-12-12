@@ -6,6 +6,7 @@ import {
   Download,
   FileSpreadsheet,
   Lock,
+  Printer,
   Scale,
   ShieldCheck,
   TrendingUp,
@@ -23,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
+import { downloadTablePdf, exportToCsv, exportToPdf, type ExportColumn, type ReportMeta } from "@/lib/export";
 import { recentFinancialYears } from "@/lib/fy";
 
 export const Route = createFileRoute("/_authenticated/ca-audit")({
@@ -120,10 +121,28 @@ function CaAuditPortalPage() {
     enabled: !!voucherEntryId,
   });
 
-  async function doExport<T>(name: string, kind: "csv" | "pdf", cols: ExportColumn<T>[], rows: T[]) {
-    if (kind === "csv") exportToCsv(name, cols, rows);
-    else await exportToPdf(name, cols, rows, { reportTitle: name.replace(/-/g, " ").toUpperCase(), society: session?.society });
-    void caAuditApi.logActivity(name, "export", kind.toUpperCase()).catch(() => {});
+  async function doExport<T>(name: string, kind: "csv" | "pdf" | "print", cols: ExportColumn<T>[], rows: T[]) {
+    const fileBase = `Unity_CA_${name}_${from}_to_${to}`;
+    const meta: ReportMeta = {
+      societyName: session?.society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.",
+      reportTitle: name.replace(/-/g, " ").toUpperCase(),
+      range: `${formatDate(from)} – ${formatDate(to)}`,
+      generatedBy: session?.profile?.full_name ?? undefined,
+    };
+    try {
+      if (kind === "csv") {
+        exportToCsv(fileBase, cols, rows);
+        toast.success("Excel/CSV downloaded");
+      } else if (kind === "pdf") {
+        await downloadTablePdf(fileBase, meta, cols, rows);
+        toast.success("PDF downloaded");
+      } else {
+        exportToPdf(meta, cols, rows);
+      }
+      void caAuditApi.logActivity(name, kind === "print" ? "print" : "export", kind.toUpperCase()).catch(() => {});
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Export failed");
+    }
   }
 
   return (
@@ -240,6 +259,25 @@ function CaAuditPortalPage() {
                 >
                   <Download className="mr-1.5 size-4" /> PDF
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const rows = [
+                      ...(pnlQuery.data?.income ?? []).map((r: any) => ({ type: "Income", ...r })),
+                      ...(pnlQuery.data?.expenses ?? []).map((r: any) => ({ type: "Expense", ...r })),
+                    ];
+                    void doExport("profit-loss-statement", "print", [
+                      { header: "Type", value: (r: any) => r.type },
+                      { header: "Code", value: (r: any) => r.code },
+                      { header: "Account", value: (r: any) => r.name },
+                      { header: "Current FY", value: (r: any) => formatCurrency(r.current) },
+                      { header: "Previous FY", value: (r: any) => formatCurrency(r.previous) },
+                    ], rows);
+                  }}
+                >
+                  <Printer className="mr-1.5 size-4" /> Print
+                </Button>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -320,25 +358,65 @@ function CaAuditPortalPage() {
                   {bsQuery.data?.totals?.isBalanced ? "✓ Reconciled" : "⚠ Variance detected"}
                 </CardDescription>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  const rows = [
-                    ...(bsQuery.data?.assets ?? []).map((r: any) => ({ section: "Asset", ...r })),
-                    ...(bsQuery.data?.liabilities ?? []).map((r: any) => ({ section: "Liability", ...r })),
-                    ...(bsQuery.data?.equity ?? []).map((r: any) => ({ section: "Equity", ...r })),
-                  ];
-                  void doExport("balance-sheet", "pdf", [
-                    { header: "Section", value: (r: any) => r.section },
-                    { header: "Code", value: (r: any) => r.code },
-                    { header: "Account", value: (r: any) => r.name },
-                    { header: "Balance", value: (r: any) => formatCurrency(r.balance) },
-                  ], rows);
-                }}
-              >
-                <Download className="mr-1.5 size-4" /> Export PDF
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const rows = [
+                      ...(bsQuery.data?.assets ?? []).map((r: any) => ({ section: "Asset", ...r })),
+                      ...(bsQuery.data?.liabilities ?? []).map((r: any) => ({ section: "Liability", ...r })),
+                      ...(bsQuery.data?.equity ?? []).map((r: any) => ({ section: "Equity", ...r })),
+                    ];
+                    void doExport("balance-sheet", "csv", [
+                      { header: "Section", value: (r: any) => r.section },
+                      { header: "Code", value: (r: any) => r.code },
+                      { header: "Account", value: (r: any) => r.name },
+                      { header: "Balance", value: (r: any) => r.balance },
+                    ], rows);
+                  }}
+                >
+                  <FileSpreadsheet className="mr-1.5 size-4" /> Excel / CSV
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const rows = [
+                      ...(bsQuery.data?.assets ?? []).map((r: any) => ({ section: "Asset", ...r })),
+                      ...(bsQuery.data?.liabilities ?? []).map((r: any) => ({ section: "Liability", ...r })),
+                      ...(bsQuery.data?.equity ?? []).map((r: any) => ({ section: "Equity", ...r })),
+                    ];
+                    void doExport("balance-sheet", "pdf", [
+                      { header: "Section", value: (r: any) => r.section },
+                      { header: "Code", value: (r: any) => r.code },
+                      { header: "Account", value: (r: any) => r.name },
+                      { header: "Balance", value: (r: any) => formatCurrency(r.balance) },
+                    ], rows);
+                  }}
+                >
+                  <Download className="mr-1.5 size-4" /> PDF
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const rows = [
+                      ...(bsQuery.data?.assets ?? []).map((r: any) => ({ section: "Asset", ...r })),
+                      ...(bsQuery.data?.liabilities ?? []).map((r: any) => ({ section: "Liability", ...r })),
+                      ...(bsQuery.data?.equity ?? []).map((r: any) => ({ section: "Equity", ...r })),
+                    ];
+                    void doExport("balance-sheet", "print", [
+                      { header: "Section", value: (r: any) => r.section },
+                      { header: "Code", value: (r: any) => r.code },
+                      { header: "Account", value: (r: any) => r.name },
+                      { header: "Balance", value: (r: any) => formatCurrency(r.balance) },
+                    ], rows);
+                  }}
+                >
+                  <Printer className="mr-1.5 size-4" /> Print
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="grid gap-4 md:grid-cols-2">
               <div className="overflow-x-auto rounded-md border">
@@ -443,6 +521,24 @@ function CaAuditPortalPage() {
                 >
                   <Download className="mr-1.5 size-4" /> PDF
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("trial-balance-full", "print", [
+                      { header: "Code", value: (r: any) => r.code },
+                      { header: "Account", value: (r: any) => r.name },
+                      { header: "Open Dr", value: (r: any) => formatCurrency(r.opening_debit) },
+                      { header: "Open Cr", value: (r: any) => formatCurrency(r.opening_credit) },
+                      { header: "Period Dr", value: (r: any) => formatCurrency(r.period_debit) },
+                      { header: "Period Cr", value: (r: any) => formatCurrency(r.period_credit) },
+                      { header: "Close Dr", value: (r: any) => formatCurrency(r.closing_debit) },
+                      { header: "Close Cr", value: (r: any) => formatCurrency(r.closing_credit) },
+                    ], tbQuery.data?.rows ?? [])
+                  }
+                >
+                  <Printer className="mr-1.5 size-4" /> Print
+                </Button>
               </div>
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
@@ -507,9 +603,62 @@ function CaAuditPortalPage() {
                   ))}
                 </select>
               </div>
-              <div className="text-xs text-muted-foreground">
-                Opening: <strong>{formatCurrency(glQuery.data?.openingBalance ?? 0)}</strong> · Closing:{" "}
-                <strong>{formatCurrency(glQuery.data?.closingBalance ?? 0)}</strong>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="text-xs text-muted-foreground">
+                  Opening: <strong>{formatCurrency(glQuery.data?.openingBalance ?? 0)}</strong> · Closing:{" "}
+                  <strong>{formatCurrency(glQuery.data?.closingBalance ?? 0)}</strong>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void doExport(`general-ledger-${glCode}`, "csv", [
+                        { header: "Date", value: (r: any) => r.entry_date },
+                        { header: "Voucher", value: (r: any) => r.voucher_number },
+                        { header: "Description", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Ref", value: (r: any) => r.reference_id || "" },
+                        { header: "Debit", value: (r: any) => r.debit },
+                        { header: "Credit", value: (r: any) => r.credit },
+                        { header: "Running Bal", value: (r: any) => r.running_balance },
+                      ], glQuery.data?.entries ?? [])
+                    }
+                  >
+                    <FileSpreadsheet className="mr-1.5 size-4" /> CSV
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void doExport(`general-ledger-${glCode}`, "pdf", [
+                        { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                        { header: "Voucher", value: (r: any) => r.voucher_number },
+                        { header: "Description", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Debit", value: (r: any) => formatCurrency(r.debit) },
+                        { header: "Credit", value: (r: any) => formatCurrency(r.credit) },
+                        { header: "Running Bal", value: (r: any) => formatCurrency(r.running_balance) },
+                      ], glQuery.data?.entries ?? [])
+                    }
+                  >
+                    <Download className="mr-1.5 size-4" /> PDF
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void doExport(`general-ledger-${glCode}`, "print", [
+                        { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                        { header: "Voucher", value: (r: any) => r.voucher_number },
+                        { header: "Description", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Debit", value: (r: any) => formatCurrency(r.debit) },
+                        { header: "Credit", value: (r: any) => formatCurrency(r.credit) },
+                        { header: "Running Bal", value: (r: any) => formatCurrency(r.running_balance) },
+                      ], glQuery.data?.entries ?? [])
+                    }
+                  >
+                    <Printer className="mr-1.5 size-4" /> Print
+                  </Button>
+                </div>
               </div>
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
@@ -565,11 +714,63 @@ function CaAuditPortalPage() {
                   <option value="bank">Bank Book (1010)</option>
                 </select>
               </div>
-              <div className="text-xs text-muted-foreground">
-                Open: <strong>{formatCurrency(cbQuery.data?.openingBalance ?? 0)}</strong> · Receipts:{" "}
-                <strong>{formatCurrency(cbQuery.data?.totalReceipts ?? 0)}</strong> · Payments:{" "}
-                <strong>{formatCurrency(cbQuery.data?.totalPayments ?? 0)}</strong> · Close:{" "}
-                <strong>{formatCurrency(cbQuery.data?.closingBalance ?? 0)}</strong>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="text-xs text-muted-foreground">
+                  Open: <strong>{formatCurrency(cbQuery.data?.openingBalance ?? 0)}</strong> · Receipts:{" "}
+                  <strong>{formatCurrency(cbQuery.data?.totalReceipts ?? 0)}</strong> · Payments:{" "}
+                  <strong>{formatCurrency(cbQuery.data?.totalPayments ?? 0)}</strong> · Close:{" "}
+                  <strong>{formatCurrency(cbQuery.data?.closingBalance ?? 0)}</strong>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void doExport(`${cbBook}-book`, "csv", [
+                        { header: "Date", value: (r: any) => r.entry_date },
+                        { header: "Voucher", value: (r: any) => r.voucher_number },
+                        { header: "Particulars", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Receipt (Dr)", value: (r: any) => r.debit },
+                        { header: "Payment (Cr)", value: (r: any) => r.credit },
+                        { header: "Balance", value: (r: any) => r.running_balance },
+                      ], cbQuery.data?.entries ?? [])
+                    }
+                  >
+                    <FileSpreadsheet className="mr-1.5 size-4" /> CSV
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void doExport(`${cbBook}-book`, "pdf", [
+                        { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                        { header: "Voucher", value: (r: any) => r.voucher_number },
+                        { header: "Particulars", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Receipt (Dr)", value: (r: any) => formatCurrency(r.debit) },
+                        { header: "Payment (Cr)", value: (r: any) => formatCurrency(r.credit) },
+                        { header: "Balance", value: (r: any) => formatCurrency(r.running_balance) },
+                      ], cbQuery.data?.entries ?? [])
+                    }
+                  >
+                    <Download className="mr-1.5 size-4" /> PDF
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void doExport(`${cbBook}-book`, "print", [
+                        { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                        { header: "Voucher", value: (r: any) => r.voucher_number },
+                        { header: "Particulars", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Receipt (Dr)", value: (r: any) => formatCurrency(r.debit) },
+                        { header: "Payment (Cr)", value: (r: any) => formatCurrency(r.credit) },
+                        { header: "Balance", value: (r: any) => formatCurrency(r.running_balance) },
+                      ], cbQuery.data?.entries ?? [])
+                    }
+                  >
+                    <Printer className="mr-1.5 size-4" /> Print
+                  </Button>
+                </div>
               </div>
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
@@ -613,24 +814,62 @@ function CaAuditPortalPage() {
                   {formatCurrency(savingsQuery.data?.summary?.reconciliationVariance ?? 0)}
                 </CardDescription>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  void doExport("savings-member-statements", "csv", [
-                    { header: "Member No", value: (r: any) => r.member_number },
-                    { header: "Name", value: (r: any) => r.full_name },
-                    { header: "Account", value: (r: any) => r.account_number },
-                    { header: "Opening", value: (r: any) => r.opening_balance },
-                    { header: "Deposits", value: (r: any) => r.total_deposits },
-                    { header: "Withdrawals", value: (r: any) => r.total_withdrawals },
-                    { header: "Interest", value: (r: any) => r.interest_credited },
-                    { header: "Closing", value: (r: any) => r.closing_balance },
-                  ], savingsQuery.data?.memberStatements ?? [])
-                }
-              >
-                <FileSpreadsheet className="mr-1.5 size-4" /> Export Excel/CSV
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("savings-member-statements", "csv", [
+                      { header: "Member No", value: (r: any) => r.member_number },
+                      { header: "Name", value: (r: any) => r.full_name },
+                      { header: "Account", value: (r: any) => r.account_number },
+                      { header: "Opening", value: (r: any) => r.opening_balance },
+                      { header: "Deposits", value: (r: any) => r.total_deposits },
+                      { header: "Withdrawals", value: (r: any) => r.total_withdrawals },
+                      { header: "Interest", value: (r: any) => r.interest_credited },
+                      { header: "Closing", value: (r: any) => r.closing_balance },
+                    ], savingsQuery.data?.memberStatements ?? [])
+                  }
+                >
+                  <FileSpreadsheet className="mr-1.5 size-4" /> Excel/CSV
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("savings-member-statements", "pdf", [
+                      { header: "Member No", value: (r: any) => r.member_number },
+                      { header: "Name", value: (r: any) => r.full_name },
+                      { header: "Account", value: (r: any) => r.account_number },
+                      { header: "Opening", value: (r: any) => formatCurrency(r.opening_balance) },
+                      { header: "Deposits", value: (r: any) => formatCurrency(r.total_deposits) },
+                      { header: "Withdrawals", value: (r: any) => formatCurrency(r.total_withdrawals) },
+                      { header: "Interest", value: (r: any) => formatCurrency(r.interest_credited) },
+                      { header: "Closing", value: (r: any) => formatCurrency(r.closing_balance) },
+                    ], savingsQuery.data?.memberStatements ?? [])
+                  }
+                >
+                  <Download className="mr-1.5 size-4" /> PDF
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("savings-member-statements", "print", [
+                      { header: "Member No", value: (r: any) => r.member_number },
+                      { header: "Name", value: (r: any) => r.full_name },
+                      { header: "Account", value: (r: any) => r.account_number },
+                      { header: "Opening", value: (r: any) => formatCurrency(r.opening_balance) },
+                      { header: "Deposits", value: (r: any) => formatCurrency(r.total_deposits) },
+                      { header: "Withdrawals", value: (r: any) => formatCurrency(r.total_withdrawals) },
+                      { header: "Interest", value: (r: any) => formatCurrency(r.interest_credited) },
+                      { header: "Closing", value: (r: any) => formatCurrency(r.closing_balance) },
+                    ], savingsQuery.data?.memberStatements ?? [])
+                  }
+                >
+                  <Printer className="mr-1.5 size-4" /> Print
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
               <table className="w-full text-xs sm:text-sm">
@@ -670,22 +909,56 @@ function CaAuditPortalPage() {
               <CardTitle className="flex items-center gap-2 text-base">
                 <TrendingUp className="size-4" /> Loan Profit & Recovery Report
               </CardTitle>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  void doExport("loan-profit-report", "pdf", [
-                    { header: "Loan", value: (r: any) => r.application_number },
-                    { header: "Member", value: (r: any) => r.member_name },
-                    { header: "Disbursed", value: (r: any) => formatCurrency(r.disbursed) },
-                    { header: "Prin Rec", value: (r: any) => formatCurrency(r.principal_recovered) },
-                    { header: "Int Coll", value: (r: any) => formatCurrency(r.interest_collected) },
-                    { header: "Realized Income", value: (r: any) => formatCurrency(r.realized_income) },
-                  ], loanProfitQuery.data?.loans ?? [])
-                }
-              >
-                <Download className="mr-1.5 size-4" /> Export PDF
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("loan-profit-report", "csv", [
+                      { header: "Loan", value: (r: any) => r.application_number },
+                      { header: "Member", value: (r: any) => r.member_name },
+                      { header: "Disbursed", value: (r: any) => r.disbursed },
+                      { header: "Prin Rec", value: (r: any) => r.principal_recovered },
+                      { header: "Int Coll", value: (r: any) => r.interest_collected },
+                      { header: "Realized Income", value: (r: any) => r.realized_income },
+                    ], loanProfitQuery.data?.loans ?? [])
+                  }
+                >
+                  <FileSpreadsheet className="mr-1.5 size-4" /> CSV
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("loan-profit-report", "pdf", [
+                      { header: "Loan", value: (r: any) => r.application_number },
+                      { header: "Member", value: (r: any) => r.member_name },
+                      { header: "Disbursed", value: (r: any) => formatCurrency(r.disbursed) },
+                      { header: "Prin Rec", value: (r: any) => formatCurrency(r.principal_recovered) },
+                      { header: "Int Coll", value: (r: any) => formatCurrency(r.interest_collected) },
+                      { header: "Realized Income", value: (r: any) => formatCurrency(r.realized_income) },
+                    ], loanProfitQuery.data?.loans ?? [])
+                  }
+                >
+                  <Download className="mr-1.5 size-4" /> PDF
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("loan-profit-report", "print", [
+                      { header: "Loan", value: (r: any) => r.application_number },
+                      { header: "Member", value: (r: any) => r.member_name },
+                      { header: "Disbursed", value: (r: any) => formatCurrency(r.disbursed) },
+                      { header: "Prin Rec", value: (r: any) => formatCurrency(r.principal_recovered) },
+                      { header: "Int Coll", value: (r: any) => formatCurrency(r.interest_collected) },
+                      { header: "Realized Income", value: (r: any) => formatCurrency(r.realized_income) },
+                    ], loanProfitQuery.data?.loans ?? [])
+                  }
+                >
+                  <Printer className="mr-1.5 size-4" /> Print
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-4">
@@ -741,13 +1014,63 @@ function CaAuditPortalPage() {
         {/* 8. FD RATES & REPORTS */}
         <TabsContent value="fd" className="space-y-4">
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">FD Liability & Interest Summary</CardTitle>
-              <CardDescription>
-                Active Principal: {formatCurrency(fdReportsQuery.data?.summary?.totalActivePrincipal ?? 0)} · Maturity Liability:{" "}
-                {formatCurrency(fdReportsQuery.data?.summary?.totalFdLiability ?? 0)} · Interest Payable:{" "}
-                {formatCurrency(fdReportsQuery.data?.summary?.totalInterestPayable ?? 0)}
-              </CardDescription>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-base">FD Liability & Interest Summary</CardTitle>
+                <CardDescription>
+                  Active Principal: {formatCurrency(fdReportsQuery.data?.summary?.totalActivePrincipal ?? 0)} · Maturity Liability:{" "}
+                  {formatCurrency(fdReportsQuery.data?.summary?.totalFdLiability ?? 0)} · Interest Payable:{" "}
+                  {formatCurrency(fdReportsQuery.data?.summary?.totalInterestPayable ?? 0)}
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("fd-rate-slabs", "csv", [
+                      { header: "Min Months", value: (r: any) => r.min_tenure_months },
+                      { header: "Max Months", value: (r: any) => r.max_tenure_months },
+                      { header: "Category", value: (r: any) => r.member_category },
+                      { header: "Rate %", value: (r: any) => r.interest_rate },
+                      { header: "Effective From", value: (r: any) => r.effective_from },
+                      { header: "Status", value: (r: any) => (r.is_active ? "Active" : "Inactive") },
+                    ], fdRatesQuery.data ?? [])
+                  }
+                >
+                  <FileSpreadsheet className="mr-1.5 size-4" /> CSV
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("fd-rate-slabs", "pdf", [
+                      { header: "Tenure", value: (r: any) => `${r.min_tenure_months}-${r.max_tenure_months}m` },
+                      { header: "Category", value: (r: any) => r.member_category },
+                      { header: "Rate %", value: (r: any) => `${r.interest_rate}%` },
+                      { header: "Effective From", value: (r: any) => formatDate(r.effective_from) },
+                      { header: "Status", value: (r: any) => (r.is_active ? "Active" : "Inactive") },
+                    ], fdRatesQuery.data ?? [])
+                  }
+                >
+                  <Download className="mr-1.5 size-4" /> PDF
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("fd-rate-slabs", "print", [
+                      { header: "Tenure", value: (r: any) => `${r.min_tenure_months}-${r.max_tenure_months}m` },
+                      { header: "Category", value: (r: any) => r.member_category },
+                      { header: "Rate %", value: (r: any) => `${r.interest_rate}%` },
+                      { header: "Effective From", value: (r: any) => formatDate(r.effective_from) },
+                      { header: "Status", value: (r: any) => (r.is_active ? "Active" : "Inactive") },
+                    ], fdRatesQuery.data ?? [])
+                  }
+                >
+                  <Printer className="mr-1.5 size-4" /> Print
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
               {can("deposits", "create") && (
@@ -955,22 +1278,54 @@ function CaAuditPortalPage() {
                   <strong>{(auditQuery.data?.overdueSchedules ?? []).length}</strong>
                 </CardDescription>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  void doExport("voucher-register", "csv", [
-                    { header: "Date", value: (r: any) => r.entry_date },
-                    { header: "Voucher", value: (r: any) => r.voucher_number },
-                    { header: "Module", value: (r: any) => r.module },
-                    { header: "Ref", value: (r: any) => r.reference_id || "" },
-                    { header: "Amount", value: (r: any) => r.amount },
-                    { header: "Narration", value: (r: any) => r.narration || "" },
-                  ], auditQuery.data?.voucherRegister ?? [])
-                }
-              >
-                <FileSpreadsheet className="mr-1.5 size-4" /> Export Vouchers
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("voucher-register", "csv", [
+                      { header: "Date", value: (r: any) => r.entry_date },
+                      { header: "Voucher", value: (r: any) => r.voucher_number },
+                      { header: "Module", value: (r: any) => r.module },
+                      { header: "Ref", value: (r: any) => r.reference_id || "" },
+                      { header: "Amount", value: (r: any) => r.amount },
+                      { header: "Narration", value: (r: any) => r.narration || "" },
+                    ], auditQuery.data?.voucherRegister ?? [])
+                  }
+                >
+                  <FileSpreadsheet className="mr-1.5 size-4" /> CSV
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("voucher-register", "pdf", [
+                      { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                      { header: "Voucher", value: (r: any) => r.voucher_number },
+                      { header: "Module", value: (r: any) => r.module },
+                      { header: "Amount", value: (r: any) => formatCurrency(r.amount) },
+                      { header: "Narration", value: (r: any) => r.narration || "" },
+                    ], auditQuery.data?.voucherRegister ?? [])
+                  }
+                >
+                  <Download className="mr-1.5 size-4" /> PDF
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void doExport("voucher-register", "print", [
+                      { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                      { header: "Voucher", value: (r: any) => r.voucher_number },
+                      { header: "Module", value: (r: any) => r.module },
+                      { header: "Amount", value: (r: any) => formatCurrency(r.amount) },
+                      { header: "Narration", value: (r: any) => r.narration || "" },
+                    ], auditQuery.data?.voucherRegister ?? [])
+                  }
+                >
+                  <Printer className="mr-1.5 size-4" /> Print
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
               <table className="w-full text-xs sm:text-sm">

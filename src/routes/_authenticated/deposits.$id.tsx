@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogT
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
+import { downloadTablePdf, exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
 import { recentFinancialYears } from "@/lib/fy";
 import { useSession } from "@/hooks/use-session";
 import { EditDateButton } from "@/components/edit-date-dialog";
@@ -108,8 +108,27 @@ function DepositDetail() {
         actions={
           <>
             <Button variant="outline" asChild><Link to="/deposits"><ArrowLeft className="mr-1.5 size-4" /> Deposits</Link></Button>
-            <Button variant="outline" onClick={() => exportToCsv(`deposit-${account.account_number}`, columns, statementRows)}><Download className="mr-1.5 size-4" /> Excel/CSV</Button>
-            <Button variant="outline" onClick={() => exportToPdf({ societyName: session?.society?.name ?? "Co-operative Society", reportTitle: `Deposit Statement ${account.account_number}`, range: fy ? `${formatDate(fy.start)} – ${formatDate(fy.end)}` : undefined, generatedBy: session?.profile?.full_name ?? undefined }, columns, statementRows)}><Printer className="mr-1.5 size-4" /> Passbook PDF</Button>
+            <Button variant="outline" onClick={() => exportToCsv(`Unity_Deposit_Statement_${account.account_number}`, columns, statementRows)}><Download className="mr-1.5 size-4" /> Excel/CSV</Button>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                await downloadTablePdf(
+                  `Unity_Deposit_Statement_${account.account_number}`,
+                  {
+                    societyName: session?.society?.name ?? "Unity Co-operative Society",
+                    reportTitle: `Deposit Statement ${account.account_number}`,
+                    range: fy ? `${formatDate(fy.start)} – ${formatDate(fy.end)}` : undefined,
+                    generatedBy: session?.profile?.full_name ?? undefined,
+                  },
+                  columns,
+                  statementRows,
+                );
+                toast.success("PDF downloaded");
+              }}
+            >
+              <Download className="mr-1.5 size-4" /> Download PDF
+            </Button>
+            <Button variant="outline" onClick={() => exportToPdf({ societyName: session?.society?.name ?? "Co-operative Society", reportTitle: `Deposit Statement ${account.account_number}`, range: fy ? `${formatDate(fy.start)} – ${formatDate(fy.end)}` : undefined, generatedBy: session?.profile?.full_name ?? undefined }, columns, statementRows)}><Printer className="mr-1.5 size-4" /> Print</Button>
           </>
         }
       />

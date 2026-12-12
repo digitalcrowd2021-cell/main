@@ -14,7 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { exportToCsv, type ExportColumn } from "@/lib/export";
+import { downloadTablePdf, exportToCsv, type ExportColumn } from "@/lib/export";
 import { printSavingsStatement } from "@/lib/print";
 import type { ThermalReceiptData } from "@/lib/thermal-print";
 import { ThermalReceiptDialog } from "@/components/thermal-receipt-dialog";
@@ -111,8 +111,29 @@ function StatementPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Button variant="outline" onClick={() => exportToCsv(`statement-${id}`, columns, txns)}>
+            <Button variant="outline" onClick={() => exportToCsv(`Unity_Savings_Statement_${account?.account_number ?? id}`, columns, txns)}>
               <Download className="mr-1.5 size-4" /> Excel/CSV
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!account}
+              onClick={async () => {
+                if (!account) return;
+                await downloadTablePdf(
+                  `Unity_Savings_Statement_${account.account_number}`,
+                  {
+                    societyName: session?.society?.name ?? "Unity Co-operative Society",
+                    reportTitle: `Savings Statement — ${account.account_number} (${account.members.full_name})`,
+                    range: `${formatDate(fy.start)} – ${formatDate(fy.end)}`,
+                    generatedBy: session?.profile?.full_name ?? undefined,
+                  },
+                  columns,
+                  txns,
+                );
+                toast.success("PDF downloaded");
+              }}
+            >
+              <Download className="mr-1.5 size-4" /> Download PDF
             </Button>
             <Button
               variant="outline"
@@ -129,7 +150,7 @@ function StatementPage() {
                 )
               }
             >
-              <Printer className="mr-1.5 size-4" /> Passbook PDF
+              <Printer className="mr-1.5 size-4" /> Print Passbook
             </Button>
             {account && (
               <TransactionDialog
