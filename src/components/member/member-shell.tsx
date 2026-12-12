@@ -39,7 +39,7 @@ const NAV = [
   { to: "/member/fd", label: "Fixed Deposit", icon: Wallet, primary: false },
   { to: "/member/rd", label: "RD Account", icon: Repeat, primary: true },
   { to: "/member/loan", label: "Loan", icon: Banknote, primary: true },
-  { to: "/member/payment-history", label: "Payments", icon: ReceiptText, primary: true },
+  { to: "/member/payment-history", label: "Payments", icon: ReceiptText, primary: false },
   { to: "/member/profile", label: "My Profile", icon: UserRound, primary: false },
   { to: "/member/settings", label: "Settings", icon: Settings, primary: false },
 ] as const;
