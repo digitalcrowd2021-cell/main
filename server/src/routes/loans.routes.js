@@ -365,16 +365,31 @@ router.get(
 
     const diagnostics = [];
     for (const a of apps) {
-      const [scheds, repays] = await Promise.all([
+      const [scheds, repays, disbs] = await Promise.all([
         query(`SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`, [a.id]),
         query(
           `SELECT COALESCE(SUM(principal_component), 0) AS prin, COALESCE(SUM(interest_component), 0) AS intr
              FROM loan_repayments WHERE application_id = ? AND is_reversed = 0`,
           [a.id],
         ),
+        query(
+          `SELECT COALESCE(SUM(upfront_interest_amount), 0) AS upfront_deducted
+             FROM loan_disbursements WHERE application_id = ? AND status = 'completed'`,
+          [a.id],
+        ),
       ]);
       const principalBase = Number(a.disbursed_amount ?? 0) > 0 ? Number(a.disbursed_amount) : Number(a.approved_amount ?? a.requested_amount);
       const existingInterest = money(scheds.reduce((s, r) => s + Number(r.interest ?? 0), 0));
+      const upfrontDeducted = money(disbs[0]?.upfront_deducted ?? 0);
+      const isUpfrontOnly = a.interest_collection_policy === 'upfront_only';
+      const startAnchor = toIsoDate(a.disbursed_date) || toIsoDate(a.applied_date);
+      const freq = a.repayment_frequency || 'monthly';
+      const canonicalFirstDue = startAnchor
+        ? (freq === 'daily' ? addDaysIso(startAnchor, 2) : freq === 'weekly' ? addDaysIso(startAnchor, 7) : addMonths(startAnchor, 1))
+        : null;
+      const expectedMaturity = startAnchor
+        ? computeMaturityDate(startAnchor, Number(a.tenure_months || 0), Number(a.tenure_days || 0))
+        : null;
       const recalc = buildScheduleRows({
         principalAmount: principalBase,
         annualRate: Number(a.interest_rate),
@@ -383,11 +398,20 @@ router.get(
         dayCountConvention: a.day_count_convention || 'actual_365',
         tenureMonths: Number(a.tenure_months || 0),
         tenureDays: Number(a.tenure_days || 0),
-        frequency: a.repayment_frequency || 'monthly',
-        startDate: toIsoDate(a.disbursed_date) || toIsoDate(a.applied_date),
-        firstDueDate: toIsoDate(a.first_due_date),
+        frequency: freq,
+        startDate: startAnchor,
+        firstDueDate: canonicalFirstDue,
       });
-      const diff = money(existingInterest - recalc.totalInterest);
+      const targetInterest = isUpfrontOnly ? 0 : recalc.totalInterest;
+      const diff = money(existingInterest - targetInterest);
+      const existingFirstEmi = scheds[0]?.due_date ? toIsoDate(scheds[0].due_date) : toIsoDate(a.first_due_date);
+      const existingLastEmi = scheds.at(-1)?.due_date ? toIsoDate(scheds.at(-1).due_date) : null;
+      const dateMismatch = Boolean(
+        scheds.length > 0 && (
+          (canonicalFirstDue && existingFirstEmi && existingFirstEmi !== canonicalFirstDue) ||
+          (expectedMaturity && existingLastEmi && existingLastEmi > expectedMaturity)
+        ),
+      );
       diagnostics.push({
         application_id: a.id,
         application_number: a.application_number,
@@ -397,15 +421,24 @@ router.get(
         principal_base: principalBase,
         existing_interest_rate: Number(a.interest_rate),
         existing_interest_method: a.interest_method,
-        repayment_frequency: a.repayment_frequency || 'monthly',
+        interest_collection_policy: a.interest_collection_policy || 'periodic',
+        upfront_interest_deducted: upfrontDeducted,
+        repayment_frequency: freq,
         tenure_months: a.tenure_months,
+        tenure_days: a.tenure_days ?? 0,
+        existing_first_emi_date: existingFirstEmi,
+        canonical_first_emi_date: canonicalFirstDue,
+        existing_last_emi_date: existingLastEmi,
+        expected_maturity_date: expectedMaturity,
         existing_installment_count: scheds.length,
+        proposed_installment_count: recalc.installmentCount,
         existing_total_interest: existingInterest,
-        recalculated_interest: recalc.totalInterest,
+        recalculated_interest: targetInterest,
         difference: diff,
+        date_mismatch: dateMismatch,
         collected_principal: money(repays[0]?.prin ?? 0),
         collected_interest: money(repays[0]?.intr ?? 0),
-        needs_review: Math.abs(diff) > 5,
+        needs_review: Math.abs(diff) > 5 || dateMismatch,
       });
     }
     res.json(diagnostics);
@@ -419,7 +452,12 @@ router.post(
     const data = parse(z.object({ application_id: z.string().uuid() }), req.body);
     const app = await queryOne(`SELECT * FROM loan_applications WHERE id = ? LIMIT 1`, [data.application_id]);
     if (!app) throw notFound('Loan application not found');
-    const existingSched = await query(`SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`, [app.id]);
+    const [existingSched, disbRow] = await Promise.all([
+      query(`SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`, [app.id]),
+      queryOne(`SELECT COALESCE(SUM(upfront_interest_amount), 0) AS upfront_deducted FROM loan_disbursements WHERE application_id = ? AND status = 'completed'`, [app.id]),
+    ]);
+    const upfrontDeducted = money(disbRow?.upfront_deducted ?? 0);
+    const isUpfrontOnly = app.interest_collection_policy === 'upfront_only';
     const principalBase = Number(app.disbursed_amount ?? 0) > 0 ? Number(app.disbursed_amount) : Number(app.approved_amount ?? app.requested_amount);
     const startAnchor = toIsoDate(app.disbursed_date) || toIsoDate(app.applied_date);
     const freq = app.repayment_frequency || 'monthly';
@@ -429,7 +467,7 @@ router.post(
     const canonicalFirstDue = startAnchor
       ? (freq === 'daily' ? addDaysIso(startAnchor, 2) : freq === 'weekly' ? addDaysIso(startAnchor, 7) : addMonths(startAnchor, 1))
       : null;
-    const corrected = buildScheduleRows({
+    const rawCorrected = buildScheduleRows({
       principalAmount: principalBase,
       annualRate: Number(app.interest_rate),
       interestMethod: app.interest_method || 'reducing',
@@ -443,6 +481,17 @@ router.post(
       weekday: app.repayment_weekday ?? null,
       dayOfMonth: app.repayment_day_of_month ?? null,
     });
+    const correctedWarnings = [...(rawCorrected.warnings || [])];
+    if (isUpfrontOnly) {
+      correctedWarnings.push(
+        `Upfront-only policy active${upfrontDeducted > 0 ? ` (₹${upfrontDeducted.toFixed(2)} deducted at disbursement)` : ''}: installment interest remains ₹0.00 to prevent duplicate interest collection.`,
+      );
+    }
+    const correctedRows = isUpfrontOnly
+      ? rawCorrected.rows.map((r) => ({ ...r, interest: 0, total_due: r.principal }))
+      : rawCorrected.rows;
+    const correctedTotalInterest = isUpfrontOnly ? 0 : rawCorrected.totalInterest;
+    const correctedTotalRepayment = isUpfrontOnly ? rawCorrected.totalPrincipal : rawCorrected.totalRepayment;
     const oldPrincipal = money(existingSched.reduce((s, r) => s + Number(r.principal ?? 0), 0));
     const oldInterest = money(existingSched.reduce((s, r) => s + Number(r.interest ?? 0), 0));
     const oldTotalRepayment = money(existingSched.reduce((s, r) => s + Number(r.total_due ?? 0), 0));
@@ -454,6 +503,7 @@ router.post(
       original: {
         interest_method: app.interest_method,
         interest_collection_policy: app.interest_collection_policy || 'periodic',
+        upfront_interest_deducted: upfrontDeducted,
         first_emi_date: existingSched[0]?.due_date ? toIsoDate(existingSched[0].due_date) : toIsoDate(app.first_due_date),
         maturity_date: toIsoDate(app.maturity_date) || (existingSched.at(-1)?.due_date ? toIsoDate(existingSched.at(-1).due_date) : null),
         installments: existingSched.length,
@@ -464,11 +514,15 @@ router.post(
         paid_amount: paidTotal,
       },
       corrected: {
-        ...corrected,
-        first_emi_date: corrected.firstEmiDate,
-        maturity_date: corrected.maturityDate,
+        ...rawCorrected,
+        rows: correctedRows,
+        totalInterest: correctedTotalInterest,
+        totalRepayment: correctedTotalRepayment,
+        warnings: correctedWarnings,
+        first_emi_date: rawCorrected.firstEmiDate,
+        maturity_date: rawCorrected.maturityDate,
       },
-      interest_difference: money(corrected.totalInterest - oldInterest),
+      interest_difference: money(correctedTotalInterest - oldInterest),
     });
   }),
 );
@@ -524,6 +578,7 @@ router.post(
       const principalBase = Number(app.disbursed_amount ?? 0) > 0 ? Number(app.disbursed_amount) : Number(app.approved_amount ?? app.requested_amount);
       const remainingPrin = money(Math.max(0, principalBase - Number(paidTotalRow?.prin_paid ?? 0)));
 
+      const isUpfrontOnly = app.interest_collection_policy === 'upfront_only';
       if (paidRows.length === 0) {
         const corrected = buildScheduleRows({
           principalAmount: principalBase,
@@ -541,21 +596,24 @@ router.post(
         });
         await tx.execute(`DELETE FROM loan_schedules WHERE application_id = ? AND paid_amount = 0`, [app.id]);
         for (const r of corrected.rows) {
+          const instInt = isUpfrontOnly ? 0 : r.interest;
+          const instTot = isUpfrontOnly ? r.principal : r.total_due;
           await tx.execute(
             `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
              VALUES (?,?,?,?,?,?,?,?,?,?)`,
-            [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
+            [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, instInt, instTot, r.outstanding],
           );
         }
+        const finalTotalInt = isUpfrontOnly ? 0 : corrected.totalInterest;
         await writeAudit(tx, req.user, {
           action: 'recalculate',
           module: 'loans',
           recordId: app.id,
           description: `Applied ${method} schedule correction to ${app.application_number}: ${data.reason}`,
-          newValue: { remaining_principal: remainingPrin, new_total_interest: corrected.totalInterest, first_emi_date: canonicalFirstDue, maturity_date: expectedMaturity },
+          newValue: { remaining_principal: remainingPrin, new_total_interest: finalTotalInt, first_emi_date: canonicalFirstDue, maturity_date: expectedMaturity, upfront_only: isUpfrontOnly },
           ip: clientIp(req),
         });
-        return { ok: true, new_total_interest: corrected.totalInterest, installments: corrected.installmentCount };
+        return { ok: true, new_total_interest: finalTotalInt, installments: corrected.installmentCount };
       }
 
       // Historical protection: preserve paid rows untouched, only rebuild remaining unpaid future installments
@@ -598,11 +656,13 @@ router.post(
         });
         for (let idx = 0; idx < remSched.rows.length; idx += 1) {
           const r = remSched.rows[idx];
-          newInterestSum += r.interest;
+          const instInt = isUpfrontOnly ? 0 : r.interest;
+          const instTot = isUpfrontOnly ? r.principal : r.total_due;
+          newInterestSum += instInt;
           await tx.execute(
             `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
              VALUES (?,?,?,?,?,?,?,?,?,?)`,
-            [newId(), app.id, maxPaidNo + idx + 1, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
+            [newId(), app.id, maxPaidNo + idx + 1, r.due_date, r.actual_days, r.opening_principal, r.principal, instInt, instTot, r.outstanding],
           );
         }
       }

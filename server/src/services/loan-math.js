@@ -142,6 +142,11 @@ export function generateDueDates({
       if (dt > endDate) break;
       dates.push(dt);
     }
+    if (dates.length > 0 && dates[dates.length - 1] < endDate) {
+      warnings.push(
+        `Final weekly EMI (${dates[dates.length - 1]}) settles remaining principal on or before maturity (${endDate}).`,
+      );
+    }
     return { startDate: start, endDate, dates, warnings };
   }
 
