@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import {
   getMemberActiveLoans,
+  listLoanCollectors,
   listLoanRepayments,
   previewLoanRepayment,
   recordLoanRepayment,
@@ -87,6 +88,10 @@ type RepaymentRow = {
   reference_no?: string | null;
   narration?: string | null;
   collector_name?: string | null;
+  collector_id?: string | null;
+  voucher_number?: string | null;
+  remaining_outstanding?: number;
+  status?: string;
   is_reversed?: number | boolean;
   members: { member_number: string; full_name: string };
   loan_applications: { application_number: string; product_name?: string };
@@ -116,19 +121,28 @@ function CollectLoanPage() {
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [receiptModal, setReceiptModal] = useState<LoanRepaymentReceiptData | null>(null);
+  const [detailRow, setDetailRow] = useState<RepaymentRow | null>(null);
 
   // History filters
   const todayIso = new Date().toISOString().slice(0, 10);
-  const [rangePreset, setRangePreset] = useState<"today" | "week" | "month" | "custom">("month");
+  const [rangePreset, setRangePreset] = useState<"today" | "yesterday" | "week" | "month" | "prev_month" | "all" | "custom">("all");
   const [histFrom, setHistFrom] = useState(() => `${todayIso.slice(0, 7)}-01`);
   const [histTo, setHistTo] = useState(todayIso);
   const [histMode, setHistMode] = useState("all");
+  const [histStatus, setHistStatus] = useState<"all" | "completed" | "reversed">("all");
+  const [histCollector, setHistCollector] = useState("all");
   const [histSearch, setHistSearch] = useState("");
 
   const fetchActiveLoans = useServerFn(getMemberActiveLoans);
   const fetchPreview = useServerFn(previewLoanRepayment);
   const postRepayment = useServerFn(recordLoanRepayment);
   const fetchHistory = useServerFn(listLoanRepayments);
+  const fetchCollectors = useServerFn(listLoanCollectors);
+
+  const collectorsQuery = useQuery({
+    queryKey: ["loan-collectors"],
+    queryFn: () => fetchCollectors({}),
+  });
 
   const activeLoansQuery = useQuery({
     queryKey: ["member-active-loans", memberId],
@@ -160,24 +174,47 @@ function CollectLoanPage() {
 
   const effectiveDates = useMemo(() => {
     const now = new Date();
+    if (rangePreset === "all") return { from: "", to: "" };
     if (rangePreset === "today") return { from: todayIso, to: todayIso };
+    if (rangePreset === "yesterday") {
+      const y = new Date(now);
+      y.setDate(now.getDate() - 1);
+      const yIso = y.toISOString().slice(0, 10);
+      return { from: yIso, to: yIso };
+    }
     if (rangePreset === "week") {
       const start = new Date(now);
       start.setDate(now.getDate() - 6);
       return { from: start.toISOString().slice(0, 10), to: todayIso };
     }
     if (rangePreset === "month") return { from: `${todayIso.slice(0, 7)}-01`, to: todayIso };
+    if (rangePreset === "prev_month") {
+      const firstThisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+      const lastPrev = new Date(firstThisMonth.getTime() - 86_400_000);
+      const firstPrev = new Date(lastPrev.getFullYear(), lastPrev.getMonth(), 1);
+      return { from: firstPrev.toISOString().slice(0, 10), to: lastPrev.toISOString().slice(0, 10) };
+    }
     return { from: histFrom, to: histTo };
   }, [rangePreset, histFrom, histTo, todayIso]);
 
   const historyQuery = useQuery({
-    queryKey: ["loan-collection-history", effectiveDates.from, effectiveDates.to, histMode, histSearch],
+    queryKey: [
+      "loan-collection-history",
+      effectiveDates.from,
+      effectiveDates.to,
+      histMode,
+      histStatus,
+      histCollector,
+      histSearch,
+    ],
     queryFn: () =>
       fetchHistory({
         data: {
           from: effectiveDates.from || undefined,
           to: effectiveDates.to || undefined,
           payment_mode: histMode,
+          status: histStatus,
+          collector_id: histCollector !== "all" ? histCollector : undefined,
           search: histSearch || undefined,
         },
       }),
@@ -593,25 +630,34 @@ function CollectLoanPage() {
               <CardDescription>Filter by period, payment mode, member, loan #, or receipt # and reprint receipts.</CardDescription>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {(["today", "week", "month", "custom"] as const).map((p) => (
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "today", label: "Today" },
+                  { id: "yesterday", label: "Yesterday" },
+                  { id: "week", label: "This Week" },
+                  { id: "month", label: "This Month" },
+                  { id: "prev_month", label: "Prev Month" },
+                  { id: "custom", label: "Custom" },
+                ] as const
+              ).map((p) => (
                 <Button
-                  key={p}
+                  key={p.id}
                   size="sm"
-                  variant={rangePreset === p ? "default" : "outline"}
-                  className="capitalize"
-                  onClick={() => setRangePreset(p)}
+                  variant={rangePreset === p.id ? "default" : "outline"}
+                  onClick={() => setRangePreset(p.id)}
                 >
-                  {p === "week" ? "This Week" : p === "month" ? "This Month" : p}
+                  {p.label}
                 </Button>
               ))}
             </div>
           </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-4">
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
             <div className="relative">
               <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
               <Input
                 className="pl-8"
-                placeholder="Receipt #, Loan #, Member…"
+                placeholder="Receipt #, Loan #, Member, Account #…"
                 value={histSearch}
                 onChange={(e) => setHistSearch(e.target.value)}
               />
@@ -627,45 +673,84 @@ function CollectLoanPage() {
               <option value="transfer">Transfer</option>
               <option value="adjustment">Adjustment</option>
             </select>
+            <select
+              className="h-9 rounded-md border bg-background px-3 text-sm"
+              value={histStatus}
+              onChange={(e) => setHistStatus(e.target.value as "all" | "completed" | "reversed")}
+            >
+              <option value="all">All Statuses</option>
+              <option value="completed">Completed</option>
+              <option value="reversed">Reversed</option>
+            </select>
+            <select
+              className="h-9 rounded-md border bg-background px-3 text-sm"
+              value={histCollector}
+              onChange={(e) => setHistCollector(e.target.value)}
+            >
+              <option value="all">All Collectors</option>
+              {(collectorsQuery.data ?? []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
             {rangePreset === "custom" && (
-              <>
+              <div className="flex gap-2">
                 <Input type="date" value={histFrom} onChange={(e) => setHistFrom(e.target.value)} />
                 <Input type="date" value={histTo} onChange={(e) => setHistTo(e.target.value)} />
-              </>
+              </div>
             )}
           </div>
         </CardHeader>
         <CardContent className="overflow-x-auto p-0">
+          {historyQuery.isError && (
+            <p className="p-4 text-sm text-destructive">
+              Failed to load collection history:{" "}
+              {historyQuery.error instanceof Error ? historyQuery.error.message : "Unknown error"}
+            </p>
+          )}
           <table className="w-full text-xs sm:text-sm">
             <thead className="bg-muted/60 uppercase text-muted-foreground">
               <tr>
                 <th className="p-2.5 text-left">Receipt #</th>
                 <th className="p-2.5 text-left">Date</th>
-                <th className="p-2.5 text-left">Member</th>
-                <th className="p-2.5 text-left">Loan #</th>
-                <th className="p-2.5 text-left">Mode</th>
-                <th className="p-2.5 text-right">Principal</th>
-                <th className="p-2.5 text-right">Interest</th>
-                <th className="p-2.5 text-right">Total</th>
-                <th className="p-2.5 text-left">Collector</th>
+                <th className="p-2.5 text-left">Member Name</th>
+                <th className="p-2.5 text-left">Member ID</th>
+                <th className="p-2.5 text-left">Loan Account</th>
+                <th className="p-2.5 text-left">Loan Product</th>
+                <th className="p-2.5 text-right">Amount Collected</th>
+                <th className="p-2.5 text-right">Principal Paid</th>
+                <th className="p-2.5 text-right">Interest Paid</th>
+                <th className="p-2.5 text-left">Payment Mode</th>
+                <th className="p-2.5 text-left">Collected By</th>
+                <th className="p-2.5 text-left">Status</th>
                 <th className="p-2.5 text-right">Receipt</th>
               </tr>
             </thead>
             <tbody>
               {historyRows.map((r) => (
-                <tr key={r.id} className="border-t">
+                <tr
+                  key={r.id}
+                  className="cursor-pointer border-t hover:bg-muted/30"
+                  onClick={() => setDetailRow(r)}
+                >
                   <td className="p-2.5 font-medium">{r.receipt_number}</td>
                   <td className="p-2.5">{formatDate(r.txn_date)}</td>
-                  <td className="p-2.5">
-                    {r.members?.full_name} <span className="text-xs text-muted-foreground">({r.members?.member_number})</span>
-                  </td>
+                  <td className="p-2.5">{r.members?.full_name}</td>
+                  <td className="p-2.5 text-xs text-muted-foreground">{r.members?.member_number}</td>
                   <td className="p-2.5">{r.loan_applications?.application_number}</td>
-                  <td className="p-2.5 capitalize">{r.payment_mode}</td>
+                  <td className="p-2.5 text-xs">{r.loan_applications?.product_name || "—"}</td>
+                  <td className="p-2.5 text-right font-semibold tabular-nums">{formatCurrency(r.amount)}</td>
                   <td className="p-2.5 text-right tabular-nums">{formatCurrency(r.principal_component)}</td>
                   <td className="p-2.5 text-right tabular-nums">{formatCurrency(r.interest_component)}</td>
-                  <td className="p-2.5 text-right font-semibold tabular-nums">{formatCurrency(r.amount)}</td>
+                  <td className="p-2.5 capitalize">{r.payment_mode}</td>
                   <td className="p-2.5 text-xs text-muted-foreground">{r.collector_name || "Staff"}</td>
-                  <td className="p-2.5 text-right">
+                  <td className="p-2.5">
+                    <Badge variant={r.is_reversed ? "destructive" : "outline"} className="capitalize">
+                      {r.is_reversed ? "Reversed" : "Completed"}
+                    </Badge>
+                  </td>
+                  <td className="p-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                     <div className="flex justify-end gap-1">
                       <Button size="sm" variant="ghost" title="View Receipt" onClick={() => setReceiptModal(toReceiptData(r))}>
                         <Eye className="size-3.5" />
@@ -690,9 +775,9 @@ function CollectLoanPage() {
                   </td>
                 </tr>
               ))}
-              {historyRows.length === 0 && (
+              {!historyQuery.isLoading && historyRows.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="p-8 text-center text-muted-foreground">
+                  <td colSpan={13} className="p-8 text-center text-muted-foreground">
                     No collection records match the selected filters.
                   </td>
                 </tr>
@@ -701,6 +786,51 @@ function CollectLoanPage() {
           </table>
         </CardContent>
       </Card>
+
+      {/* Collection Transaction Details Modal */}
+      <Dialog open={detailRow !== null} onOpenChange={(o) => !o && setDetailRow(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Collection Details — {detailRow?.receipt_number}</DialogTitle>
+          </DialogHeader>
+          {detailRow && (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-md border bg-muted/40 p-3 space-y-1.5">
+                <div className="flex justify-between"><span className="text-muted-foreground">Receipt Number</span><strong>{detailRow.receipt_number}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Transaction No.</span><strong>{detailRow.txn_number}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Accounting Voucher</span><strong>{detailRow.voucher_number || "—"}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Status</span><strong className="capitalize">{detailRow.is_reversed ? "Reversed" : "Completed"}</strong></div>
+                <div className="flex justify-between border-t pt-1.5"><span className="text-muted-foreground">Member</span><strong>{detailRow.members?.full_name} ({detailRow.members?.member_number})</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Loan Account</span><strong>{detailRow.loan_applications?.application_number}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Loan Product</span><strong>{detailRow.loan_applications?.product_name || "—"}</strong></div>
+                <div className="flex justify-between border-t pt-1.5"><span className="text-muted-foreground">Collection Amount</span><strong className="text-success">{formatCurrency(detailRow.amount)}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Principal Paid</span><strong>{formatCurrency(detailRow.principal_component)}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Interest Paid</span><strong>{formatCurrency(detailRow.interest_component)}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Penalty / Charges</span><strong>{formatCurrency(detailRow.penalty_component ?? 0)}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Remaining Outstanding</span><strong className="text-primary">{formatCurrency(detailRow.remaining_outstanding ?? 0)}</strong></div>
+                <div className="flex justify-between border-t pt-1.5"><span className="text-muted-foreground">Payment Mode</span><strong className="capitalize">{detailRow.payment_mode}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Reference / UTR</span><strong>{detailRow.reference_no || "—"}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Collection Date</span><strong>{formatDate(detailRow.txn_date)}</strong></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Collected By</span><strong>{detailRow.collector_name || "Staff"}</strong></div>
+              </div>
+              <AmountInWords value={detailRow.amount} />
+            </div>
+          )}
+          <DialogFooter className="flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setDetailRow(null)}>Close</Button>
+            {detailRow && (
+              <>
+                <Button variant="outline" onClick={() => printLoanRepaymentReceipt(session?.society, toReceiptData(detailRow))}>
+                  <Printer className="mr-1.5 size-4" /> Print Receipt
+                </Button>
+                <Button onClick={() => void downloadLoanRepaymentReceiptPdf(session?.society, toReceiptData(detailRow))}>
+                  <Download className="mr-1.5 size-4" /> Download PDF
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Confirmation Dialog */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>

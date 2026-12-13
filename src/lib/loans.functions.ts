@@ -211,6 +211,8 @@ export const listLoanRepayments = createServerFn({ method: "POST" })
       .object({
         application_id: z.string().uuid().optional(),
         member_id: z.string().uuid().optional(),
+        collector_id: z.string().uuid().optional(),
+        status: z.enum(["all", "completed", "reversed"]).optional(),
         from: z.string().optional(),
         to: z.string().optional(),
         payment_mode: z.string().optional(),
@@ -219,6 +221,10 @@ export const listLoanRepayments = createServerFn({ method: "POST" })
       .parse(input ?? {}),
   )
   .handler(async ({ data, context }) => context.api.post("/loans/repayments/list", data));
+
+export const listLoanCollectors = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .handler(async ({ context }) => context.api.post<Array<{ id: string; name: string }>>("/loans/repayments/collectors", {}));
 
 export const toggleLoanDocument = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])

@@ -713,6 +713,8 @@ router.post(
       z.object({
         application_id: z.string().uuid().optional(),
         member_id: z.string().uuid().optional(),
+        collector_id: z.string().uuid().optional(),
+        status: z.enum(['all', 'completed', 'reversed']).optional().default('all'),
         from: z.string().optional(),
         to: z.string().optional(),
         payment_mode: z.string().optional(),
@@ -730,12 +732,21 @@ router.post(
       where.push('lr.member_id = ?');
       params.push(data.member_id);
     }
+    if (data.collector_id) {
+      where.push('lr.created_by = ?');
+      params.push(data.collector_id);
+    }
+    if (data.status === 'completed') {
+      where.push('lr.is_reversed = 0');
+    } else if (data.status === 'reversed') {
+      where.push('lr.is_reversed = 1');
+    }
     if (data.from) {
-      where.push('lr.txn_date >= ?');
+      where.push('DATE(lr.txn_date) >= ?');
       params.push(data.from);
     }
     if (data.to) {
-      where.push('lr.txn_date <= ?');
+      where.push('DATE(lr.txn_date) <= ?');
       params.push(data.to);
     }
     if (data.payment_mode && data.payment_mode !== 'all') {
@@ -744,18 +755,32 @@ router.post(
     }
     if (data.search?.trim()) {
       const term = `%${data.search.trim()}%`;
-      where.push('(lr.receipt_number LIKE ? OR lr.txn_number LIKE ? OR m.full_name LIKE ? OR m.member_number LIKE ? OR la.application_number LIKE ?)');
-      params.push(term, term, term, term, term);
+      where.push(`(
+        lr.receipt_number LIKE ?
+        OR lr.txn_number LIKE ?
+        OR COALESCE(lr.reference_no, '') LIKE ?
+        OR m.full_name LIKE ?
+        OR m.member_number LIKE ?
+        OR la.application_number LIKE ?
+        OR EXISTS (SELECT 1 FROM savings_accounts sa WHERE sa.member_id = m.id AND sa.account_number LIKE ?)
+        OR EXISTS (SELECT 1 FROM deposit_accounts da WHERE da.member_id = m.id AND da.account_number LIKE ?)
+      )`);
+      params.push(term, term, term, term, term, term, term, term);
     }
     const rows = await query(
-      `SELECT lr.*, m.member_number AS member_number, m.full_name AS member_full_name,
+      `SELECT lr.*, m.member_number AS member_number, m.full_name AS member_full_name, m.mobile AS member_mobile,
               la.application_number AS application_number, lp.name AS product_name,
-              COALESCE(u.full_name, u.username, '') AS collector_name
+              COALESCE(u.full_name, u.email, 'Staff') AS collector_name,
+              je.voucher_number AS voucher_number,
+              (SELECT COALESCE(SUM(ls.total_due - ls.paid_amount), 0)
+                 FROM loan_schedules ls
+                WHERE ls.application_id = lr.application_id AND ls.status <> 'paid') AS remaining_outstanding
          FROM loan_repayments lr
          JOIN members m ON m.id = lr.member_id
          JOIN loan_applications la ON la.id = lr.application_id
          JOIN loan_products lp ON lp.id = la.product_id
          LEFT JOIN users u ON u.id = lr.created_by
+         LEFT JOIN journal_entries je ON je.id = lr.journal_entry_id
          ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY lr.txn_date DESC, lr.created_at DESC
         LIMIT 500`,
@@ -764,10 +789,26 @@ router.post(
     res.json(
       rows.map((r) => ({
         ...r,
-        members: { member_number: r.member_number, full_name: r.member_full_name },
+        status: r.is_reversed ? 'reversed' : 'completed',
+        remaining_outstanding: money(r.remaining_outstanding ?? 0),
+        members: { member_number: r.member_number, full_name: r.member_full_name, mobile: r.member_mobile },
         loan_applications: { application_number: r.application_number, product_name: r.product_name },
       })),
     );
+  }),
+);
+
+router.post(
+  '/repayments/collectors',
+  requirePermission('loans', 'view'),
+  wrap(async (_req, res) => {
+    const rows = await query(
+      `SELECT DISTINCT u.id, COALESCE(u.full_name, u.email) AS name
+         FROM loan_repayments lr
+         JOIN users u ON u.id = lr.created_by
+        ORDER BY name ASC`,
+    );
+    res.json(rows);
   }),
 );
 

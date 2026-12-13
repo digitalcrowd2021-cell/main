@@ -252,8 +252,8 @@ function CaAuditPortalPage() {
                       { header: "Type", value: (r: any) => r.type },
                       { header: "Code", value: (r: any) => r.code },
                       { header: "Account", value: (r: any) => r.name },
-                      { header: "Current FY", value: (r: any) => formatCurrency(r.current) },
-                      { header: "Previous FY", value: (r: any) => formatCurrency(r.previous) },
+                      { header: "Current FY", value: (r: any) => formatCurrency(r.current), align: "right" },
+                      { header: "Previous FY", value: (r: any) => formatCurrency(r.previous), align: "right" },
                     ], rows);
                   }}
                 >
@@ -271,8 +271,8 @@ function CaAuditPortalPage() {
                       { header: "Type", value: (r: any) => r.type },
                       { header: "Code", value: (r: any) => r.code },
                       { header: "Account", value: (r: any) => r.name },
-                      { header: "Current FY", value: (r: any) => formatCurrency(r.current) },
-                      { header: "Previous FY", value: (r: any) => formatCurrency(r.previous) },
+                      { header: "Current FY", value: (r: any) => formatCurrency(r.current), align: "right" },
+                      { header: "Previous FY", value: (r: any) => formatCurrency(r.previous), align: "right" },
                     ], rows);
                   }}
                 >
@@ -281,20 +281,32 @@ function CaAuditPortalPage() {
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div className="rounded-md border p-3">
+                  <p className="text-xs text-muted-foreground">Earned Loan Interest</p>
+                  <p className="text-base font-semibold tabular-nums">{formatCurrency(pnlQuery.data?.totals?.earnedLoanInterest ?? 0)}</p>
+                  <p className="text-xs text-muted-foreground">Account 4000</p>
+                </div>
+                <div className="rounded-md border p-3">
+                  <p className="text-xs text-muted-foreground">Unearned Loan Interest</p>
+                  <p className="text-base font-semibold tabular-nums text-primary">{formatCurrency(pnlQuery.data?.totals?.eligibleUnearnedInterest ?? 0)}</p>
+                  <p className="text-xs text-muted-foreground">
+                    2410 Ledger: {formatCurrency(pnlQuery.data?.unearnedInterest?.periodLedgerBalance ?? 0)}
+                  </p>
+                </div>
                 <div className="rounded-md border p-3">
                   <p className="text-xs text-muted-foreground">Total Income</p>
-                  <p className="text-lg font-semibold text-success">{formatCurrency(pnlQuery.data?.totals?.totalIncome ?? 0)}</p>
+                  <p className="text-lg font-semibold text-success tabular-nums">{formatCurrency(pnlQuery.data?.totals?.totalIncome ?? 0)}</p>
                   <p className="text-xs text-muted-foreground">Prev: {formatCurrency(pnlQuery.data?.totals?.prevTotalIncome ?? 0)}</p>
                 </div>
                 <div className="rounded-md border p-3">
                   <p className="text-xs text-muted-foreground">Total Expenses</p>
-                  <p className="text-lg font-semibold text-destructive">{formatCurrency(pnlQuery.data?.totals?.totalExpenses ?? 0)}</p>
+                  <p className="text-lg font-semibold text-destructive tabular-nums">{formatCurrency(pnlQuery.data?.totals?.totalExpenses ?? 0)}</p>
                   <p className="text-xs text-muted-foreground">Prev: {formatCurrency(pnlQuery.data?.totals?.prevTotalExpenses ?? 0)}</p>
                 </div>
                 <div className="rounded-md border p-3">
                   <p className="text-xs text-muted-foreground">Net Profit / (Loss)</p>
-                  <p className="text-lg font-semibold">{formatCurrency(pnlQuery.data?.totals?.netProfit ?? 0)}</p>
+                  <p className="text-lg font-semibold tabular-nums">{formatCurrency(pnlQuery.data?.totals?.netProfit ?? 0)}</p>
                   <p className="text-xs text-muted-foreground">Prev: {formatCurrency(pnlQuery.data?.totals?.prevNetProfit ?? 0)}</p>
                 </div>
               </div>

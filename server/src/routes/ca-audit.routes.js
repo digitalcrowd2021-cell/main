@@ -26,7 +26,7 @@ router.post(
     const data = parse(z.object({ from: z.string(), to: z.string() }), req.body);
     const { prevFrom, prevTo } = prevYearRange(data.from, data.to);
 
-    const [heads, currRows, prevRows] = await Promise.all([
+    const [heads, currRows, prevRows, unearnedHead, upfrontDisbs] = await Promise.all([
       query(`SELECT id, code, name, account_type FROM account_heads WHERE account_type IN ('income','expense') ORDER BY code`),
       query(
         `SELECT jl.account_id, COALESCE(SUM(jl.debit),0) AS debit, COALESCE(SUM(jl.credit),0) AS credit
@@ -44,10 +44,58 @@ router.post(
           GROUP BY jl.account_id`,
         [prevFrom, prevTo],
       ),
+      queryOne(`SELECT id, code, name FROM account_heads WHERE code = '2410' LIMIT 1`),
+      query(
+        `SELECT txn_date, upfront_interest_amount, interest_period_days
+           FROM loan_disbursements
+          WHERE upfront_interest_enabled = 1
+            AND upfront_interest_amount > 0
+            AND interest_destination_code = '2410'
+            AND status = 'completed'`,
+      ),
     ]);
 
     const currMap = new Map(currRows.map((r) => [r.account_id, r]));
     const prevMap = new Map(prevRows.map((r) => [r.account_id, r]));
+
+    // Unearned Loan Interest (2410) ledger movements & time-proportional eligible recognition
+    let unearnedPeriodBalance = 0;
+    let prevUnearnedPeriodBalance = 0;
+    let unearnedTransferredOut = 0;
+    let prevUnearnedTransferredOut = 0;
+    if (unearnedHead) {
+      const cu = currMap.get(unearnedHead.id);
+      const pu = prevMap.get(unearnedHead.id);
+      unearnedPeriodBalance = money(Math.max(0, Number(cu?.credit ?? 0) - Number(cu?.debit ?? 0)));
+      prevUnearnedPeriodBalance = money(Math.max(0, Number(pu?.credit ?? 0) - Number(pu?.debit ?? 0)));
+      unearnedTransferredOut = money(Number(cu?.debit ?? 0));
+      prevUnearnedTransferredOut = money(Number(pu?.debit ?? 0));
+    }
+
+    const calcEligibleUpfront = (rangeFrom, rangeTo) => {
+      const fMs = new Date(`${rangeFrom.slice(0, 10)}T00:00:00Z`).getTime();
+      const tMs = new Date(`${rangeTo.slice(0, 10)}T00:00:00Z`).getTime() + 86_400_000;
+      let total = 0;
+      for (const d of upfrontDisbs) {
+        const days = Math.max(1, Number(d.interest_period_days ?? 30));
+        const startMs = new Date(`${String(d.txn_date).slice(0, 10)}T00:00:00Z`).getTime();
+        const endMs = startMs + days * 86_400_000;
+        const overlapMs = Math.max(0, Math.min(tMs, endMs) - Math.max(fMs, startMs));
+        if (overlapMs > 0) {
+          const overlapDays = overlapMs / 86_400_000;
+          total = money(total + money((Number(d.upfront_interest_amount) * overlapDays) / days));
+        }
+      }
+      return total;
+    };
+
+    // Cap eligible upfront interest at remaining un-transferred 2410 balance to prevent double-counting
+    const eligibleUnearnedInterest = money(
+      Math.min(unearnedPeriodBalance, Math.max(0, calcEligibleUpfront(data.from, data.to) - unearnedTransferredOut)),
+    );
+    const prevEligibleUnearnedInterest = money(
+      Math.min(prevUnearnedPeriodBalance, Math.max(0, calcEligibleUpfront(prevFrom, prevTo) - prevUnearnedTransferredOut)),
+    );
 
     const income = [];
     const expenses = [];
@@ -55,6 +103,8 @@ router.post(
     let totalExpenses = 0;
     let prevTotalIncome = 0;
     let prevTotalExpenses = 0;
+    let earnedLoanInterest = 0;
+    let prevEarnedLoanInterest = 0;
 
     for (const h of heads) {
       const c = currMap.get(h.id);
@@ -62,6 +112,10 @@ router.post(
       if (h.account_type === 'income') {
         const amt = money(Number(c?.credit ?? 0) - Number(c?.debit ?? 0));
         const prevAmt = money(Number(p?.credit ?? 0) - Number(p?.debit ?? 0));
+        if (h.code === '4000') {
+          earnedLoanInterest = money(earnedLoanInterest + amt);
+          prevEarnedLoanInterest = money(prevEarnedLoanInterest + prevAmt);
+        }
         totalIncome = money(totalIncome + amt);
         prevTotalIncome = money(prevTotalIncome + prevAmt);
         income.push({ code: h.code, name: h.name, current: amt, previous: prevAmt });
@@ -74,6 +128,20 @@ router.post(
       }
     }
 
+    // Add Unearned Loan Interest (2410) as a separate disclosed income line (recognizing eligible period portion)
+    income.push({
+      code: '2410',
+      name: 'Unearned Loan Interest (Eligible Recognized)',
+      current: eligibleUnearnedInterest,
+      previous: prevEligibleUnearnedInterest,
+      ledgerBalance: unearnedPeriodBalance,
+      prevLedgerBalance: prevUnearnedPeriodBalance,
+    });
+    totalIncome = money(totalIncome + eligibleUnearnedInterest);
+    prevTotalIncome = money(prevTotalIncome + prevEligibleUnearnedInterest);
+
+    const otherIncome = money(Math.max(0, totalIncome - earnedLoanInterest - eligibleUnearnedInterest));
+
     res.json({
       from: data.from,
       to: data.to,
@@ -81,7 +149,20 @@ router.post(
       prevTo,
       income,
       expenses,
+      unearnedInterest: {
+        accountCode: '2410',
+        accountName: unearnedHead?.name ?? 'Unearned Interest Liability',
+        periodLedgerBalance: unearnedPeriodBalance,
+        eligibleRecognized: eligibleUnearnedInterest,
+        deferredRemaining: money(Math.max(0, unearnedPeriodBalance - eligibleUnearnedInterest)),
+        prevPeriodLedgerBalance: prevUnearnedPeriodBalance,
+        prevEligibleRecognized: prevEligibleUnearnedInterest,
+      },
       totals: {
+        earnedLoanInterest,
+        eligibleUnearnedInterest,
+        unearnedLedgerBalance: unearnedPeriodBalance,
+        otherIncome,
         totalIncome,
         totalExpenses,
         netProfit: money(totalIncome - totalExpenses),
