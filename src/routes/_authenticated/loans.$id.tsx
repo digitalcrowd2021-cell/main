@@ -26,6 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure } from "@/lib/format";
 import { AmountInWords } from "@/components/ui/amount-in-words";
 import { EditDateButton } from "@/components/edit-date-dialog";
+import { LoanInstallmentSchedule } from "@/components/loan-installment-schedule";
 import { downloadLoanDisbursementReceiptPdf, downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
 import { loanProfitApi } from "@/lib/ca-audit.functions";
 import { useSession } from "@/hooks/use-session";
@@ -88,6 +89,7 @@ function LoanDetail() {
   const [upfrontPolicy, setUpfrontPolicy] = useState<"periodic" | "upfront_only" | "upfront_and_periodic">("upfront_only");
   const [upfrontDayCount, setUpfrontDayCount] = useState<"actual_365" | "actual_360">("actual_365");
   const [recalcOpen, setRecalcOpen] = useState(false);
+  const [recalculating, setRecalculating] = useState(false);
   const [recalcPreview, setRecalcPreview] = useState<any>(null);
   const [recalcReason, setRecalcReason] = useState("Correct interest to Actual/365 annual reducing balance");
   const [recalcBusy, setRecalcBusy] = useState(false);
@@ -851,112 +853,39 @@ function LoanDetail() {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
-              <CardTitle className="text-base">Instalment schedule</CardTitle>
-              <div className="flex flex-wrap items-center gap-4 text-xs">
-                <label className="flex cursor-pointer items-center gap-2">
-                  <Switch checked={showPrincipal} onCheckedChange={setShowPrincipal} />
-                  <span>Principal</span>
-                </label>
-                <label className="flex cursor-pointer items-center gap-2">
-                  <Switch checked={showInterest} onCheckedChange={setShowInterest} />
-                  <span>Interest</span>
-                </label>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={schedule.length === 0 || downloadingPdf}
-                  onClick={handleDownloadPdf}
-                >
-                  <Download className="mr-1.5 size-3.5" /> {downloadingPdf ? "Generating…" : "Download PDF"}
-                </Button>
-                {can("loans", "approve") && schedule.length > 0 && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={async () => {
-                      const prev = await loanProfitApi.recalculatePreview(app.id);
-                      setRecalcPreview(prev);
-                      setRecalcOpen(true);
-                    }}
-                  >
-                    Recalculate Interest
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={schedule.length === 0}
-                  onClick={handlePrintSchedule}
-                >
-                  <Printer className="mr-1.5 size-3.5" /> Print schedule
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="p-0">
-              {schedule.length === 0 ? (
-                <p className="p-8 text-center text-sm text-muted-foreground">
-                  The repayment schedule is generated automatically when the first disbursement is completed.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
-                      <tr>
-                        <th className="p-3 text-left">#</th>
-                        <th className="p-3 text-left">Due date</th>
-                        <th className="p-3 text-right">Opening Principal</th>
-                        {showPrincipal && <th className="p-3 text-right">Principal</th>}
-                        {showInterest && <th className="p-3 text-right">Interest</th>}
-                        <th className="p-3 text-right">Instalment</th>
-                        <th className="p-3 text-right">Paid</th>
-                        <th className="p-3 text-right">Closing Principal</th>
-                        <th className="p-3 text-left">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {schedule.map((s) => {
-                        const opening = s.opening_principal != null ? Number(s.opening_principal) : Number(s.outstanding) + Number(s.principal);
-                        return (
-                        <tr key={s.id} className="border-t">
-                          <td className="p-3">{s.installment_no}</td>
-                          <td className="p-3">{formatDate(s.due_date)}</td>
-                          <td className="p-3 text-right tabular-nums">{formatCurrency(opening)}</td>
-                          {showPrincipal && (
-                            <td className="p-3 text-right tabular-nums">{formatCurrency(s.principal)}</td>
-                          )}
-                          {showInterest && (
-                            <td className="p-3 text-right tabular-nums">{formatCurrency(s.interest)}</td>
-                          )}
-                          <td className="p-3 text-right font-medium tabular-nums">{formatCurrency(s.total_due)}</td>
-                          <td className="p-3 text-right tabular-nums">{formatCurrency(s.paid_amount)}</td>
-                          <td className="p-3 text-right tabular-nums">{formatCurrency(s.outstanding)}</td>
-                          <td className="p-3 capitalize text-muted-foreground">{s.status}</td>
-                        </tr>
-                        );
-                      })}
-                    </tbody>
-                    <tfoot className="border-t bg-muted/40 font-medium">
-                      <tr>
-                        <td className="p-3" colSpan={3}>
-                          Totals
-                        </td>
-                        {showPrincipal && (
-                          <td className="p-3 text-right tabular-nums">{formatCurrency(totals.p)}</td>
-                        )}
-                        {showInterest && (
-                          <td className="p-3 text-right tabular-nums">{formatCurrency(totals.i)}</td>
-                        )}
-                        <td className="p-3 text-right tabular-nums">{formatCurrency(totals.t)}</td>
-                        <td colSpan={2} />
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <LoanInstallmentSchedule
+            applicationNumber={app.application_number}
+            productName={app.loan_products ? `${app.loan_products.code} — ${app.loan_products.name}` : "—"}
+            repaymentFrequency={app.repayment_frequency ?? "monthly"}
+            disbursementDate={app.disbursed_date || disbursements[0]?.txn_date || null}
+            appliedDate={app.applied_date}
+            tenureMonths={app.tenure_months}
+            tenureDays={app.tenure_days}
+            maturityDate={app.maturity_date}
+            schedule={schedule}
+            repayments={((data as { repayments?: unknown[] }).repayments ?? []) as any}
+            showPrincipal={showPrincipal}
+            setShowPrincipal={setShowPrincipal}
+            showInterest={showInterest}
+            setShowInterest={setShowInterest}
+            downloadingPdf={downloadingPdf}
+            onDownloadPdf={handleDownloadPdf}
+            onPrintSchedule={handlePrintSchedule}
+            canRecalculate={can("loans", "approve")}
+            recalculating={recalculating}
+            onRecalculate={async () => {
+              setRecalculating(true);
+              try {
+                const prev = await loanProfitApi.recalculatePreview(app.id);
+                setRecalcPreview(prev);
+                setRecalcOpen(true);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to recalculate interest preview");
+              } finally {
+                setRecalculating(false);
+              }
+            }}
+          />
         </div>
 
         <div className="space-y-6">
