@@ -15,7 +15,8 @@ import {
   resolveLoanDisbursement,
   recordLoanRepayment,
 } from '../services/loans.js';
-import { addDaysIso, buildScheduleRows, toIsoDate } from '../services/loan-math.js';
+import { addDaysIso, buildScheduleRows, computeMaturityDate, toIsoDate } from '../services/loan-math.js';
+import { addMonths } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
 const router = Router();
@@ -422,11 +423,19 @@ router.post(
     const principalBase = Number(app.disbursed_amount ?? 0) > 0 ? Number(app.disbursed_amount) : Number(app.approved_amount ?? app.requested_amount);
     const startAnchor = toIsoDate(app.disbursed_date) || toIsoDate(app.applied_date);
     const freq = app.repayment_frequency || 'monthly';
-    const firstDueAnchor =
-      toIsoDate(app.first_due_date) ||
-      (startAnchor
-        ? addDaysIso(startAnchor, freq === 'daily' ? 1 : freq === 'weekly' ? 7 : 30)
-        : null);
+    const expectedMaturity = startAnchor
+      ? computeMaturityDate(startAnchor, Number(app.tenure_months || 0), Number(app.tenure_days || 0))
+      : null;
+    const storedFirstDue = toIsoDate(app.first_due_date);
+    const firstDueInconsistent =
+      !storedFirstDue ||
+      (startAnchor && storedFirstDue <= startAnchor) ||
+      (expectedMaturity && storedFirstDue > expectedMaturity);
+    const firstDueAnchor = !firstDueInconsistent
+      ? storedFirstDue
+      : startAnchor
+        ? (freq === 'daily' ? addDaysIso(startAnchor, 2) : freq === 'weekly' ? addDaysIso(startAnchor, 7) : addMonths(startAnchor, 1))
+        : null;
     const corrected = buildScheduleRows({
       principalAmount: principalBase,
       annualRate: Number(app.interest_rate),

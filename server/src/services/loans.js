@@ -794,10 +794,10 @@ export async function disburseLoan(tx, actor, payload, ip) {
     const freq = app.repayment_frequency || 'monthly';
     const defaultFirstDue =
       freq === 'daily'
-        ? addDaysIso(disbAnchorDate, 1)
+        ? addDaysIso(disbAnchorDate, 2)
         : freq === 'weekly'
           ? addDaysIso(disbAnchorDate, 7)
-          : addDaysIso(disbAnchorDate, 30);
+          : addMonths(disbAnchorDate, 1);
     const effectiveFirstDue = toIsoDate(app.first_due_date) || defaultFirstDue;
     const maturityDate = computeMaturityDate(
       disbAnchorDate,

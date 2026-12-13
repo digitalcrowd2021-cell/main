@@ -104,7 +104,7 @@ export function generateDueDates({
   const safeFirstDue = toIsoDate(firstDueDate);
 
   if (frequency === 'daily') {
-    const first = safeFirstDue || addDaysIso(start, 1);
+    const first = safeFirstDue || addDaysIso(start, 2);
     const totalDays = Math.max(1, daysBetweenIso(start, endDate));
     const dates = [];
     for (let i = 0; i < totalDays; i += 1) {
@@ -124,10 +124,10 @@ export function generateDueDates({
     return { startDate: start, endDate, dates };
   }
 
-  // monthly: first due date = actual disbursement date + 30 calendar days
+  // monthly: first due date = 1 calendar month after disbursement
   const dates = [];
   if (months > 0) {
-    const baseFirst = safeFirstDue || addDaysIso(start, 30);
+    const baseFirst = safeFirstDue || addMonths(start, 1);
     const first = alignDayOfMonth(baseFirst, dayOfMonth);
     for (let i = 0; i < months; i += 1) {
       const dt = addMonths(first, i);

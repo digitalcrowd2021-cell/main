@@ -466,24 +466,33 @@ ${
 }
 <h3>Instalment schedule</h3>
 <table>
-  <thead><tr><th>No.</th><th>Due Date</th><th class="num">Opening Principal</th>${showPrincipal ? '<th class="num">Principal</th>' : ""}${showInterest ? '<th class="num">Interest</th>' : ""}<th class="num">Total Due</th><th class="num">Paid</th><th class="num">Closing Principal</th></tr></thead>
+  <thead><tr><th>EMI No.</th><th>EMI Date</th><th class="num">Opening Balance</th><th class="num">Principal</th><th class="num">Interest</th><th class="num">EMI Amount</th><th class="num">Paid Amount</th><th class="num">Closing Balance</th><th>Status</th></tr></thead>
   <tbody>${schedule
     .map(
       (r) => {
         const opening = r.opening_principal != null ? Number(r.opening_principal) : Number(r.outstanding) + Number(r.principal);
+        const paid = Number(r.paid_amount ?? 0);
+        const totalDue = Number(r.total_due ?? 0);
+        const rowStatus =
+          r.status === "paid" || (totalDue > 0 && paid >= totalDue - 0.01)
+            ? "Paid"
+            : String(r.due_date ?? "").slice(0, 10) < todayStr && paid < totalDue - 0.01
+              ? "Overdue"
+              : paid > 0
+                ? "Partial"
+                : "Upcoming";
         return `<tr><td>${r.installment_no}</td><td>${esc(formatDate(r.due_date))}</td>
       <td class="num">${esc(formatCurrency(opening))}</td>
-      ${showPrincipal ? `<td class="num">${esc(formatCurrency(r.principal))}</td>` : ""}
-      ${showInterest ? `<td class="num">${esc(formatCurrency(r.interest))}</td>` : ""}
+      <td class="num">${esc(formatCurrency(r.principal))}</td>
+      <td class="num">${esc(formatCurrency(r.interest))}</td>
       <td class="num">${esc(formatCurrency(r.total_due))}</td>
       <td class="num">${esc(formatCurrency(r.paid_amount ?? 0))}</td>
-      <td class="num">${esc(formatCurrency(r.outstanding))}</td></tr>`;
+      <td class="num">${esc(formatCurrency(r.outstanding))}</td>
+      <td>${esc(rowStatus)}</td></tr>`;
       },
     )
     .join("")}</tbody>
-  <tfoot><tr><td colspan="3">Totals</td>${showPrincipal ? `<td class="num">${esc(formatCurrency(totals.p))}</td>` : ""}${
-    showInterest ? `<td class="num">${esc(formatCurrency(totals.i))}</td>` : ""
-  }<td class="num">${esc(formatCurrency(totals.t))}</td><td class="num">${esc(formatCurrency(totals.paid))}</td><td class="num">${esc(formatCurrency(totalOutstanding))}</td></tr></tfoot>
+  <tfoot><tr><td colspan="3">Totals</td><td class="num">${esc(formatCurrency(totals.p))}</td><td class="num">${esc(formatCurrency(totals.i))}</td><td class="num">${esc(formatCurrency(totals.t))}</td><td class="num">${esc(formatCurrency(totals.paid))}</td><td class="num">${esc(formatCurrency(totalOutstanding))}</td><td></td></tr></tfoot>
 </table>
 <div class="signs"><div>Borrower</div><div>Guarantor</div><div>Secretary</div></div>
 ${footerBlock()}`;
@@ -534,8 +543,15 @@ export async function downloadLoanSchedulePdf(
   const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 12;
   const usableW = pageWidth - margin * 2;
-  const showPrincipal = options.showPrincipal ?? true;
-  const showInterest = options.showInterest ?? true;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const deriveRowStatus = (r: { status?: string; due_date: string; total_due: number | string; paid_amount?: number | string }) => {
+    const paid = Number(r.paid_amount ?? 0);
+    const totalDue = Number(r.total_due ?? 0);
+    if (r.status === "paid" || (totalDue > 0 && paid >= totalDue - 0.01)) return "Paid";
+    if (String(r.due_date ?? "").slice(0, 10) < todayIso && paid < totalDue - 0.01) return "Overdue";
+    if (paid > 0) return "Partial";
+    return "Upcoming";
+  };
 
   const totals = schedule.reduce(
     (a, r) => ({
@@ -558,17 +574,16 @@ export async function downloadLoanSchedulePdf(
     computeLoanMaturityDate(disbDate, application.tenure_months, application.tenure_days);
 
   const cols: Array<{ header: string; width: number; right?: boolean }> = [
-    { header: "#", width: 10 },
-    { header: "Due Date", width: 26 },
-    { header: "Opening", width: 28, right: true },
+    { header: "EMI No.", width: 11 },
+    { header: "EMI Date", width: 22 },
+    { header: "Opening", width: 24, right: true },
+    { header: "Principal", width: 22, right: true },
+    { header: "Interest", width: 20, right: true },
+    { header: "EMI Amt", width: 22, right: true },
+    { header: "Paid", width: 20, right: true },
+    { header: "Closing", width: 25, right: true },
+    { header: "Status", width: usableW - (11 + 22 + 24 + 22 + 20 + 22 + 20 + 25) },
   ];
-  if (showPrincipal) cols.push({ header: "Principal", width: 26, right: true });
-  if (showInterest) cols.push({ header: "Interest", width: 24, right: true });
-  cols.push(
-    { header: "Total Due", width: 26, right: true },
-    { header: "Paid", width: 22, right: true },
-    { header: "Closing", width: usableW - (10 + 26 + 28 + (showPrincipal ? 26 : 0) + (showInterest ? 24 : 0) + 26 + 22), right: true },
-  );
 
   const drawPageChrome = (isFirst: boolean) => {
     pdf.setFillColor(44, 58, 99);
@@ -581,42 +596,53 @@ export async function downloadLoanSchedulePdf(
       pdf.addImage(assets.watermarkDataUrl, "JPEG", (pageWidth - wmSize) / 2, (pageHeight - wmSize) / 2, wmSize, wmSize, "unity_wm", "FAST");
     }
 
-    let y = 12;
+    let y = isFirst ? 11 : 9.5;
     if (assets?.logoDataUrl) {
-      const sz = isFirst ? 12 : 9;
+      const sz = isFirst ? 12 : 8.5;
       pdf.addImage(assets.logoDataUrl, "JPEG", margin, y, sz, sz, "unity_logo", "FAST");
     }
-    const tx = assets?.logoDataUrl ? margin + (isFirst ? 14.5 : 11) : margin;
+    const tx = assets?.logoDataUrl ? margin + (isFirst ? 14.5 : 10.5) : margin;
+    const rightBlockReserve = isFirst ? 64 : 58;
+    const maxLeftW = Math.max(55, pageWidth - margin - tx - rightBlockReserve);
+
     pdf.setFont(fontFamily, "bold");
-    pdf.setFontSize(isFirst ? 12 : 9.5);
+    pdf.setFontSize(isFirst ? 10.5 : 9);
     pdf.setTextColor(28, 35, 51);
-    pdf.text(s.name, tx, y + 4);
+    const nameLines: string[] = pdf.splitTextToSize(s.name, maxLeftW);
+    const nameStartY = y + (isFirst ? 3.8 : 3.3);
+    pdf.text(nameLines, tx, nameStartY);
+
+    const lineStep = isFirst ? 4.3 : 3.5;
+    const subStartY = nameStartY + (nameLines.length - 1) * lineStep + (isFirst ? 4.2 : 3.5);
     pdf.setFont(fontFamily, "normal");
-    pdf.setFontSize(isFirst ? 8 : 7);
+    pdf.setFontSize(isFirst ? 7.5 : 6.8);
     pdf.setTextColor(91, 100, 121);
-    pdf.text(`Reg. No. ${s.regNo}  |  ${s.contact}`, tx, y + (isFirst ? 8.5 : 7.5));
+    const metaText = `Reg. No. ${s.regNo}  |  ${s.contact}`;
+    const metaLines: string[] = pdf.splitTextToSize(metaText, maxLeftW);
+    pdf.text(metaLines, tx, subStartY);
+    const leftBottomY = subStartY + (metaLines.length - 1) * 3.3 + 2.5;
 
     pdf.setFont(fontFamily, "bold");
-    pdf.setFontSize(isFirst ? 10.5 : 8.5);
+    pdf.setFontSize(isFirst ? 10 : 8.5);
     pdf.setTextColor(44, 58, 99);
-    pdf.text("LOAN STATEMENT & SCHEDULE", pageWidth - margin, y + 4, { align: "right" });
+    pdf.text("LOAN STATEMENT & SCHEDULE", pageWidth - margin, y + (isFirst ? 3.8 : 3.3), { align: "right" });
     pdf.setFont(fontFamily, "normal");
-    pdf.setFontSize(8);
+    pdf.setFontSize(isFirst ? 8 : 7.2);
     pdf.setTextColor(91, 100, 121);
-    pdf.text(`Account: ${application.application_number}`, pageWidth - margin, y + 8.5, { align: "right" });
+    pdf.text(`Account: ${application.application_number}`, pageWidth - margin, y + (isFirst ? 8.2 : 7.0), { align: "right" });
 
-    y += isFirst ? 14 : 10.5;
+    y = Math.max(y + (isFirst ? 13 : 9.5), leftBottomY);
     pdf.setDrawColor(44, 58, 99);
     pdf.setLineWidth(0.5);
     pdf.line(margin, y, pageWidth - margin, y);
-    y += 4;
+    y += isFirst ? 4 : 3;
 
     if (isFirst) {
       const summary: Array<[string, string, string, string]> = [
         ["Borrower", `${member.full_name} (${member.member_number})`, "Loan Product", product ? `${product.code} — ${product.name}` : "—"],
         ["Sanctioned", formatCurrency(application.approved_amount ?? application.requested_amount), "Disbursed", formatCurrency(disbursedAmt)],
         ["Interest", `${application.interest_rate}% (${application.interest_method})`, "Tenure", `${formatLoanTenure(application.tenure_months, application.tenure_days)} (${(application.repayment_frequency ?? "monthly").toUpperCase()})`],
-        ["Disbursed Date", formatDate(disbDate), "First Due Date", firstDue ? formatDate(firstDue) : "—"],
+        ["Disbursed Date", formatDate(disbDate), "First EMI Date", firstDue ? formatDate(firstDue) : "—"],
         ["Maturity Date", formatDate(matDate), "Paid / Outst.", `${formatCurrency(totals.paid)} / ${formatCurrency(totalOutstanding)}`],
       ];
       const halfW = usableW / 2;
@@ -630,87 +656,106 @@ export async function downloadLoanSchedulePdf(
         pdf.setTextColor(28, 35, 51);
         pdf.text(String(v1), margin + 26, y);
         pdf.text(String(v2), margin + halfW + 26, y);
-        y += 5;
+        y += 4.8;
       }
-      y += 2;
+      y += 1.5;
     }
 
     // Table Header
+    const headerH = 6.5;
     pdf.setFillColor(238, 241, 247);
-    pdf.rect(margin, y, usableW, 7, "F");
+    pdf.rect(margin, y, usableW, headerH, "F");
     pdf.setFont(fontFamily, "bold");
-    pdf.setFontSize(7.5);
+    pdf.setFontSize(7);
     pdf.setTextColor(44, 58, 99);
     let cx = margin;
     for (const c of cols) {
-      if (c.right) pdf.text(c.header, cx + c.width - 1.5, y + 4.8, { align: "right" });
-      else pdf.text(c.header, cx + 1.5, y + 4.8);
+      if (c.right) pdf.text(c.header, cx + c.width - 1.2, y + 4.4, { align: "right" });
+      else pdf.text(c.header, cx + 1.2, y + 4.4);
       cx += c.width;
     }
-    return y + 7;
+    return y + headerH;
   };
 
   let y = drawPageChrome(true);
+  const rowH = 5.2;
   pdf.setFont(fontFamily, "normal");
-  pdf.setFontSize(7.5);
+  pdf.setFontSize(7);
 
   schedule.forEach((r, idx) => {
-    if (y + 6 > pageHeight - 16) {
+    if (y + rowH > pageHeight - 15) {
       pdf.addPage();
       y = drawPageChrome(false);
     }
     if (idx % 2 === 1) {
       pdf.setFillColor(250, 251, 253);
-      pdf.rect(margin, y, usableW, 6, "F");
+      pdf.rect(margin, y, usableW, rowH, "F");
     }
     pdf.setDrawColor(211, 217, 230);
     pdf.setLineWidth(0.15);
-    pdf.rect(margin, y, usableW, 6, "S");
+    pdf.rect(margin, y, usableW, rowH, "S");
 
     const opening = r.opening_principal != null ? Number(r.opening_principal) : Number(r.outstanding) + Number(r.principal);
-    const vals: string[] = [String(r.installment_no), formatDate(r.due_date), formatCurrency(opening)];
-    if (showPrincipal) vals.push(formatCurrency(r.principal));
-    if (showInterest) vals.push(formatCurrency(r.interest));
-    vals.push(formatCurrency(r.total_due), formatCurrency(r.paid_amount ?? 0), formatCurrency(r.outstanding));
+    const vals: string[] = [
+      String(r.installment_no),
+      formatDate(r.due_date),
+      formatCurrency(opening),
+      formatCurrency(r.principal),
+      formatCurrency(r.interest),
+      formatCurrency(r.total_due),
+      formatCurrency(r.paid_amount ?? 0),
+      formatCurrency(r.outstanding),
+      deriveRowStatus(r),
+    ];
 
     pdf.setFont(fontFamily, "normal");
+    pdf.setFontSize(7);
     pdf.setTextColor(28, 35, 51);
     let cx = margin;
     cols.forEach((c, ci) => {
-      if (c.right) pdf.text(vals[ci] ?? "", cx + c.width - 1.5, y + 4.2, { align: "right" });
-      else pdf.text(vals[ci] ?? "", cx + 1.5, y + 4.2);
+      if (c.right) pdf.text(vals[ci] ?? "", cx + c.width - 1.2, y + 3.6, { align: "right" });
+      else pdf.text(vals[ci] ?? "", cx + 1.2, y + 3.6);
       cx += c.width;
     });
-    y += 6;
+    y += rowH;
   });
 
-  // Totals row
-  if (y + 18 > pageHeight - 16) {
+  // Totals row + Amount in Words kept together
+  const wordsText = `Total Repayment in Words: ${amountInWords(totals.t)}`;
+  const wordsLines: string[] = pdf.splitTextToSize(wordsText, usableW);
+  if (y + 11 + wordsLines.length * 4 > pageHeight - 15) {
     pdf.addPage();
     y = drawPageChrome(false);
   }
   pdf.setFillColor(238, 241, 247);
-  pdf.rect(margin, y, usableW, 7, "F");
+  pdf.rect(margin, y, usableW, 6.5, "F");
   pdf.setDrawColor(211, 217, 230);
-  pdf.rect(margin, y, usableW, 7, "S");
+  pdf.rect(margin, y, usableW, 6.5, "S");
   pdf.setFont(fontFamily, "bold");
-  pdf.setFontSize(7.5);
+  pdf.setFontSize(7);
   pdf.setTextColor(28, 35, 51);
-  const totVals: string[] = ["Totals", "", ""];
-  if (showPrincipal) totVals.push(formatCurrency(totals.p));
-  if (showInterest) totVals.push(formatCurrency(totals.i));
-  totVals.push(formatCurrency(totals.t), formatCurrency(totals.paid), formatCurrency(totalOutstanding));
+  const totVals: string[] = [
+    "Totals",
+    "",
+    "",
+    formatCurrency(totals.p),
+    formatCurrency(totals.i),
+    formatCurrency(totals.t),
+    formatCurrency(totals.paid),
+    formatCurrency(totalOutstanding),
+    "",
+  ];
   let cx = margin;
   cols.forEach((c, ci) => {
-    if (c.right && totVals[ci]) pdf.text(totVals[ci], cx + c.width - 1.5, y + 4.8, { align: "right" });
-    else if (totVals[ci]) pdf.text(totVals[ci], cx + 1.5, y + 4.8);
+    if (c.right && totVals[ci]) pdf.text(totVals[ci], cx + c.width - 1.2, y + 4.4, { align: "right" });
+    else if (totVals[ci]) pdf.text(totVals[ci], cx + 1.2, y + 4.4);
     cx += c.width;
   });
-  y += 10;
+  y += 9.5;
 
   pdf.setFont(fontFamily, "bold");
   pdf.setFontSize(8);
-  pdf.text(`Total Repayment in Words: ${amountInWords(totals.t)}`, margin, y);
+  pdf.text(wordsLines, margin, y);
 
   const totalPages = pdf.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
