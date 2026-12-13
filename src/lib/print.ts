@@ -2,6 +2,9 @@ import { computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure, 
 import {
   LETTERHEAD_BASE_CSS,
   buildLetterheadHeader,
+  getLetterheadPdfAssets,
+  getLetterheadPdfFonts,
+  resolveSocietyMeta,
   type LetterheadSociety,
 } from "@/lib/letterhead";
 
@@ -877,29 +880,37 @@ ${footerBlock()}`;
 }
 
 export type LoanRepaymentReceiptData = {
+  id?: string;
   receipt_number: string;
   txn_number: string;
+  voucher_number?: string | null;
   txn_date: string;
   created_at?: string | null;
   amount: number | string;
   principal_component: number | string;
   interest_component: number | string;
   penalty_component?: number | string;
+  previous_outstanding?: number | string | null;
   outstanding_after?: number | string | null;
   payment_mode: string;
   reference_no?: string | null;
   narration?: string | null;
+  collector_id?: string | null;
   collector_name?: string | null;
   member_name: string;
   member_number: string;
   application_number: string;
   product_name?: string | null;
+  sanctioned_amount?: number | string | null;
+  disbursed_amount?: number | string | null;
+  society?: PrintSociety | null;
 };
 
 function buildLoanRepaymentReceiptBody(
   society: PrintSociety | null | undefined,
   r: LoanRepaymentReceiptData,
 ) {
+  const effectiveSociety = r.society ?? society;
   const amt = Number(r.amount ?? 0);
   const prin = Number(r.principal_component ?? 0);
   const intr = Number(r.interest_component ?? 0);
@@ -909,25 +920,29 @@ function buildLoanRepaymentReceiptBody(
     : formatDate(r.txn_date);
 
   return `
-${header(society, "Loan Repayment Receipt", `Receipt ${r.receipt_number}`)}
+${header(effectiveSociety, "Loan Repayment Receipt", `Receipt ${r.receipt_number}`)}
 <div class="grid">
   <div class="field"><b>Receipt Number</b><span>${esc(r.receipt_number)}</span></div>
-  <div class="field"><b>Transaction No.</b><span>${esc(r.txn_number)}</span></div>
+  <div class="field"><b>Transaction ID</b><span>${esc(r.txn_number)}</span></div>
+  <div class="field"><b>Accounting Voucher</b><span>${esc(r.voucher_number || "—")}</span></div>
   <div class="field"><b>Collection Date & Time</b><span>${esc(dateTimeStr)}</span></div>
-  <div class="field"><b>Payment Mode</b><span style="text-transform:capitalize">${esc(r.payment_mode)}${r.reference_no ? ` (${esc(r.reference_no)})` : ""}</span></div>
   <div class="field"><b>Member Name</b><span>${esc(r.member_name)}</span></div>
   <div class="field"><b>Member ID</b><span>${esc(r.member_number)}</span></div>
   <div class="field"><b>Loan Account No.</b><span>${esc(r.application_number)}</span></div>
   <div class="field"><b>Loan Product</b><span>${esc(r.product_name || "—")}</span></div>
+  ${r.sanctioned_amount != null ? `<div class="field"><b>Sanctioned Amount</b><span>${esc(formatCurrency(r.sanctioned_amount))}</span></div>` : ""}
+  ${r.disbursed_amount != null ? `<div class="field"><b>Total Disbursed</b><span>${esc(formatCurrency(r.disbursed_amount))}</span></div>` : ""}
+  <div class="field"><b>Payment Mode</b><span style="text-transform:capitalize">${esc(r.payment_mode)}${r.reference_no ? ` (${esc(r.reference_no)})` : ""}</span></div>
   <div class="field"><b>Collected By</b><span>${esc(r.collector_name || "Staff")}</span></div>
-  <div class="field"><b>Remarks</b><span>${esc(r.narration || "—")}</span></div>
+  <div class="field" style="grid-column:span 2"><b>Remarks</b><span>${esc(r.narration || "—")}</span></div>
 </div>
 <div class="cards" style="margin-top:12px;">
   <div class="card" style="border-left:4px solid #059669;"><span>Amount Received</span><strong>${esc(formatCurrency(amt))}</strong></div>
   <div class="card"><span>Principal Paid</span><strong>${esc(formatCurrency(prin))}</strong></div>
   <div class="card"><span>Interest Paid</span><strong>${esc(formatCurrency(intr))}</strong></div>
   ${pen > 0 ? `<div class="card"><span>Penalty / Charges</span><strong>${esc(formatCurrency(pen))}</strong></div>` : ""}
-  ${r.outstanding_after != null ? `<div class="card"><span>Outstanding Balance</span><strong>${esc(formatCurrency(r.outstanding_after))}</strong></div>` : ""}
+  ${r.previous_outstanding != null ? `<div class="card"><span>Previous Outstanding</span><strong>${esc(formatCurrency(r.previous_outstanding))}</strong></div>` : ""}
+  ${r.outstanding_after != null ? `<div class="card"><span>Remaining Outstanding</span><strong>${esc(formatCurrency(r.outstanding_after))}</strong></div>` : ""}
 </div>
 <div style="margin-top:10px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:12px;">
   <b>Amount in Words:</b> ${esc(amountInWords(amt))}
@@ -948,11 +963,191 @@ export async function downloadLoanRepaymentReceiptPdf(
   society: PrintSociety | null | undefined,
   r: LoanRepaymentReceiptData,
 ) {
-  const body = buildLoanRepaymentReceiptBody(society, r);
-  await downloadHtmlAsPdf(
-    `Unity_Loan_Repayment_Receipt_${r.receipt_number}.pdf`,
-    `Loan Repayment Receipt ${r.receipt_number}`,
-    body,
-  );
+  const [{ jsPDF }, assets, fonts] = await Promise.all([
+    import("jspdf"),
+    getLetterheadPdfAssets(),
+    getLetterheadPdfFonts(),
+  ]);
+  const effectiveSociety = r.society ?? society;
+  const s = resolveSocietyMeta(effectiveSociety);
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+  const fontFamily = fonts ? "UnitySans" : "helvetica";
+  if (fonts) {
+    pdf.addFileToVFS("UnitySans-Regular.ttf", fonts.regularBase64);
+    pdf.addFont("UnitySans-Regular.ttf", "UnitySans", "normal");
+    pdf.addFileToVFS("UnitySans-Bold.ttf", fonts.boldBase64);
+    pdf.addFont("UnitySans-Bold.ttf", "UnitySans", "bold");
+  }
+
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 14;
+  const usableW = pageWidth - margin * 2;
+
+  // Stationery frame & top accent
+  pdf.setFillColor(44, 58, 99);
+  pdf.rect(0, 0, pageWidth, 3.5, "F");
+  pdf.setDrawColor(226, 232, 240);
+  pdf.setLineWidth(0.3);
+  pdf.rect(7, 7, pageWidth - 14, pageHeight - 14, "S");
+
+  // Centered watermark behind text
+  if (assets?.watermarkDataUrl) {
+    const wmSize = 95;
+    pdf.addImage(assets.watermarkDataUrl, "JPEG", (pageWidth - wmSize) / 2, (pageHeight - wmSize) / 2, wmSize, wmSize, "unity_wm", "FAST");
+  }
+
+  // Header
+  let y = 14;
+  if (assets?.logoDataUrl) {
+    pdf.addImage(assets.logoDataUrl, "JPEG", margin, y, 14, 14, "unity_logo", "FAST");
+  }
+  const tx = assets?.logoDataUrl ? margin + 17 : margin;
+  pdf.setFont(fontFamily, "bold");
+  pdf.setFontSize(13);
+  pdf.setTextColor(28, 35, 51);
+  pdf.text(s.name, tx, y + 5);
+  pdf.setFont(fontFamily, "normal");
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(91, 100, 121);
+  if (s.location) pdf.text(s.location, tx, y + 9.5);
+  pdf.text(`Reg. No. ${s.regNo}  |  ${s.contact}`, tx, y + (s.location ? 13.5 : 10));
+
+  pdf.setFont(fontFamily, "bold");
+  pdf.setFontSize(11);
+  pdf.setTextColor(44, 58, 99);
+  pdf.text("LOAN REPAYMENT RECEIPT", pageWidth - margin, y + 5, { align: "right" });
+  pdf.setFont(fontFamily, "normal");
+  pdf.setFontSize(9);
+  pdf.setTextColor(91, 100, 121);
+  pdf.text(`Receipt: ${r.receipt_number}`, pageWidth - margin, y + 10, { align: "right" });
+
+  y += 18;
+  pdf.setDrawColor(44, 58, 99);
+  pdf.setLineWidth(0.6);
+  pdf.line(margin, y, pageWidth - margin, y);
+  y += 7;
+
+  const dateTimeStr = r.created_at
+    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
+    : formatDate(r.txn_date);
+
+  const infoRows: Array<[string, string, string, string]> = [
+    ["Receipt Number", r.receipt_number, "Transaction ID", r.txn_number],
+    ["Collection Date", dateTimeStr, "Accounting Voucher", r.voucher_number || "—"],
+    ["Member Name", r.member_name, "Member ID", r.member_number],
+    ["Loan Account No.", r.application_number, "Loan Product", r.product_name || "—"],
+    [
+      "Sanctioned Amount",
+      r.sanctioned_amount != null ? formatCurrency(r.sanctioned_amount) : "—",
+      "Total Disbursed",
+      r.disbursed_amount != null ? formatCurrency(r.disbursed_amount) : "—",
+    ],
+    [
+      "Payment Mode",
+      `${String(r.payment_mode).toUpperCase()}${r.reference_no ? ` (${r.reference_no})` : ""}`,
+      "Collected By",
+      r.collector_name || "Staff",
+    ],
+  ];
+
+  const halfW = usableW / 2;
+  for (const [l1, v1, l2, v2] of infoRows) {
+    pdf.setFont(fontFamily, "normal");
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(91, 100, 121);
+    pdf.text(`${l1}:`, margin, y);
+    pdf.text(`${l2}:`, margin + halfW, y);
+    pdf.setFont(fontFamily, "bold");
+    pdf.setTextColor(28, 35, 51);
+    pdf.text(String(v1), margin + 33, y);
+    pdf.text(String(v2), margin + halfW + 35, y);
+    y += 6.5;
+  }
+
+  if (r.narration) {
+    pdf.setFont(fontFamily, "normal");
+    pdf.setTextColor(91, 100, 121);
+    pdf.text("Remarks:", margin, y);
+    pdf.setTextColor(28, 35, 51);
+    pdf.text(String(r.narration), margin + 33, y);
+    y += 7;
+  }
+
+  y += 3;
+  // Financial Breakdown Table
+  const amt = Number(r.amount ?? 0);
+  const prin = Number(r.principal_component ?? 0);
+  const intr = Number(r.interest_component ?? 0);
+  const pen = Number(r.penalty_component ?? 0);
+
+  const finRows: Array<[string, string, boolean?]> = [
+    ["Principal Paid", formatCurrency(prin)],
+    ["Interest Paid", formatCurrency(intr)],
+  ];
+  if (pen > 0) finRows.push(["Penalty / Charges", formatCurrency(pen)]);
+  finRows.push(["Total Amount Received", formatCurrency(amt), true]);
+  if (r.previous_outstanding != null) finRows.push(["Previous Outstanding Balance", formatCurrency(r.previous_outstanding)]);
+  if (r.outstanding_after != null) finRows.push(["Remaining Outstanding Balance", formatCurrency(r.outstanding_after), true]);
+
+  pdf.setFillColor(238, 241, 247);
+  pdf.rect(margin, y, usableW, 7.5, "F");
+  pdf.setFont(fontFamily, "bold");
+  pdf.setFontSize(9);
+  pdf.setTextColor(44, 58, 99);
+  pdf.text("Particulars", margin + 3, y + 5.2);
+  pdf.text("Amount (INR)", pageWidth - margin - 3, y + 5.2, { align: "right" });
+  y += 7.5;
+
+  for (const [label, val, highlight] of finRows) {
+    if (highlight) {
+      pdf.setFillColor(242, 245, 250);
+      pdf.rect(margin, y, usableW, 7.5, "F");
+    }
+    pdf.setDrawColor(211, 217, 230);
+    pdf.setLineWidth(0.2);
+    pdf.rect(margin, y, usableW, 7.5, "S");
+    pdf.setFont(fontFamily, highlight ? "bold" : "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(28, 35, 51);
+    pdf.text(label, margin + 3, y + 5.2);
+    pdf.text(val, pageWidth - margin - 3, y + 5.2, { align: "right" });
+    y += 7.5;
+  }
+
+  y += 6;
+  pdf.setFillColor(248, 250, 252);
+  pdf.setDrawColor(203, 213, 225);
+  pdf.rect(margin, y, usableW, 10, "FD");
+  pdf.setFont(fontFamily, "bold");
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(28, 35, 51);
+  pdf.text(`Amount in Words: ${amountInWords(amt)}`, margin + 3, y + 6.2);
+
+  // Signatures
+  y += 32;
+  pdf.setDrawColor(151, 160, 181);
+  pdf.setLineWidth(0.3);
+  const sigW = 45;
+  pdf.line(margin, y, margin + sigW, y);
+  pdf.line((pageWidth - sigW) / 2, y, (pageWidth + sigW) / 2, y);
+  pdf.line(pageWidth - margin - sigW, y, pageWidth - margin, y);
+  pdf.setFont(fontFamily, "normal");
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(91, 100, 121);
+  pdf.text("Member Signature", margin + sigW / 2, y + 5, { align: "center" });
+  pdf.text(`Collector (${r.collector_name || "Staff"})`, pageWidth / 2, y + 5, { align: "center" });
+  pdf.text("Authorized Signatory", pageWidth - margin - sigW / 2, y + 5, { align: "center" });
+
+  // Footer
+  pdf.setDrawColor(211, 217, 230);
+  pdf.line(margin, pageHeight - 14, pageWidth - margin, pageHeight - 14);
+  pdf.setFontSize(8);
+  pdf.setTextColor(107, 116, 136);
+  pdf.text(`${s.name} — Computer Generated Official Receipt`, margin, pageHeight - 9);
+  pdf.text("Page 1 of 1", pageWidth - margin, pageHeight - 9, { align: "right" });
+
+  const safeReceipt = String(r.receipt_number || "RECEIPT").replace(/[^a-zA-Z0-9._-]+/g, "-");
+  pdf.save(`Loan_Receipt_${safeReceipt}.pdf`);
 }
 

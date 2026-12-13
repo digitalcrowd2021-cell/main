@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  getLoanRepaymentReceipt,
   getMemberActiveLoans,
   listLoanCollectors,
   listLoanRepayments,
@@ -122,6 +123,7 @@ function CollectLoanPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [receiptModal, setReceiptModal] = useState<LoanRepaymentReceiptData | null>(null);
   const [detailRow, setDetailRow] = useState<RepaymentRow | null>(null);
+  const [busyReceiptId, setBusyReceiptId] = useState<string | null>(null);
 
   // History filters
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -138,6 +140,29 @@ function CollectLoanPage() {
   const postRepayment = useServerFn(recordLoanRepayment);
   const fetchHistory = useServerFn(listLoanRepayments);
   const fetchCollectors = useServerFn(listLoanCollectors);
+  const fetchReceipt = useServerFn(getLoanRepaymentReceipt);
+
+  const handleReceiptAction = async (repaymentId: string, action: "view" | "print" | "pdf", fallback?: LoanRepaymentReceiptData) => {
+    setBusyReceiptId(repaymentId);
+    try {
+      const saved = (await fetchReceipt({ data: { repayment_id: repaymentId } })) as unknown as LoanRepaymentReceiptData;
+      if (action === "view") {
+        setReceiptModal(saved);
+      } else if (action === "print") {
+        printLoanRepaymentReceipt(saved.society ?? session?.society, saved);
+      } else {
+        await downloadLoanRepaymentReceiptPdf(saved.society ?? session?.society, saved);
+        toast.success(`Downloaded Loan_Receipt_${saved.receipt_number}.pdf`);
+      }
+    } catch (err) {
+      if (fallback && action === "view") {
+        setReceiptModal(fallback);
+      }
+      toast.error(err instanceof Error ? err.message : "Failed to load loan repayment receipt");
+    } finally {
+      setBusyReceiptId(null);
+    }
+  };
 
   const collectorsQuery = useQuery({
     queryKey: ["loan-collectors"],
@@ -240,6 +265,7 @@ function CollectLoanPage() {
       toast.success(`Collection posted — Receipt ${res.receipt_number}`);
       setConfirmOpen(false);
       setReceiptModal({
+        id: res.id,
         receipt_number: res.receipt_number,
         txn_number: res.txn_number,
         txn_date: res.txn_date || txnDate,
@@ -248,6 +274,7 @@ function CollectLoanPage() {
         principal_component: res.principal_component,
         interest_component: res.interest_component,
         penalty_component: res.penalty_component ?? parsedPenalty,
+        previous_outstanding: selectedLoan?.total_outstanding ?? null,
         outstanding_after: res.outstanding_after ?? previewQuery.data?.remaining_outstanding ?? null,
         payment_mode: res.payment_mode || paymentMode,
         reference_no: referenceNo || null,
@@ -257,6 +284,8 @@ function CollectLoanPage() {
         member_number: selectedMember?.member_number || "",
         application_number: selectedLoan!.application_number,
         product_name: selectedLoan!.product_name,
+        sanctioned_amount: selectedLoan!.sanctioned_amount,
+        disbursed_amount: selectedLoan!.disbursed_amount,
       });
       setAmount("");
       setPenalty("0");
@@ -752,14 +781,21 @@ function CollectLoanPage() {
                   </td>
                   <td className="p-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                     <div className="flex justify-end gap-1">
-                      <Button size="sm" variant="ghost" title="View Receipt" onClick={() => setReceiptModal(toReceiptData(r))}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title="View Receipt"
+                        disabled={Boolean(r.is_reversed) || busyReceiptId === r.id}
+                        onClick={() => void handleReceiptAction(r.id, "view", toReceiptData(r))}
+                      >
                         <Eye className="size-3.5" />
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
                         title="Print Receipt"
-                        onClick={() => printLoanRepaymentReceipt(session?.society, toReceiptData(r))}
+                        disabled={Boolean(r.is_reversed) || busyReceiptId === r.id}
+                        onClick={() => void handleReceiptAction(r.id, "print")}
                       >
                         <Printer className="size-3.5" />
                       </Button>
@@ -767,7 +803,8 @@ function CollectLoanPage() {
                         size="sm"
                         variant="ghost"
                         title="Download PDF"
-                        onClick={() => void downloadLoanRepaymentReceiptPdf(session?.society, toReceiptData(r))}
+                        disabled={Boolean(r.is_reversed) || busyReceiptId === r.id}
+                        onClick={() => void handleReceiptAction(r.id, "pdf")}
                       >
                         <Download className="size-3.5" />
                       </Button>
@@ -818,12 +855,19 @@ function CollectLoanPage() {
           )}
           <DialogFooter className="flex-wrap gap-2">
             <Button variant="outline" onClick={() => setDetailRow(null)}>Close</Button>
-            {detailRow && (
+            {detailRow && !detailRow.is_reversed && (
               <>
-                <Button variant="outline" onClick={() => printLoanRepaymentReceipt(session?.society, toReceiptData(detailRow))}>
+                <Button
+                  variant="outline"
+                  disabled={busyReceiptId === detailRow.id}
+                  onClick={() => void handleReceiptAction(detailRow.id, "print")}
+                >
                   <Printer className="mr-1.5 size-4" /> Print Receipt
                 </Button>
-                <Button onClick={() => void downloadLoanRepaymentReceiptPdf(session?.society, toReceiptData(detailRow))}>
+                <Button
+                  disabled={busyReceiptId === detailRow.id}
+                  onClick={() => void handleReceiptAction(detailRow.id, "pdf")}
+                >
                   <Download className="mr-1.5 size-4" /> Download PDF
                 </Button>
               </>
@@ -906,14 +950,18 @@ function CollectLoanPage() {
               <>
                 <Button
                   variant="outline"
-                  onClick={() => printLoanRepaymentReceipt(session?.society, receiptModal)}
+                  onClick={() => printLoanRepaymentReceipt(receiptModal.society ?? session?.society, receiptModal)}
                 >
                   <Printer className="mr-1.5 size-4" /> Print Receipt
                 </Button>
                 <Button
                   onClick={async () => {
-                    await downloadLoanRepaymentReceiptPdf(session?.society, receiptModal);
-                    toast.success("Receipt PDF downloaded");
+                    try {
+                      await downloadLoanRepaymentReceiptPdf(receiptModal.society ?? session?.society, receiptModal);
+                      toast.success(`Downloaded Loan_Receipt_${receiptModal.receipt_number}.pdf`);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Failed to download receipt PDF");
+                    }
                   }}
                 >
                   <Download className="mr-1.5 size-4" /> Download PDF

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, execute, transaction } from '../db.js';
-import { parse, wrap, notFound } from '../lib/http.js';
+import { badRequest, parse, wrap, notFound } from '../lib/http.js';
 import { requirePermission, requireAnyPermission } from '../lib/auth.js';
 import { clientIp, money, newId } from '../lib/util.js';
 import { defaultSocietyId } from '../services/core.js';
@@ -809,6 +809,83 @@ router.post(
         ORDER BY name ASC`,
     );
     res.json(rows);
+  }),
+);
+
+router.post(
+  '/repayments/receipt',
+  requirePermission('loans', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ repayment_id: z.string().uuid() }), req.body);
+    const row = await queryOne(
+      `SELECT lr.*,
+              m.member_number, m.full_name AS member_name, m.mobile AS member_mobile,
+              la.application_number, la.requested_amount, la.approved_amount, la.disbursed_amount,
+              lp.code AS product_code, lp.name AS product_name,
+              COALESCE(u.full_name, u.email, 'Staff') AS collector_name,
+              je.voucher_number AS voucher_number,
+              s.name AS society_name, s.address AS society_address, s.city AS society_city,
+              s.state AS society_state, s.registration_number AS society_reg_no, s.contact_number AS society_contact
+         FROM loan_repayments lr
+         JOIN members m ON m.id = lr.member_id
+         JOIN loan_applications la ON la.id = lr.application_id
+         JOIN loan_products lp ON lp.id = la.product_id
+         JOIN societies s ON s.id = lr.society_id
+         LEFT JOIN users u ON u.id = lr.created_by
+         LEFT JOIN journal_entries je ON je.id = lr.journal_entry_id
+        WHERE lr.id = ?`,
+      [data.repayment_id],
+    );
+    if (!row) throw notFound('Loan repayment transaction not found');
+    if (row.is_reversed) {
+      throw badRequest(`Transaction ${row.receipt_number} has been reversed and cannot be issued as a payment receipt.`);
+    }
+
+    const schedRow = await queryOne(
+      `SELECT COALESCE(SUM(total_due - paid_amount), 0) AS remaining_outstanding
+         FROM loan_schedules
+        WHERE application_id = ? AND status <> 'paid'`,
+      [row.application_id],
+    );
+    const remainingOutstanding = money(schedRow?.remaining_outstanding ?? 0);
+    const netAppliedToSchedule = money(Number(row.amount ?? 0) - Number(row.penalty_component ?? 0));
+    const previousOutstanding = money(remainingOutstanding + netAppliedToSchedule);
+
+    res.json({
+      id: row.id,
+      receipt_number: row.receipt_number,
+      txn_number: row.txn_number,
+      voucher_number: row.voucher_number ?? null,
+      txn_date: row.txn_date,
+      created_at: row.created_at,
+      amount: money(row.amount),
+      principal_component: money(row.principal_component),
+      interest_component: money(row.interest_component),
+      penalty_component: money(row.penalty_component ?? 0),
+      previous_outstanding: previousOutstanding,
+      outstanding_after: remainingOutstanding,
+      payment_mode: row.payment_mode,
+      reference_no: row.reference_no ?? null,
+      narration: row.narration ?? null,
+      collector_id: row.created_by,
+      collector_name: row.collector_name,
+      member_name: row.member_name,
+      member_number: row.member_number,
+      member_mobile: row.member_mobile ?? null,
+      application_number: row.application_number,
+      product_code: row.product_code,
+      product_name: row.product_name,
+      sanctioned_amount: money(row.approved_amount ?? row.requested_amount),
+      disbursed_amount: money(row.disbursed_amount ?? 0),
+      society: {
+        name: row.society_name,
+        address: row.society_address,
+        city: row.society_city,
+        state: row.society_state,
+        registration_number: row.society_reg_no,
+        contact_number: row.society_contact,
+      },
+    });
   }),
 );
 

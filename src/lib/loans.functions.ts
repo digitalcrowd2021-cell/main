@@ -226,6 +226,11 @@ export const listLoanCollectors = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
   .handler(async ({ context }) => context.api.post<Array<{ id: string; name: string }>>("/loans/repayments/collectors", {}));
 
+export const getLoanRepaymentReceipt = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) => z.object({ repayment_id: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => context.api.post("/loans/repayments/receipt", data));
+
 export const toggleLoanDocument = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
   .validator((input: unknown) =>
