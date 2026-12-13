@@ -6,6 +6,7 @@ import { requirePermission, requireAnyPermission } from '../lib/auth.js';
 import { clientIp, money, newId } from '../lib/util.js';
 import { defaultSocietyId } from '../services/core.js';
 import {
+  computeRepaymentAllocation,
   confirmLoanTerms,
   createLoanApplication,
   decideLoanApplication,
@@ -575,6 +576,8 @@ router.post(
         payment_mode: z.enum(['cash', 'bank', 'transfer', 'adjustment']).default('cash'),
         txn_date: z.string().optional().or(z.literal('')),
         narration: z.string().optional().or(z.literal('')),
+        reference_no: z.string().optional().or(z.literal('')),
+        idempotency_key: z.string().max(120).optional().or(z.literal('')),
       }),
       req.body,
     );
@@ -584,22 +587,175 @@ router.post(
 );
 
 router.post(
+  '/member-active-loans',
+  requirePermission('loans', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(z.object({ member_id: z.string().uuid() }), req.body);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const apps = await query(
+      `SELECT la.*, lp.code AS product_code, lp.name AS product_name
+         FROM loan_applications la
+         JOIN loan_products lp ON lp.id = la.product_id
+        WHERE la.member_id = ?
+          AND la.status IN ('partially_disbursed', 'disbursed', 'active')
+        ORDER BY la.created_at DESC`,
+      [data.member_id],
+    );
+    if (apps.length === 0) return res.json([]);
+
+    const appIds = apps.map((a) => a.id);
+    const placeholders = appIds.map(() => '?').join(',');
+    const [schedules, repays] = await Promise.all([
+      query(
+        `SELECT * FROM loan_schedules WHERE application_id IN (${placeholders}) ORDER BY installment_no ASC`,
+        appIds,
+      ),
+      query(
+        `SELECT application_id, COALESCE(SUM(principal_component), 0) AS principal_repaid,
+                COALESCE(SUM(interest_component), 0) AS interest_repaid
+           FROM loan_repayments
+          WHERE application_id IN (${placeholders}) AND is_reversed = 0
+          GROUP BY application_id`,
+        appIds,
+      ),
+    ]);
+
+    const repMap = new Map(repays.map((r) => [r.application_id, r]));
+    const schByApp = new Map();
+    for (const s of schedules) {
+      const list = schByApp.get(s.application_id) || [];
+      list.push(s);
+      schByApp.set(s.application_id, list);
+    }
+
+    res.json(
+      apps.map((a) => {
+        const list = schByApp.get(a.id) || [];
+        const rep = repMap.get(a.id);
+        let principalOutstanding = 0;
+        let interestOutstanding = 0;
+        let overdueAmount = 0;
+        let nextDueDate = null;
+        let nextInstallmentAmount = 0;
+
+        for (const s of list) {
+          if (s.status === 'paid') continue;
+          const due = money(Number(s.total_due) - Number(s.paid_amount));
+          if (due <= 0) continue;
+          const ratio = Number(s.total_due) > 0 ? Number(s.principal) / Number(s.total_due) : 1;
+          const duePrin = money(due * ratio);
+          const dueInt = money(due - duePrin);
+          principalOutstanding = money(principalOutstanding + duePrin);
+          interestOutstanding = money(interestOutstanding + dueInt);
+          if (String(s.due_date).slice(0, 10) < todayIso) {
+            overdueAmount = money(overdueAmount + due);
+          }
+          if (!nextDueDate) {
+            nextDueDate = s.due_date;
+            nextInstallmentAmount = due;
+          }
+        }
+
+        return {
+          ...a,
+          sanctioned_amount: money(a.approved_amount ?? a.requested_amount),
+          disbursed_amount: money(a.disbursed_amount ?? 0),
+          principal_repaid: money(rep?.principal_repaid ?? 0),
+          interest_repaid: money(rep?.interest_repaid ?? 0),
+          principal_outstanding: principalOutstanding,
+          interest_outstanding: interestOutstanding,
+          total_outstanding: money(principalOutstanding + interestOutstanding),
+          overdue_amount: overdueAmount,
+          next_due_date: nextDueDate,
+          next_installment_amount: nextInstallmentAmount,
+        };
+      }),
+    );
+  }),
+);
+
+router.post(
+  '/repayments/preview',
+  requirePermission('loans', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        application_id: z.string().uuid(),
+        amount: z.coerce.number().positive(),
+        penalty_component: z.coerce.number().min(0).default(0),
+      }),
+      req.body,
+    );
+    const schedules = await query(
+      `SELECT * FROM loan_schedules WHERE application_id = ? AND status <> 'paid' ORDER BY installment_no ASC`,
+      [data.application_id],
+    );
+    const alloc = computeRepaymentAllocation(schedules, money(data.amount), money(data.penalty_component));
+    res.json({
+      principal_allocation: alloc.principalTotal,
+      interest_allocation: alloc.interestTotal,
+      penalty_allocation: alloc.penaltyTotal,
+      total_collection: money(data.amount),
+      installments_covered: alloc.installmentsCovered,
+      total_outstanding_before: alloc.totalOutstandingBefore,
+      remaining_principal: alloc.remainingPrincipal,
+      remaining_interest: alloc.remainingInterest,
+      remaining_outstanding: alloc.remainingOutstanding,
+    });
+  }),
+);
+
+router.post(
   '/repayments/list',
   requirePermission('loans', 'view'),
   wrap(async (req, res) => {
-    const data = parse(z.object({ application_id: z.string().uuid().optional() }), req.body ?? {});
+    const data = parse(
+      z.object({
+        application_id: z.string().uuid().optional(),
+        member_id: z.string().uuid().optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        payment_mode: z.string().optional(),
+        search: z.string().optional(),
+      }),
+      req.body ?? {},
+    );
     const where = [];
     const params = [];
     if (data.application_id) {
       where.push('lr.application_id = ?');
       params.push(data.application_id);
     }
+    if (data.member_id) {
+      where.push('lr.member_id = ?');
+      params.push(data.member_id);
+    }
+    if (data.from) {
+      where.push('lr.txn_date >= ?');
+      params.push(data.from);
+    }
+    if (data.to) {
+      where.push('lr.txn_date <= ?');
+      params.push(data.to);
+    }
+    if (data.payment_mode && data.payment_mode !== 'all') {
+      where.push('lr.payment_mode = ?');
+      params.push(data.payment_mode);
+    }
+    if (data.search?.trim()) {
+      const term = `%${data.search.trim()}%`;
+      where.push('(lr.receipt_number LIKE ? OR lr.txn_number LIKE ? OR m.full_name LIKE ? OR m.member_number LIKE ? OR la.application_number LIKE ?)');
+      params.push(term, term, term, term, term);
+    }
     const rows = await query(
       `SELECT lr.*, m.member_number AS member_number, m.full_name AS member_full_name,
-              la.application_number AS application_number
+              la.application_number AS application_number, lp.name AS product_name,
+              COALESCE(u.full_name, u.username, '') AS collector_name
          FROM loan_repayments lr
          JOIN members m ON m.id = lr.member_id
          JOIN loan_applications la ON la.id = lr.application_id
+         JOIN loan_products lp ON lp.id = la.product_id
+         LEFT JOIN users u ON u.id = lr.created_by
          ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY lr.txn_date DESC, lr.created_at DESC
         LIMIT 500`,
@@ -609,7 +765,7 @@ router.post(
       rows.map((r) => ({
         ...r,
         members: { member_number: r.member_number, full_name: r.member_full_name },
-        loan_applications: { application_number: r.application_number },
+        loan_applications: { application_number: r.application_number, product_name: r.product_name },
       })),
     );
   }),

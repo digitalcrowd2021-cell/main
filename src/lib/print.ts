@@ -876,3 +876,83 @@ ${footerBlock()}`;
   open(`Wallet Summary - ${data.date}`, body);
 }
 
+export type LoanRepaymentReceiptData = {
+  receipt_number: string;
+  txn_number: string;
+  txn_date: string;
+  created_at?: string | null;
+  amount: number | string;
+  principal_component: number | string;
+  interest_component: number | string;
+  penalty_component?: number | string;
+  outstanding_after?: number | string | null;
+  payment_mode: string;
+  reference_no?: string | null;
+  narration?: string | null;
+  collector_name?: string | null;
+  member_name: string;
+  member_number: string;
+  application_number: string;
+  product_name?: string | null;
+};
+
+function buildLoanRepaymentReceiptBody(
+  society: PrintSociety | null | undefined,
+  r: LoanRepaymentReceiptData,
+) {
+  const amt = Number(r.amount ?? 0);
+  const prin = Number(r.principal_component ?? 0);
+  const intr = Number(r.interest_component ?? 0);
+  const pen = Number(r.penalty_component ?? 0);
+  const dateTimeStr = r.created_at
+    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
+    : formatDate(r.txn_date);
+
+  return `
+${header(society, "Loan Repayment Receipt", `Receipt ${r.receipt_number}`)}
+<div class="grid">
+  <div class="field"><b>Receipt Number</b><span>${esc(r.receipt_number)}</span></div>
+  <div class="field"><b>Transaction No.</b><span>${esc(r.txn_number)}</span></div>
+  <div class="field"><b>Collection Date & Time</b><span>${esc(dateTimeStr)}</span></div>
+  <div class="field"><b>Payment Mode</b><span style="text-transform:capitalize">${esc(r.payment_mode)}${r.reference_no ? ` (${esc(r.reference_no)})` : ""}</span></div>
+  <div class="field"><b>Member Name</b><span>${esc(r.member_name)}</span></div>
+  <div class="field"><b>Member ID</b><span>${esc(r.member_number)}</span></div>
+  <div class="field"><b>Loan Account No.</b><span>${esc(r.application_number)}</span></div>
+  <div class="field"><b>Loan Product</b><span>${esc(r.product_name || "—")}</span></div>
+  <div class="field"><b>Collected By</b><span>${esc(r.collector_name || "Staff")}</span></div>
+  <div class="field"><b>Remarks</b><span>${esc(r.narration || "—")}</span></div>
+</div>
+<div class="cards" style="margin-top:12px;">
+  <div class="card" style="border-left:4px solid #059669;"><span>Amount Received</span><strong>${esc(formatCurrency(amt))}</strong></div>
+  <div class="card"><span>Principal Paid</span><strong>${esc(formatCurrency(prin))}</strong></div>
+  <div class="card"><span>Interest Paid</span><strong>${esc(formatCurrency(intr))}</strong></div>
+  ${pen > 0 ? `<div class="card"><span>Penalty / Charges</span><strong>${esc(formatCurrency(pen))}</strong></div>` : ""}
+  ${r.outstanding_after != null ? `<div class="card"><span>Outstanding Balance</span><strong>${esc(formatCurrency(r.outstanding_after))}</strong></div>` : ""}
+</div>
+<div style="margin-top:10px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:12px;">
+  <b>Amount in Words:</b> ${esc(amountInWords(amt))}
+</div>
+<div class="signs" style="margin-top:46px;"><div>Member Signature</div><div>Collector (${esc(r.collector_name || "Staff")})</div><div>Authorized Signatory</div></div>
+${footerBlock()}`;
+}
+
+export function printLoanRepaymentReceipt(
+  society: PrintSociety | null | undefined,
+  r: LoanRepaymentReceiptData,
+) {
+  const body = buildLoanRepaymentReceiptBody(society, r);
+  open(`Loan Repayment Receipt ${r.receipt_number}`, body);
+}
+
+export async function downloadLoanRepaymentReceiptPdf(
+  society: PrintSociety | null | undefined,
+  r: LoanRepaymentReceiptData,
+) {
+  const body = buildLoanRepaymentReceiptBody(society, r);
+  await downloadHtmlAsPdf(
+    `Unity_Loan_Repayment_Receipt_${r.receipt_number}.pdf`,
+    `Loan Repayment Receipt ${r.receipt_number}`,
+    body,
+  );
+}
+

@@ -293,30 +293,26 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
   return { status: 'approved', approved_amount: amount, installments: 0 };
 }
 
-/** record_loan_repayment(): FIFO allocation across unpaid schedules + double-entry posting. */
-export async function recordLoanRepayment(tx, actor, payload, ip) {
-  const amount = money(payload.amount);
-  const penaltyInput = money(payload.penalty_component ?? 0);
-  const mode = payload.payment_mode || 'cash';
-  const date = payload.txn_date || today();
-  if (!Number.isFinite(amount) || amount <= 0) throw badRequest('Amount must be greater than zero');
-  if (penaltyInput < 0 || penaltyInput > amount) throw badRequest('Invalid penalty component');
-
-  const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [payload.application_id]);
-  if (!app) throw notFound('Loan application not found');
-  if (!['partially_disbursed', 'disbursed', 'active'].includes(app.status)) {
-    throw badRequest('Collections can only be recorded on a disbursed loan');
-  }
-
+/** Compute FIFO repayment allocation without mutating state (shared by preview & posting). */
+export function computeRepaymentAllocation(schedules, amount, penaltyInput = 0) {
   let remaining = money(amount - penaltyInput);
   let principalTotal = 0;
   let interestTotal = 0;
+  let installmentsCovered = 0;
+  let totalScheduledPrincipalBefore = 0;
+  let totalScheduledInterestBefore = 0;
 
-  const schedules = await tx.query(
-    `SELECT * FROM loan_schedules WHERE application_id = ? AND status <> 'paid' ORDER BY installment_no FOR UPDATE`,
-    [app.id],
-  );
+  for (const schedule of schedules) {
+    const due = money(Number(schedule.total_due) - Number(schedule.paid_amount));
+    if (due <= 0) continue;
+    const schedPrinRatio = Number(schedule.total_due) > 0 ? Number(schedule.principal) / Number(schedule.total_due) : 1;
+    const duePrin = money(due * schedPrinRatio);
+    const dueInt = money(due - duePrin);
+    totalScheduledPrincipalBefore = money(totalScheduledPrincipalBefore + duePrin);
+    totalScheduledInterestBefore = money(totalScheduledInterestBefore + dueInt);
+  }
 
+  const allocations = [];
   for (const schedule of schedules) {
     if (remaining <= 0) break;
     const due = money(Number(schedule.total_due) - Number(schedule.paid_amount));
@@ -327,15 +323,96 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
     principalTotal = money(principalTotal + principal);
     interestTotal = money(interestTotal + interest);
     const paid = money(Number(schedule.paid_amount) + applied);
-    await tx.execute('UPDATE loan_schedules SET paid_amount = ?, status = ? WHERE id = ?', [
+    if (paid >= Number(schedule.total_due)) installmentsCovered += 1;
+    allocations.push({
+      schedule_id: schedule.id,
       paid,
-      paid >= Number(schedule.total_due) ? 'paid' : 'partial',
-      schedule.id,
-    ]);
+      status: paid >= Number(schedule.total_due) ? 'paid' : 'partial',
+    });
     remaining = money(remaining - applied);
   }
 
   if (remaining > 0) principalTotal = money(principalTotal + remaining);
+
+  const remainingPrincipal = money(Math.max(0, totalScheduledPrincipalBefore - principalTotal));
+  const remainingInterest = money(Math.max(0, totalScheduledInterestBefore - interestTotal));
+  const totalOutstandingBefore = money(totalScheduledPrincipalBefore + totalScheduledInterestBefore);
+  const remainingOutstanding = money(Math.max(0, totalOutstandingBefore - (amount - penaltyInput)));
+
+  return {
+    principalTotal,
+    interestTotal,
+    penaltyTotal: penaltyInput,
+    installmentsCovered,
+    totalOutstandingBefore,
+    remainingPrincipal,
+    remainingInterest,
+    remainingOutstanding,
+    allocations,
+  };
+}
+
+/** record_loan_repayment(): FIFO allocation across unpaid schedules + double-entry posting. */
+export async function recordLoanRepayment(tx, actor, payload, ip) {
+  const amount = money(payload.amount);
+  const penaltyInput = money(payload.penalty_component ?? 0);
+  const mode = payload.payment_mode || 'cash';
+  const date = payload.txn_date || today();
+  if (!Number.isFinite(amount) || amount <= 0) throw badRequest('Amount must be greater than zero');
+  if (penaltyInput < 0 || penaltyInput > amount) throw badRequest('Invalid penalty component');
+
+  const idem = payload.idempotency_key?.trim() || null;
+  if (idem) {
+    const existing = await tx.queryOne(
+      `SELECT id, txn_number, receipt_number, principal_component, interest_component, penalty_component, amount, payment_mode, txn_date
+         FROM loan_repayments
+        WHERE application_id = ? AND idempotency_key = ? AND is_reversed = 0`,
+      [payload.application_id, idem],
+    );
+    if (existing) {
+      return {
+        id: existing.id,
+        txn_number: existing.txn_number,
+        receipt_number: existing.receipt_number,
+        principal_component: money(existing.principal_component),
+        interest_component: money(existing.interest_component),
+        penalty_component: money(existing.penalty_component),
+        amount: money(existing.amount),
+        payment_mode: existing.payment_mode,
+        txn_date: existing.txn_date,
+        idempotent: true,
+      };
+    }
+  }
+
+  const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [payload.application_id]);
+  if (!app) throw notFound('Loan application not found');
+  if (!['partially_disbursed', 'disbursed', 'active'].includes(app.status)) {
+    throw badRequest('Collections can only be recorded on a disbursed loan');
+  }
+
+  const schedules = await tx.query(
+    `SELECT * FROM loan_schedules WHERE application_id = ? AND status <> 'paid' ORDER BY installment_no FOR UPDATE`,
+    [app.id],
+  );
+
+  const alloc = computeRepaymentAllocation(schedules, amount, penaltyInput);
+  if (alloc.totalOutstandingBefore > 0 && money(amount - penaltyInput) > money(alloc.totalOutstandingBefore + 0.01)) {
+    throw badRequest(
+      `Collection amount (${money(amount - penaltyInput).toFixed(2)}) exceeds remaining loan outstanding (${alloc.totalOutstandingBefore.toFixed(2)})`,
+    );
+  }
+
+  for (const a of alloc.allocations) {
+    await tx.execute('UPDATE loan_schedules SET paid_amount = ?, status = ? WHERE id = ?', [
+      a.paid,
+      a.status,
+      a.schedule_id,
+    ]);
+  }
+
+  const principalTotal = alloc.principalTotal;
+  const interestTotal = alloc.interestTotal;
 
   const txnNumber = await nextSeriesNumber(tx, app.society_id, 'loan_repayment');
   const receiptNumber = await nextSeriesNumber(tx, app.society_id, 'receipt');
@@ -347,7 +424,7 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
   const journalId = await postJournal(tx, actor.id, {
     societyId: app.society_id,
     entryDate: date,
-    narration: payload.narration || 'Loan repayment collection',
+    narration: payload.narration || (payload.reference_no ? `Loan repayment (${payload.reference_no})` : 'Loan repayment collection'),
     module: 'loans',
     referenceId: txnNumber,
     lines: jLines,
@@ -356,8 +433,9 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
   const txnId = newId();
   await tx.execute(
     `INSERT INTO loan_repayments (id, society_id, application_id, member_id, schedule_id, receipt_number, txn_number,
-        amount, principal_component, interest_component, penalty_component, payment_mode, txn_date, narration, journal_entry_id, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        amount, principal_component, interest_component, penalty_component, payment_mode, txn_date, narration,
+        reference_no, idempotency_key, journal_entry_id, created_by)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       txnId,
       app.society_id,
@@ -373,6 +451,8 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
       mode,
       date,
       orNull(payload.narration),
+      orNull(payload.reference_no),
+      idem,
       journalId,
       actor.id,
     ],
@@ -401,6 +481,11 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
     receipt_number: receiptNumber,
     principal_component: principalTotal,
     interest_component: interestTotal,
+    penalty_component: penaltyInput,
+    amount,
+    payment_mode: mode,
+    txn_date: date,
+    outstanding_after: alloc.remainingOutstanding,
   };
 }
 
