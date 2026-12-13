@@ -84,6 +84,7 @@ const NAV: NavGroup[] = [
     items: [
       { label: "Applications", to: "/loans", permission: ["loans", "view"] },
       { label: "New Application", to: "/loans/new", permission: ["loans", "create"] },
+      { label: "Collect Loan", to: "/loans/collect", permission: ["loans", "create"] },
       { label: "Loan Products", to: "/loans/products", permission: ["loans", "view"] },
       { label: "Collections", to: "/collections", permission: ["collections", "view"] },
       { label: "Day Reconciliation", to: "/collections/reconciliation", permission: ["collections", "view"] },

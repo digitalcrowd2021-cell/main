@@ -149,9 +149,12 @@ export const recordLoanRepayment = createServerFn({ method: "POST" })
       .object({
         application_id: z.string().uuid(),
         amount: z.coerce.number().min(0.01),
+        penalty_component: z.coerce.number().min(0).optional(),
         payment_mode: z.enum(["cash", "bank", "transfer", "adjustment"]).default("cash"),
         txn_date: z.string().optional().or(z.literal("")),
         narration: z.string().optional().or(z.literal("")),
+        reference_no: z.string().optional().or(z.literal("")),
+        idempotency_key: z.string().max(120).optional().or(z.literal("")),
       })
       .parse(input),
   )
@@ -162,12 +165,59 @@ export const recordLoanRepayment = createServerFn({ method: "POST" })
       receipt_number: string;
       principal_component: number;
       interest_component: number;
+      penalty_component?: number;
+      amount?: number;
+      payment_mode?: string;
+      txn_date?: string;
+      outstanding_after?: number;
+      idempotent?: boolean;
     }>("/loans/repayments/record", data),
+  );
+
+export const getMemberActiveLoans = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) => z.object({ member_id: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => context.api.post("/loans/member-active-loans", data));
+
+export const previewLoanRepayment = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) =>
+    z
+      .object({
+        application_id: z.string().uuid(),
+        amount: z.coerce.number().positive(),
+        penalty_component: z.coerce.number().min(0).default(0),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) =>
+    context.api.post<{
+      principal_allocation: number;
+      interest_allocation: number;
+      penalty_allocation: number;
+      total_collection: number;
+      installments_covered: number;
+      total_outstanding_before: number;
+      remaining_principal: number;
+      remaining_interest: number;
+      remaining_outstanding: number;
+    }>("/loans/repayments/preview", data),
   );
 
 export const listLoanRepayments = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .validator((input: unknown) => z.object({ application_id: z.string().uuid().optional() }).parse(input ?? {}))
+  .validator((input: unknown) =>
+    z
+      .object({
+        application_id: z.string().uuid().optional(),
+        member_id: z.string().uuid().optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        payment_mode: z.string().optional(),
+        search: z.string().optional(),
+      })
+      .parse(input ?? {}),
+  )
   .handler(async ({ data, context }) => context.api.post("/loans/repayments/list", data));
 
 export const toggleLoanDocument = createServerFn({ method: "POST" })

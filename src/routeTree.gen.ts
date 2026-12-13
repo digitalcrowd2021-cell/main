@@ -17,6 +17,7 @@ import { Route as PrivacyPolicyRouteImport } from './routes/privacy-policy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
 import { Route as AuthenticatedBackupRouteImport } from './routes/_authenticated/backup'
+import { Route as AuthenticatedCaAuditRouteImport } from './routes/_authenticated/ca-audit'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedExpensesRouteImport } from './routes/_authenticated/expenses'
 import { Route as AuthenticatedFormsRouteImport } from './routes/_authenticated/forms'
@@ -41,6 +42,7 @@ import { Route as AuthenticatedDepositsIdRouteImport } from './routes/_authentic
 import { Route as AuthenticatedLedgerMemberIdRouteImport } from './routes/_authenticated/ledger.$memberId'
 import { Route as AuthenticatedLoansIndexRouteImport } from './routes/_authenticated/loans.index'
 import { Route as AuthenticatedLoansIdRouteImport } from './routes/_authenticated/loans.$id'
+import { Route as AuthenticatedLoansCollectRouteImport } from './routes/_authenticated/loans.collect'
 import { Route as AuthenticatedLoansNewRouteImport } from './routes/_authenticated/loans.new'
 import { Route as AuthenticatedLoansOverdueRouteImport } from './routes/_authenticated/loans.overdue'
 import { Route as AuthenticatedLoansProductsRouteImport } from './routes/_authenticated/loans.products'
@@ -101,6 +103,11 @@ const AuthenticatedAuditRoute = AuthenticatedAuditRouteImport.update({
 const AuthenticatedBackupRoute = AuthenticatedBackupRouteImport.update({
   id: '/backup',
   path: '/backup',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedCaAuditRoute = AuthenticatedCaAuditRouteImport.update({
+  id: '/ca-audit',
+  path: '/ca-audit',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
@@ -233,6 +240,12 @@ const AuthenticatedLoansIdRoute = AuthenticatedLoansIdRouteImport.update({
   path: '/loans/$id',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedLoansCollectRoute =
+  AuthenticatedLoansCollectRouteImport.update({
+    id: '/loans/collect',
+    path: '/loans/collect',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedLoansNewRoute = AuthenticatedLoansNewRouteImport.update({
   id: '/loans/new',
   path: '/loans/new',
@@ -363,6 +376,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
+  '/ca-audit': typeof AuthenticatedCaAuditRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/expenses': typeof AuthenticatedExpensesRoute
   '/forms': typeof AuthenticatedFormsRoute
@@ -383,6 +397,7 @@ export interface FileRoutesByFullPath {
   '/deposits/$id': typeof AuthenticatedDepositsIdRoute
   '/ledger/$memberId': typeof AuthenticatedLedgerMemberIdRoute
   '/loans/$id': typeof AuthenticatedLoansIdRoute
+  '/loans/collect': typeof AuthenticatedLoansCollectRoute
   '/loans/new': typeof AuthenticatedLoansNewRoute
   '/loans/overdue': typeof AuthenticatedLoansOverdueRoute
   '/loans/products': typeof AuthenticatedLoansProductsRoute
@@ -418,6 +433,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
+  '/ca-audit': typeof AuthenticatedCaAuditRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/expenses': typeof AuthenticatedExpensesRoute
   '/forms': typeof AuthenticatedFormsRoute
@@ -438,6 +454,7 @@ export interface FileRoutesByTo {
   '/deposits/$id': typeof AuthenticatedDepositsIdRoute
   '/ledger/$memberId': typeof AuthenticatedLedgerMemberIdRoute
   '/loans/$id': typeof AuthenticatedLoansIdRoute
+  '/loans/collect': typeof AuthenticatedLoansCollectRoute
   '/loans/new': typeof AuthenticatedLoansNewRoute
   '/loans/overdue': typeof AuthenticatedLoansOverdueRoute
   '/loans/products': typeof AuthenticatedLoansProductsRoute
@@ -475,6 +492,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/audit': typeof AuthenticatedAuditRoute
   '/_authenticated/backup': typeof AuthenticatedBackupRoute
+  '/_authenticated/ca-audit': typeof AuthenticatedCaAuditRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/expenses': typeof AuthenticatedExpensesRoute
   '/_authenticated/forms': typeof AuthenticatedFormsRoute
@@ -495,6 +513,7 @@ export interface FileRoutesById {
   '/_authenticated/deposits/$id': typeof AuthenticatedDepositsIdRoute
   '/_authenticated/ledger/$memberId': typeof AuthenticatedLedgerMemberIdRoute
   '/_authenticated/loans/$id': typeof AuthenticatedLoansIdRoute
+  '/_authenticated/loans/collect': typeof AuthenticatedLoansCollectRoute
   '/_authenticated/loans/new': typeof AuthenticatedLoansNewRoute
   '/_authenticated/loans/overdue': typeof AuthenticatedLoansOverdueRoute
   '/_authenticated/loans/products': typeof AuthenticatedLoansProductsRoute
@@ -532,6 +551,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/audit'
     | '/backup'
+    | '/ca-audit'
     | '/dashboard'
     | '/expenses'
     | '/forms'
@@ -552,6 +572,7 @@ export interface FileRouteTypes {
     | '/deposits/$id'
     | '/ledger/$memberId'
     | '/loans/$id'
+    | '/loans/collect'
     | '/loans/new'
     | '/loans/overdue'
     | '/loans/products'
@@ -587,6 +608,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/audit'
     | '/backup'
+    | '/ca-audit'
     | '/dashboard'
     | '/expenses'
     | '/forms'
@@ -607,6 +629,7 @@ export interface FileRouteTypes {
     | '/deposits/$id'
     | '/ledger/$memberId'
     | '/loans/$id'
+    | '/loans/collect'
     | '/loans/new'
     | '/loans/overdue'
     | '/loans/products'
@@ -643,6 +666,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/_authenticated/audit'
     | '/_authenticated/backup'
+    | '/_authenticated/ca-audit'
     | '/_authenticated/dashboard'
     | '/_authenticated/expenses'
     | '/_authenticated/forms'
@@ -663,6 +687,7 @@ export interface FileRouteTypes {
     | '/_authenticated/deposits/$id'
     | '/_authenticated/ledger/$memberId'
     | '/_authenticated/loans/$id'
+    | '/_authenticated/loans/collect'
     | '/_authenticated/loans/new'
     | '/_authenticated/loans/overdue'
     | '/_authenticated/loans/products'
@@ -759,6 +784,13 @@ declare module '@tanstack/react-router' {
       path: '/backup'
       fullPath: '/backup'
       preLoaderRoute: typeof AuthenticatedBackupRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/ca-audit': {
+      id: '/_authenticated/ca-audit'
+      path: '/ca-audit'
+      fullPath: '/ca-audit'
+      preLoaderRoute: typeof AuthenticatedCaAuditRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/dashboard': {
@@ -929,6 +961,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLoansIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/loans/collect': {
+      id: '/_authenticated/loans/collect'
+      path: '/loans/collect'
+      fullPath: '/loans/collect'
+      preLoaderRoute: typeof AuthenticatedLoansCollectRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/loans/new': {
       id: '/_authenticated/loans/new'
       path: '/loans/new'
@@ -1089,6 +1128,7 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAuditRoute: typeof AuthenticatedAuditRoute
   AuthenticatedBackupRoute: typeof AuthenticatedBackupRoute
+  AuthenticatedCaAuditRoute: typeof AuthenticatedCaAuditRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedExpensesRoute: typeof AuthenticatedExpensesRoute
   AuthenticatedFormsRoute: typeof AuthenticatedFormsRoute
@@ -1106,6 +1146,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedDepositsIdRoute: typeof AuthenticatedDepositsIdRoute
   AuthenticatedLedgerMemberIdRoute: typeof AuthenticatedLedgerMemberIdRoute
   AuthenticatedLoansIdRoute: typeof AuthenticatedLoansIdRoute
+  AuthenticatedLoansCollectRoute: typeof AuthenticatedLoansCollectRoute
   AuthenticatedLoansNewRoute: typeof AuthenticatedLoansNewRoute
   AuthenticatedLoansOverdueRoute: typeof AuthenticatedLoansOverdueRoute
   AuthenticatedLoansProductsRoute: typeof AuthenticatedLoansProductsRoute
@@ -1128,6 +1169,7 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAuditRoute: AuthenticatedAuditRoute,
   AuthenticatedBackupRoute: AuthenticatedBackupRoute,
+  AuthenticatedCaAuditRoute: AuthenticatedCaAuditRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedExpensesRoute: AuthenticatedExpensesRoute,
   AuthenticatedFormsRoute: AuthenticatedFormsRoute,
@@ -1147,6 +1189,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedDepositsIdRoute: AuthenticatedDepositsIdRoute,
   AuthenticatedLedgerMemberIdRoute: AuthenticatedLedgerMemberIdRoute,
   AuthenticatedLoansIdRoute: AuthenticatedLoansIdRoute,
+  AuthenticatedLoansCollectRoute: AuthenticatedLoansCollectRoute,
   AuthenticatedLoansNewRoute: AuthenticatedLoansNewRoute,
   AuthenticatedLoansOverdueRoute: AuthenticatedLoansOverdueRoute,
   AuthenticatedLoansProductsRoute: AuthenticatedLoansProductsRoute,

@@ -49,6 +49,9 @@ export async function migrateCaUpgrade() {
   await ensureColumn('loan_schedules', 'opening_principal', 'DECIMAL(18,2) NOT NULL DEFAULT 0.00');
   await ensureColumn('loan_schedules', 'actual_days', 'INT NOT NULL DEFAULT 0');
 
+  await ensureColumn('loan_repayments', 'idempotency_key', 'VARCHAR(120) NULL');
+  await ensureColumn('loan_repayments', 'reference_no', 'VARCHAR(120) NULL');
+
   await execute(`
     CREATE TABLE IF NOT EXISTS loan_schedule_revisions (
       id CHAR(36) NOT NULL,
