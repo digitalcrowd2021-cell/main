@@ -44,19 +44,27 @@ router.post(
   '/list',
   requirePermission('savings', 'view'),
   wrap(async (req, res) => {
-    const { search, status } = parse(
-      z.object({ search: z.string().optional(), status: z.string().optional() }),
+    const { search, status, member_id } = parse(
+      z.object({
+        search: z.string().optional(),
+        status: z.string().optional(),
+        member_id: z.string().uuid().optional(),
+      }),
       req.body ?? {},
     );
 
+    const where = member_id ? 'WHERE sa.member_id = ?' : '';
+    const params = member_id ? [member_id] : [];
     const rows = await query(
       `SELECT sa.*,
               JSON_OBJECT('id', m.id, 'member_number', m.member_number, 'full_name', m.full_name,
                           'mobile', m.mobile, 'status', m.status) AS members
          FROM savings_accounts sa
          JOIN members m ON m.id = sa.member_id
+         ${where}
         ORDER BY sa.created_at DESC
         LIMIT 500`,
+      params,
     );
 
     const term = search?.trim().toLowerCase();
@@ -68,6 +76,7 @@ router.post(
           !term ||
           m.full_name.toLowerCase().includes(term) ||
           m.member_number.toLowerCase().includes(term) ||
+          String(m.mobile || '').toLowerCase().includes(term) ||
           r.account_number.toLowerCase().includes(term);
         const statusOk = !status || status === 'all' || r.status === status;
         return matches && statusOk;

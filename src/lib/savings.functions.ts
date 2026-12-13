@@ -26,7 +26,13 @@ export type SavingsTxnValues = z.input<typeof savingsTxnSchema>;
 export const listSavingsAccounts = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
   .validator((input: unknown) =>
-    z.object({ search: z.string().optional(), status: z.string().optional() }).parse(input ?? {}),
+    z
+      .object({
+        search: z.string().optional(),
+        status: z.string().optional(),
+        member_id: z.string().uuid().optional(),
+      })
+      .parse(input ?? {}),
   )
   .handler(async ({ data, context }) => {
     return context.api.post("/savings/list", data);

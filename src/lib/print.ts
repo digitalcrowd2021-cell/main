@@ -899,6 +899,7 @@ export type LoanRepaymentReceiptData = {
   collector_name?: string | null;
   member_name: string;
   member_number: string;
+  member_mobile?: string | null;
   application_number: string;
   product_name?: string | null;
   sanctioned_amount?: number | string | null;
@@ -951,26 +952,183 @@ ${header(effectiveSociety, "Loan Repayment Receipt", `Receipt ${r.receipt_number
 ${footerBlock()}`;
 }
 
+function buildLoanThermalReceiptHtml(society: PrintSociety | null | undefined, r: LoanRepaymentReceiptData): string {
+  const effectiveSociety = r.society ?? society;
+  const s = resolveSocietyMeta(effectiveSociety);
+  const amt = Number(r.amount ?? 0);
+  const prin = Number(r.principal_component ?? 0);
+  const intr = Number(r.interest_component ?? 0);
+  const pen = Number(r.penalty_component ?? 0);
+  const dateTimeStr = r.created_at
+    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
+    : formatDate(r.txn_date);
+
+  return `<!doctype html><html><head><meta charset="utf-8"/>
+<title>Loan Payment Receipt ${esc(r.receipt_number)}</title>
+<style>
+  @page { size: 58mm auto; margin: 1.5mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body {
+    margin: 0 auto;
+    padding: 2mm 1.5mm 6mm;
+    width: 54mm;
+    max-width: 100%;
+    color: #000000;
+    background: #ffffff;
+    font-family: "Courier New", Courier, ui-monospace, monospace;
+    font-size: 10px;
+    line-height: 1.32;
+  }
+  .c { text-align: center; }
+  .b { font-weight: 800; }
+  .hr { border-top: 1px dashed #000; margin: 4px 0; }
+  .sec { font-weight: 800; font-size: 9.5px; text-transform: uppercase; margin: 3px 0 2px; }
+  .kv { display: flex; justify-content: space-between; gap: 4px; margin: 1px 0; }
+  .kv span:last-child { font-weight: 700; text-align: right; word-break: break-word; }
+  .big { font-size: 11px; font-weight: 800; }
+  .sig { margin-top: 16px; border-top: 1px solid #000; padding-top: 2px; text-align: center; font-size: 9px; }
+</style></head><body>
+  <div class="c b" style="font-size:11.5px;">UNITY CREDIT</div>
+  <div class="c" style="font-size:9px;">CO-OPERATIVE SOCIETY</div>
+  <div class="c" style="font-size:8.5px;">Reg: ${esc(s.regNo)}</div>
+  <div class="hr"></div>
+  <div class="c b" style="font-size:10.5px;">LOAN PAYMENT RECEIPT</div>
+  <div class="hr"></div>
+  <div class="kv"><span>Receipt No:</span><span>${esc(r.receipt_number)}</span></div>
+  <div class="kv"><span>Txn ID:</span><span>${esc(r.txn_number)}</span></div>
+  <div class="kv"><span>Date &amp; Time:</span><span>${esc(dateTimeStr)}</span></div>
+  <div class="hr"></div>
+  <div class="sec">MEMBER DETAILS</div>
+  <div class="kv"><span>Member Name:</span><span>${esc(r.member_name)}</span></div>
+  <div class="kv"><span>Member ID:</span><span>${esc(r.member_number)}</span></div>
+  <div class="kv"><span>Mobile No:</span><span>${esc(r.member_mobile || "—")}</span></div>
+  <div class="hr"></div>
+  <div class="sec">LOAN DETAILS</div>
+  <div class="kv"><span>Loan A/c No:</span><span>${esc(r.application_number)}</span></div>
+  <div class="kv"><span>Loan Product:</span><span>${esc(r.product_name || "—")}</span></div>
+  <div class="kv"><span>Sanctioned:</span><span>${esc(r.sanctioned_amount != null ? formatCurrency(r.sanctioned_amount) : "—")}</span></div>
+  <div class="kv"><span>Disbursed:</span><span>${esc(r.disbursed_amount != null ? formatCurrency(r.disbursed_amount) : "—")}</span></div>
+  <div class="hr"></div>
+  <div class="sec">PAYMENT DETAILS</div>
+  <div class="kv big"><span>Amt Received:</span><span>${esc(formatCurrency(amt))}</span></div>
+  <div class="kv"><span>Principal Paid:</span><span>${esc(formatCurrency(prin))}</span></div>
+  <div class="kv"><span>Interest Paid:</span><span>${esc(formatCurrency(intr))}</span></div>
+  <div class="kv"><span>Penalty/Chg:</span><span>${esc(formatCurrency(pen))}</span></div>
+  <div class="kv"><span>Mode:</span><span style="text-transform:uppercase">${esc(r.payment_mode)}</span></div>
+  ${r.reference_no ? `<div class="kv"><span>Ref No:</span><span>${esc(r.reference_no)}</span></div>` : ""}
+  <div class="hr"></div>
+  <div class="kv"><span>Prev Outst.:</span><span>${esc(r.previous_outstanding != null ? formatCurrency(r.previous_outstanding) : "—")}</span></div>
+  <div class="kv b"><span>Collected:</span><span>${esc(formatCurrency(amt))}</span></div>
+  <div class="kv b"><span>Rem. Outst.:</span><span>${esc(r.outstanding_after != null ? formatCurrency(r.outstanding_after) : "—")}</span></div>
+  <div class="hr"></div>
+  <div class="kv"><span>Collected By:</span><span>${esc(r.collector_name || "Staff")}</span></div>
+  ${r.collector_id ? `<div class="kv"><span>Staff ID:</span><span>${esc(String(r.collector_id).slice(0, 8))}</span></div>` : ""}
+  <div class="c b" style="margin-top:6px;">THANK YOU!</div>
+  <div class="c" style="font-size:9.5px;">UNITY CREDIT</div>
+  <div class="hr"></div>
+  <div class="sig">Authorized Signature</div>
+  <script>window.onload=function(){setTimeout(function(){window.print();},180);};</script>
+</body></html>`;
+}
+
 export function printLoanRepaymentReceipt(
   society: PrintSociety | null | undefined,
   r: LoanRepaymentReceiptData,
 ) {
-  const body = buildLoanRepaymentReceiptBody(society, r);
-  open(`Loan Repayment Receipt ${r.receipt_number}`, body);
+  const html = buildLoanThermalReceiptHtml(society, r);
+  const w = window.open("", "_blank", "width=340,height=640");
+  if (w) {
+    w.document.write(html);
+    w.document.close();
+    return;
+  }
+  const iframe = document.createElement("iframe");
+  iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
+  iframe.setAttribute("aria-hidden", "true");
+  document.body.appendChild(iframe);
+  const doc = iframe.contentDocument;
+  if (doc) {
+    doc.open();
+    doc.write(html.replace(/<script>[\s\S]*?<\/script>/i, ""));
+    doc.close();
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => iframe.remove(), 2500);
+    }, 250);
+  } else {
+    iframe.remove();
+  }
 }
 
 export async function downloadLoanRepaymentReceiptPdf(
   society: PrintSociety | null | undefined,
   r: LoanRepaymentReceiptData,
 ) {
-  const [{ jsPDF }, assets, fonts] = await Promise.all([
+  const [{ jsPDF }, fonts] = await Promise.all([
     import("jspdf"),
-    getLetterheadPdfAssets(),
     getLetterheadPdfFonts(),
   ]);
   const effectiveSociety = r.society ?? society;
   const s = resolveSocietyMeta(effectiveSociety);
-  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+
+  const dateTimeStr = r.created_at
+    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
+    : formatDate(r.txn_date);
+  const amt = Number(r.amount ?? 0);
+  const prin = Number(r.principal_component ?? 0);
+  const intr = Number(r.interest_component ?? 0);
+  const pen = Number(r.penalty_component ?? 0);
+
+  const lines: Array<{ kind: "center" | "kv" | "hr" | "sec" | "sig"; left?: string; right?: string; bold?: boolean; size?: number }> = [
+    { kind: "center", left: "UNITY CREDIT", bold: true, size: 10 },
+    { kind: "center", left: "CO-OPERATIVE SOCIETY", size: 7.5 },
+    { kind: "center", left: `Reg: ${s.regNo}`, size: 6.5 },
+    { kind: "hr" },
+    { kind: "center", left: "LOAN PAYMENT RECEIPT", bold: true, size: 8.5 },
+    { kind: "hr" },
+    { kind: "kv", left: "Receipt No:", right: r.receipt_number, bold: true },
+    { kind: "kv", left: "Txn ID:", right: r.txn_number },
+    { kind: "kv", left: "Date & Time:", right: dateTimeStr },
+    { kind: "hr" },
+    { kind: "sec", left: "MEMBER DETAILS" },
+    { kind: "kv", left: "Name:", right: r.member_name, bold: true },
+    { kind: "kv", left: "Member ID:", right: r.member_number },
+    { kind: "kv", left: "Mobile:", right: r.member_mobile || "—" },
+    { kind: "hr" },
+    { kind: "sec", left: "LOAN DETAILS" },
+    { kind: "kv", left: "Loan A/c:", right: r.application_number, bold: true },
+    { kind: "kv", left: "Product:", right: r.product_name || "—" },
+    { kind: "kv", left: "Sanctioned:", right: r.sanctioned_amount != null ? formatCurrency(r.sanctioned_amount) : "—" },
+    { kind: "kv", left: "Disbursed:", right: r.disbursed_amount != null ? formatCurrency(r.disbursed_amount) : "—" },
+    { kind: "hr" },
+    { kind: "sec", left: "PAYMENT DETAILS" },
+    { kind: "kv", left: "Amt Received:", right: formatCurrency(amt), bold: true, size: 8.5 },
+    { kind: "kv", left: "Principal Paid:", right: formatCurrency(prin) },
+    { kind: "kv", left: "Interest Paid:", right: formatCurrency(intr) },
+    { kind: "kv", left: "Penalty/Chg:", right: formatCurrency(pen) },
+    { kind: "kv", left: "Mode:", right: String(r.payment_mode).toUpperCase() },
+  ];
+  if (r.reference_no) lines.push({ kind: "kv", left: "Ref No:", right: r.reference_no });
+  lines.push(
+    { kind: "hr" },
+    { kind: "kv", left: "Prev Outst.:", right: r.previous_outstanding != null ? formatCurrency(r.previous_outstanding) : "—" },
+    { kind: "kv", left: "Collected:", right: formatCurrency(amt), bold: true },
+    { kind: "kv", left: "Rem. Outst.:", right: r.outstanding_after != null ? formatCurrency(r.outstanding_after) : "—", bold: true },
+    { kind: "hr" },
+    { kind: "kv", left: "Collected By:", right: r.collector_name || "Staff" },
+  );
+  if (r.collector_id) lines.push({ kind: "kv", left: "Staff ID:", right: String(r.collector_id).slice(0, 8) });
+  lines.push(
+    { kind: "center", left: "THANK YOU!", bold: true, size: 8 },
+    { kind: "center", left: "UNITY CREDIT", size: 7.5 },
+    { kind: "hr" },
+    { kind: "sig", left: "Authorized Signature" },
+  );
+
+  // Calculate dynamic 58mm receipt height
+  const totalHeightMm = Math.max(120, 12 + lines.length * 4.2 + 12);
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: [58, totalHeightMm], compress: true });
   const fontFamily = fonts ? "UnitySans" : "helvetica";
   if (fonts) {
     pdf.addFileToVFS("UnitySans-Regular.ttf", fonts.regularBase64);
@@ -979,175 +1137,57 @@ export async function downloadLoanRepaymentReceiptPdf(
     pdf.addFont("UnitySans-Bold.ttf", "UnitySans", "bold");
   }
 
-  const pageWidth = pdf.internal.pageSize.getWidth();
-  const pageHeight = pdf.internal.pageSize.getHeight();
-  const margin = 14;
-  const usableW = pageWidth - margin * 2;
+  const pageW = 58;
+  const margin = 3;
+  let y = 6;
+  pdf.setTextColor(0, 0, 0);
 
-  // Stationery frame & top accent
-  pdf.setFillColor(44, 58, 99);
-  pdf.rect(0, 0, pageWidth, 3.5, "F");
-  pdf.setDrawColor(226, 232, 240);
-  pdf.setLineWidth(0.3);
-  pdf.rect(7, 7, pageWidth - 14, pageHeight - 14, "S");
-
-  // Centered watermark behind text
-  if (assets?.watermarkDataUrl) {
-    const wmSize = 95;
-    pdf.addImage(assets.watermarkDataUrl, "JPEG", (pageWidth - wmSize) / 2, (pageHeight - wmSize) / 2, wmSize, wmSize, "unity_wm", "FAST");
-  }
-
-  // Header
-  let y = 14;
-  if (assets?.logoDataUrl) {
-    pdf.addImage(assets.logoDataUrl, "JPEG", margin, y, 14, 14, "unity_logo", "FAST");
-  }
-  const tx = assets?.logoDataUrl ? margin + 17 : margin;
-  pdf.setFont(fontFamily, "bold");
-  pdf.setFontSize(13);
-  pdf.setTextColor(28, 35, 51);
-  pdf.text(s.name, tx, y + 5);
-  pdf.setFont(fontFamily, "normal");
-  pdf.setFontSize(8.5);
-  pdf.setTextColor(91, 100, 121);
-  if (s.location) pdf.text(s.location, tx, y + 9.5);
-  pdf.text(`Reg. No. ${s.regNo}  |  ${s.contact}`, tx, y + (s.location ? 13.5 : 10));
-
-  pdf.setFont(fontFamily, "bold");
-  pdf.setFontSize(11);
-  pdf.setTextColor(44, 58, 99);
-  pdf.text("LOAN REPAYMENT RECEIPT", pageWidth - margin, y + 5, { align: "right" });
-  pdf.setFont(fontFamily, "normal");
-  pdf.setFontSize(9);
-  pdf.setTextColor(91, 100, 121);
-  pdf.text(`Receipt: ${r.receipt_number}`, pageWidth - margin, y + 10, { align: "right" });
-
-  y += 18;
-  pdf.setDrawColor(44, 58, 99);
-  pdf.setLineWidth(0.6);
-  pdf.line(margin, y, pageWidth - margin, y);
-  y += 7;
-
-  const dateTimeStr = r.created_at
-    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
-    : formatDate(r.txn_date);
-
-  const infoRows: Array<[string, string, string, string]> = [
-    ["Receipt Number", r.receipt_number, "Transaction ID", r.txn_number],
-    ["Collection Date", dateTimeStr, "Accounting Voucher", r.voucher_number || "—"],
-    ["Member Name", r.member_name, "Member ID", r.member_number],
-    ["Loan Account No.", r.application_number, "Loan Product", r.product_name || "—"],
-    [
-      "Sanctioned Amount",
-      r.sanctioned_amount != null ? formatCurrency(r.sanctioned_amount) : "—",
-      "Total Disbursed",
-      r.disbursed_amount != null ? formatCurrency(r.disbursed_amount) : "—",
-    ],
-    [
-      "Payment Mode",
-      `${String(r.payment_mode).toUpperCase()}${r.reference_no ? ` (${r.reference_no})` : ""}`,
-      "Collected By",
-      r.collector_name || "Staff",
-    ],
-  ];
-
-  const halfW = usableW / 2;
-  for (const [l1, v1, l2, v2] of infoRows) {
-    pdf.setFont(fontFamily, "normal");
-    pdf.setFontSize(8.5);
-    pdf.setTextColor(91, 100, 121);
-    pdf.text(`${l1}:`, margin, y);
-    pdf.text(`${l2}:`, margin + halfW, y);
-    pdf.setFont(fontFamily, "bold");
-    pdf.setTextColor(28, 35, 51);
-    pdf.text(String(v1), margin + 33, y);
-    pdf.text(String(v2), margin + halfW + 35, y);
-    y += 6.5;
-  }
-
-  if (r.narration) {
-    pdf.setFont(fontFamily, "normal");
-    pdf.setTextColor(91, 100, 121);
-    pdf.text("Remarks:", margin, y);
-    pdf.setTextColor(28, 35, 51);
-    pdf.text(String(r.narration), margin + 33, y);
-    y += 7;
-  }
-
-  y += 3;
-  // Financial Breakdown Table
-  const amt = Number(r.amount ?? 0);
-  const prin = Number(r.principal_component ?? 0);
-  const intr = Number(r.interest_component ?? 0);
-  const pen = Number(r.penalty_component ?? 0);
-
-  const finRows: Array<[string, string, boolean?]> = [
-    ["Principal Paid", formatCurrency(prin)],
-    ["Interest Paid", formatCurrency(intr)],
-  ];
-  if (pen > 0) finRows.push(["Penalty / Charges", formatCurrency(pen)]);
-  finRows.push(["Total Amount Received", formatCurrency(amt), true]);
-  if (r.previous_outstanding != null) finRows.push(["Previous Outstanding Balance", formatCurrency(r.previous_outstanding)]);
-  if (r.outstanding_after != null) finRows.push(["Remaining Outstanding Balance", formatCurrency(r.outstanding_after), true]);
-
-  pdf.setFillColor(238, 241, 247);
-  pdf.rect(margin, y, usableW, 7.5, "F");
-  pdf.setFont(fontFamily, "bold");
-  pdf.setFontSize(9);
-  pdf.setTextColor(44, 58, 99);
-  pdf.text("Particulars", margin + 3, y + 5.2);
-  pdf.text("Amount (INR)", pageWidth - margin - 3, y + 5.2, { align: "right" });
-  y += 7.5;
-
-  for (const [label, val, highlight] of finRows) {
-    if (highlight) {
-      pdf.setFillColor(242, 245, 250);
-      pdf.rect(margin, y, usableW, 7.5, "F");
+  for (const item of lines) {
+    if (item.kind === "hr") {
+      pdf.setDrawColor(0, 0, 0);
+      pdf.setLineWidth(0.2);
+      pdf.line(margin, y, pageW - margin, y);
+      y += 2.8;
+      continue;
     }
-    pdf.setDrawColor(211, 217, 230);
-    pdf.setLineWidth(0.2);
-    pdf.rect(margin, y, usableW, 7.5, "S");
-    pdf.setFont(fontFamily, highlight ? "bold" : "normal");
-    pdf.setFontSize(9);
-    pdf.setTextColor(28, 35, 51);
-    pdf.text(label, margin + 3, y + 5.2);
-    pdf.text(val, pageWidth - margin - 3, y + 5.2, { align: "right" });
-    y += 7.5;
+    if (item.kind === "sig") {
+      y += 7;
+      pdf.setDrawColor(0, 0, 0);
+      pdf.setLineWidth(0.25);
+      pdf.line(12, y, pageW - 12, y);
+      y += 3.5;
+      pdf.setFont(fontFamily, "normal");
+      pdf.setFontSize(7);
+      pdf.text(item.left || "Authorized Signature", pageW / 2, y, { align: "center" });
+      y += 4;
+      continue;
+    }
+    if (item.kind === "center") {
+      pdf.setFont(fontFamily, item.bold ? "bold" : "normal");
+      pdf.setFontSize(item.size ?? 8);
+      pdf.text(item.left || "", pageW / 2, y, { align: "center" });
+      y += 4;
+      continue;
+    }
+    if (item.kind === "sec") {
+      pdf.setFont(fontFamily, "bold");
+      pdf.setFontSize(7.5);
+      pdf.text(item.left || "", margin, y);
+      y += 3.8;
+      continue;
+    }
+    // kv
+    pdf.setFont(fontFamily, item.bold ? "bold" : "normal");
+    pdf.setFontSize(item.size ?? 7.5);
+    pdf.text(item.left || "", margin, y);
+    pdf.setFont(fontFamily, "bold");
+    const rightStr = String(item.right ?? "");
+    const wrapped = pdf.splitTextToSize(rightStr, pageW - margin * 2 - 21);
+    pdf.text(wrapped[0] ?? "", pageW - margin, y, { align: "right" });
+    y += 4;
   }
-
-  y += 6;
-  pdf.setFillColor(248, 250, 252);
-  pdf.setDrawColor(203, 213, 225);
-  pdf.rect(margin, y, usableW, 10, "FD");
-  pdf.setFont(fontFamily, "bold");
-  pdf.setFontSize(8.5);
-  pdf.setTextColor(28, 35, 51);
-  pdf.text(`Amount in Words: ${amountInWords(amt)}`, margin + 3, y + 6.2);
-
-  // Signatures
-  y += 32;
-  pdf.setDrawColor(151, 160, 181);
-  pdf.setLineWidth(0.3);
-  const sigW = 45;
-  pdf.line(margin, y, margin + sigW, y);
-  pdf.line((pageWidth - sigW) / 2, y, (pageWidth + sigW) / 2, y);
-  pdf.line(pageWidth - margin - sigW, y, pageWidth - margin, y);
-  pdf.setFont(fontFamily, "normal");
-  pdf.setFontSize(8.5);
-  pdf.setTextColor(91, 100, 121);
-  pdf.text("Member Signature", margin + sigW / 2, y + 5, { align: "center" });
-  pdf.text(`Collector (${r.collector_name || "Staff"})`, pageWidth / 2, y + 5, { align: "center" });
-  pdf.text("Authorized Signatory", pageWidth - margin - sigW / 2, y + 5, { align: "center" });
-
-  // Footer
-  pdf.setDrawColor(211, 217, 230);
-  pdf.line(margin, pageHeight - 14, pageWidth - margin, pageHeight - 14);
-  pdf.setFontSize(8);
-  pdf.setTextColor(107, 116, 136);
-  pdf.text(`${s.name} — Computer Generated Official Receipt`, margin, pageHeight - 9);
-  pdf.text("Page 1 of 1", pageWidth - margin, pageHeight - 9, { align: "right" });
 
   const safeReceipt = String(r.receipt_number || "RECEIPT").replace(/[^a-zA-Z0-9._-]+/g, "-");
-  pdf.save(`Loan_Receipt_${safeReceipt}.pdf`);
+  pdf.save(`UnityCredit_LoanReceipt_${safeReceipt}.pdf`);
 }
 

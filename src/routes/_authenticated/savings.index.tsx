@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -306,6 +306,7 @@ export function TransactionDialog({
   const { session } = useSession();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [selectedMemberId, setSelectedMemberId] = useState("");
   const [accountId, setAccountId] = useState(fixedAccountId ?? "");
   const [counterparty, setCounterparty] = useState("");
   const [txnType, setTxnType] = useState("deposit");
@@ -315,6 +316,29 @@ export function TransactionDialog({
   const [narration, setNarration] = useState("");
   const [receiptData, setReceiptData] = useState<ThermalReceiptData | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
+
+  const fetchMemberSavings = useServerFn(listSavingsAccounts);
+  const memberAccountsQuery = useQuery({
+    queryKey: ["member-savings-accounts", selectedMemberId],
+    queryFn: () => fetchMemberSavings({ data: { member_id: selectedMemberId } }),
+    enabled: Boolean(selectedMemberId && !fixedAccountId),
+  });
+  const memberAccounts = ((memberAccountsQuery.data as { items?: SavingsAccountRow[] } | undefined)?.items ?? []);
+
+  useEffect(() => {
+    if (!fixedAccountId && selectedMemberId && memberAccounts.length > 0) {
+      const active = memberAccounts.find((a) => a.status === "active") ?? memberAccounts[0];
+      if (active && !memberAccounts.some((a) => a.id === accountId)) {
+        setAccountId(active.id);
+      }
+    }
+  }, [fixedAccountId, selectedMemberId, memberAccounts, accountId]);
+
+  const activeAccountList = !fixedAccountId && selectedMemberId ? memberAccounts : accounts;
+  const selectedAcc =
+    activeAccountList.find((a) => a.id === accountId) ??
+    accounts.find((a) => a.id === accountId) ??
+    null;
 
   const post = useServerFn(postSavingsTransaction);
   const mutation = useMutation({
@@ -332,7 +356,7 @@ export function TransactionDialog({
       }),
     onSuccess: (res) => {
       toast.success(`Posted — receipt ${res.receipt_number}. New balance ${formatCurrency(res.balance)}`);
-      const acc = accounts.find((a) => a.id === accountId);
+      const acc = selectedAcc;
       if (acc) {
         setReceiptData({
           receiptNumber: res.receipt_number,
@@ -374,20 +398,70 @@ export function TransactionDialog({
         </DialogHeader>
         <div className="space-y-3">
           {!fixedAccountId && (
-            <div>
-              <Label className="mb-1.5 block">Account</Label>
-              <Select value={accountId} onValueChange={setAccountId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select savings account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {accounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      {a.account_number} — {a.members.full_name} ({formatCurrency(a.balance)})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <>
+              <div>
+                <Label className="mb-1.5 block">Search Member / Savings Account #</Label>
+                <MemberPicker
+                  value={selectedMemberId}
+                  placeholder="Search by member name, ID, mobile or savings A/c #"
+                  onChange={(id) => {
+                    setSelectedMemberId(id);
+                    setAccountId("");
+                  }}
+                />
+              </div>
+              <div>
+                <Label className="mb-1.5 block">Savings Account</Label>
+                <Select value={accountId} onValueChange={setAccountId}>
+                  <SelectTrigger>
+                    <SelectValue
+                      placeholder={
+                        selectedMemberId && memberAccountsQuery.isLoading
+                          ? "Loading member savings accounts…"
+                          : "Select savings account"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {activeAccountList.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {a.account_number} — {a.members.full_name} ({formatCurrency(a.balance)} · {a.status})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </>
+          )}
+          {selectedAcc && (
+            <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/40 p-2.5 text-xs">
+              <div>
+                <span className="text-muted-foreground">Member:</span>{" "}
+                <strong>{selectedAcc.members.full_name} ({selectedAcc.members.member_number})</strong>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Account #:</span>{" "}
+                <strong>{selectedAcc.account_number}</strong>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Available Balance:</span>{" "}
+                <strong className="text-primary tabular-nums">{formatCurrency(selectedAcc.balance)}</strong>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Status / Rate:</span>{" "}
+                <strong className="capitalize">{selectedAcc.status}</strong> ({selectedAcc.interest_rate}% p.a.)
+              </div>
+              {selectedAcc.opened_date && (
+                <div className="col-span-2">
+                  <span className="text-muted-foreground">Opened:</span>{" "}
+                  <strong>{formatDate(selectedAcc.opened_date)}</strong>
+                </div>
+              )}
+              {selectedAcc.status !== "active" && (
+                <p className="col-span-2 font-medium text-destructive">
+                  This account is {selectedAcc.status} and cannot accept transactions.
+                </p>
+              )}
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
@@ -459,7 +533,19 @@ export function TransactionDialog({
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button disabled={!accountId || mutation.isPending} onClick={() => mutation.mutate()}>
+          <Button
+            disabled={
+              !accountId ||
+              !amount ||
+              Number(amount) <= 0 ||
+              selectedAcc?.status !== "active" ||
+              ((txnType === "withdrawal" || txnType === "transfer_out" || txnType === "charge") &&
+                selectedAcc != null &&
+                Number(amount) > Number(selectedAcc.balance)) ||
+              mutation.isPending
+            }
+            onClick={() => mutation.mutate()}
+          >
             {mutation.isPending ? "Posting…" : "Post transaction"}
           </Button>
         </DialogFooter>
