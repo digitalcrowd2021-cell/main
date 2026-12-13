@@ -28,15 +28,31 @@ export function divRoundHalfUp(num, den) {
   return neg ? -q : q;
 }
 
+export function toIsoDate(val) {
+  if (!val) return null;
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const s = String(val).trim();
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
+}
+
 export function addDaysIso(isoDate, days) {
-  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+  const safe = toIsoDate(isoDate) || today();
+  const [y, m, d] = safe.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
   return dt.toISOString().slice(0, 10);
 }
 
 export function daysBetweenIso(fromIso, toIso) {
-  const a = new Date(`${fromIso.slice(0, 10)}T00:00:00Z`).getTime();
-  const b = new Date(`${toIso.slice(0, 10)}T00:00:00Z`).getTime();
+  const f = toIsoDate(fromIso) || today();
+  const t = toIsoDate(toIso) || f;
+  const a = new Date(`${f}T00:00:00Z`).getTime();
+  const b = new Date(`${t}T00:00:00Z`).getTime();
   return Math.max(0, Math.round((b - a) / 86_400_000));
 }
 
@@ -57,7 +73,7 @@ function alignDayOfMonth(isoDate, dayOfMonth) {
 
 /** Compute maturity date from startDate + tenureMonths + tenureDays. */
 export function computeMaturityDate(startDate, tenureMonths = 0, tenureDays = 0) {
-  const start = (startDate || today()).slice(0, 10);
+  const start = toIsoDate(startDate) || today();
   const months = Math.max(0, Math.round(Number(tenureMonths || 0)));
   const days = Math.max(0, Math.round(Number(tenureDays || 0)));
   const afterMonths = months > 0 ? addMonths(start, months) : start;
@@ -67,6 +83,7 @@ export function computeMaturityDate(startDate, tenureMonths = 0, tenureDays = 0)
 /**
  * Generate scheduled due dates for daily, weekly, or monthly frequencies.
  * Supports flexible tenure: months only, days only, or both.
+ * Monthly first installment defaults to startDate + 30 calendar days.
  */
 export function generateDueDates({
   startDate,
@@ -77,16 +94,17 @@ export function generateDueDates({
   weekday = null,
   dayOfMonth = null,
 }) {
-  const start = (startDate || today()).slice(0, 10);
+  const start = toIsoDate(startDate) || today();
   const months = Math.max(0, Math.round(Number(tenureMonths || 0)));
   const days = Math.max(0, Math.round(Number(tenureDays || 0)));
   if (months === 0 && days === 0) {
     throw new Error('Loan tenure must be at least 1 month or 1 day.');
   }
   const endDate = computeMaturityDate(start, months, days);
+  const safeFirstDue = toIsoDate(firstDueDate);
 
   if (frequency === 'daily') {
-    const first = (firstDueDate || addDaysIso(start, 1)).slice(0, 10);
+    const first = safeFirstDue || addDaysIso(start, 1);
     const totalDays = Math.max(1, daysBetweenIso(start, endDate));
     const dates = [];
     for (let i = 0; i < totalDays; i += 1) {
@@ -96,7 +114,7 @@ export function generateDueDates({
   }
 
   if (frequency === 'weekly') {
-    const baseFirst = (firstDueDate || addDaysIso(start, 7)).slice(0, 10);
+    const baseFirst = safeFirstDue || addDaysIso(start, 7);
     const first = alignWeekday(baseFirst, weekday);
     const totalWeeks = Math.max(1, Math.round(daysBetweenIso(start, endDate) / 7));
     const dates = [];
@@ -106,10 +124,10 @@ export function generateDueDates({
     return { startDate: start, endDate, dates };
   }
 
-  // monthly (supports months only, days only -> single maturity installment, or months + days)
+  // monthly: first due date = actual disbursement date + 30 calendar days
   const dates = [];
   if (months > 0) {
-    const baseFirst = (firstDueDate || addMonths(start, 1)).slice(0, 10);
+    const baseFirst = safeFirstDue || addDaysIso(start, 30);
     const first = alignDayOfMonth(baseFirst, dayOfMonth);
     for (let i = 0; i < months; i += 1) {
       const dt = addMonths(first, i);

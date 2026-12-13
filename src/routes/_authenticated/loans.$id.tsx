@@ -626,7 +626,16 @@ function LoanDetail() {
                 </div>
               )}
               <Field label="Applied on" value={formatDate(app.applied_date)} />
-              <Field label="First due" value={app.first_due_date ? formatDate(app.first_due_date) : "—"} />
+              <Field
+                label="First due"
+                value={
+                  schedule[0]?.due_date
+                    ? formatDate(schedule[0].due_date)
+                    : app.first_due_date
+                      ? formatDate(app.first_due_date)
+                      : "—"
+                }
+              />
               <Field label="Purpose" value={app.purpose || "—"} className="sm:col-span-2" />
               {app.decision_remarks && (
                 <Field label="Decision remarks" value={app.decision_remarks} className="sm:col-span-2" />

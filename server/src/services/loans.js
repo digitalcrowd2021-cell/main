@@ -1,7 +1,7 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
-import { buildScheduleRows, computeMaturityDate, computeUpfrontInterest, generateDueDates } from './loan-math.js';
+import { addDaysIso, buildScheduleRows, computeMaturityDate, computeUpfrontInterest, generateDueDates, toIsoDate } from './loan-math.js';
 import { amountInWords } from '../lib/amount-in-words.js';
 
 /** create_loan_application() */
@@ -790,8 +790,17 @@ export async function disburseLoan(tx, actor, payload, ip) {
     const remainingAfter = money(Math.max(0, approved - totalDisbursed));
     const nextStatus = remainingAfter <= 0 ? 'disbursed' : 'partially_disbursed';
 
+    const disbAnchorDate = toIsoDate(app.disbursed_date) || toIsoDate(date) || today();
+    const freq = app.repayment_frequency || 'monthly';
+    const defaultFirstDue =
+      freq === 'daily'
+        ? addDaysIso(disbAnchorDate, 1)
+        : freq === 'weekly'
+          ? addDaysIso(disbAnchorDate, 7)
+          : addDaysIso(disbAnchorDate, 30);
+    const effectiveFirstDue = toIsoDate(app.first_due_date) || defaultFirstDue;
     const maturityDate = computeMaturityDate(
-      app.disbursed_date || date,
+      disbAnchorDate,
       Number(app.tenure_months || 0),
       Number(app.tenure_days || 0),
     );
@@ -801,6 +810,7 @@ export async function disburseLoan(tx, actor, payload, ip) {
               disbursed_amount = ?,
               remaining_disbursement_amount = ?,
               disbursed_date = ?,
+              first_due_date = ?,
               maturity_date = ?,
               disbursement_mode = ?,
               disbursement_journal_id = ?,
@@ -809,16 +819,16 @@ export async function disburseLoan(tx, actor, payload, ip) {
               disbursement_remarks = ?,
               interest_collection_policy = ?
         WHERE id = ?`,
-      [nextStatus, totalDisbursed, remainingAfter, date, maturityDate, mode, journalId, actor.id, orNull(payload.remarks), collectionPolicy, app.id],
+      [nextStatus, totalDisbursed, remainingAfter, disbAnchorDate, effectiveFirstDue, maturityDate, mode, journalId, actor.id, orNull(payload.remarks), collectionPolicy, app.id],
     );
 
-    const updatedApp = { ...app, interest_collection_policy: collectionPolicy };
+    const updatedApp = { ...app, disbursed_date: disbAnchorDate, first_due_date: effectiveFirstDue, interest_collection_policy: collectionPolicy };
     await rebuildLoanSchedule(
       tx,
       updatedApp,
       totalDisbursed,
-      app.disbursed_date || date,
-      app.first_due_date || null,
+      disbAnchorDate,
+      effectiveFirstDue,
       completedTotal > 0 ? `Partial disbursement ${disbNumber} (${amount.toFixed(2)})` : null,
       actor.id,
     );

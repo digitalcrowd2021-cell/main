@@ -1,4 +1,4 @@
-import { computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure, formatNumber } from "@/lib/format";
+import { amountInWords, computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure, formatNumber } from "@/lib/format";
 import {
   LETTERHEAD_BASE_CSS,
   buildLetterheadHeader,
@@ -504,23 +504,228 @@ export function printLoanSchedule(
   open(`Loan ${application.application_number}`, body);
 }
 
-/** Direct A4 PDF download for loan statement & instalment schedule. */
+/** Direct A4 PDF download for loan statement & instalment schedule using jsPDF + UnitySans TTF. */
 export async function downloadLoanSchedulePdf(
   society: PrintSociety | null | undefined,
   application: Parameters<typeof buildLoanScheduleBody>[1],
   member: Parameters<typeof buildLoanScheduleBody>[2],
   product: Parameters<typeof buildLoanScheduleBody>[3],
-  guarantors: Parameters<typeof buildLoanScheduleBody>[4],
+  _guarantors: Parameters<typeof buildLoanScheduleBody>[4],
   schedule: Parameters<typeof buildLoanScheduleBody>[5],
   disbursements: Parameters<typeof buildLoanScheduleBody>[6] = [],
   options: { showPrincipal?: boolean; showInterest?: boolean } = {},
 ) {
-  const body = buildLoanScheduleBody(society, application, member, product, guarantors, schedule, disbursements, options);
-  await downloadHtmlAsPdf(
-    `Loan-Schedule-${application.application_number}.pdf`,
-    `Loan ${application.application_number}`,
-    body,
+  const [{ jsPDF }, assets, fonts] = await Promise.all([
+    import("jspdf"),
+    getLetterheadPdfAssets(),
+    getLetterheadPdfFonts(),
+  ]);
+  const s = resolveSocietyMeta(society);
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+  const fontFamily = fonts ? "UnitySans" : "helvetica";
+  if (fonts) {
+    pdf.addFileToVFS("UnitySans-Regular.ttf", fonts.regularBase64);
+    pdf.addFont("UnitySans-Regular.ttf", "UnitySans", "normal");
+    pdf.addFileToVFS("UnitySans-Bold.ttf", fonts.boldBase64);
+    pdf.addFont("UnitySans-Bold.ttf", "UnitySans", "bold");
+  }
+
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 12;
+  const usableW = pageWidth - margin * 2;
+  const showPrincipal = options.showPrincipal ?? true;
+  const showInterest = options.showInterest ?? true;
+
+  const totals = schedule.reduce(
+    (a, r) => ({
+      p: a.p + Number(r.principal),
+      i: a.i + Number(r.interest),
+      t: a.t + Number(r.total_due),
+      paid: a.paid + Number(r.paid_amount ?? 0),
+    }),
+    { p: 0, i: 0, t: 0, paid: 0 },
   );
+  const totalOutstanding = Math.max(0, totals.t - totals.paid);
+  const disbursedAmt =
+    disbursements.length > 0
+      ? disbursements.reduce((sum, d) => (d.status === "completed" ? sum + Number(d.amount) : sum), 0)
+      : Number(application.disbursed_amount ?? 0);
+  const disbDate = application.disbursed_date || disbursements[0]?.txn_date || application.applied_date;
+  const firstDue = schedule[0]?.due_date || null;
+  const matDate =
+    application.maturity_date ||
+    computeLoanMaturityDate(disbDate, application.tenure_months, application.tenure_days);
+
+  const cols: Array<{ header: string; width: number; right?: boolean }> = [
+    { header: "#", width: 10 },
+    { header: "Due Date", width: 26 },
+    { header: "Opening", width: 28, right: true },
+  ];
+  if (showPrincipal) cols.push({ header: "Principal", width: 26, right: true });
+  if (showInterest) cols.push({ header: "Interest", width: 24, right: true });
+  cols.push(
+    { header: "Total Due", width: 26, right: true },
+    { header: "Paid", width: 22, right: true },
+    { header: "Closing", width: usableW - (10 + 26 + 28 + (showPrincipal ? 26 : 0) + (showInterest ? 24 : 0) + 26 + 22), right: true },
+  );
+
+  const drawPageChrome = (isFirst: boolean) => {
+    pdf.setFillColor(44, 58, 99);
+    pdf.rect(0, 0, pageWidth, 3, "F");
+    pdf.setDrawColor(226, 232, 240);
+    pdf.setLineWidth(0.25);
+    pdf.rect(6, 6, pageWidth - 12, pageHeight - 12, "S");
+    if (assets?.watermarkDataUrl) {
+      const wmSize = 95;
+      pdf.addImage(assets.watermarkDataUrl, "JPEG", (pageWidth - wmSize) / 2, (pageHeight - wmSize) / 2, wmSize, wmSize, "unity_wm", "FAST");
+    }
+
+    let y = 12;
+    if (assets?.logoDataUrl) {
+      const sz = isFirst ? 12 : 9;
+      pdf.addImage(assets.logoDataUrl, "JPEG", margin, y, sz, sz, "unity_logo", "FAST");
+    }
+    const tx = assets?.logoDataUrl ? margin + (isFirst ? 14.5 : 11) : margin;
+    pdf.setFont(fontFamily, "bold");
+    pdf.setFontSize(isFirst ? 12 : 9.5);
+    pdf.setTextColor(28, 35, 51);
+    pdf.text(s.name, tx, y + 4);
+    pdf.setFont(fontFamily, "normal");
+    pdf.setFontSize(isFirst ? 8 : 7);
+    pdf.setTextColor(91, 100, 121);
+    pdf.text(`Reg. No. ${s.regNo}  |  ${s.contact}`, tx, y + (isFirst ? 8.5 : 7.5));
+
+    pdf.setFont(fontFamily, "bold");
+    pdf.setFontSize(isFirst ? 10.5 : 8.5);
+    pdf.setTextColor(44, 58, 99);
+    pdf.text("LOAN STATEMENT & SCHEDULE", pageWidth - margin, y + 4, { align: "right" });
+    pdf.setFont(fontFamily, "normal");
+    pdf.setFontSize(8);
+    pdf.setTextColor(91, 100, 121);
+    pdf.text(`Account: ${application.application_number}`, pageWidth - margin, y + 8.5, { align: "right" });
+
+    y += isFirst ? 14 : 10.5;
+    pdf.setDrawColor(44, 58, 99);
+    pdf.setLineWidth(0.5);
+    pdf.line(margin, y, pageWidth - margin, y);
+    y += 4;
+
+    if (isFirst) {
+      const summary: Array<[string, string, string, string]> = [
+        ["Borrower", `${member.full_name} (${member.member_number})`, "Loan Product", product ? `${product.code} — ${product.name}` : "—"],
+        ["Sanctioned", formatCurrency(application.approved_amount ?? application.requested_amount), "Disbursed", formatCurrency(disbursedAmt)],
+        ["Interest", `${application.interest_rate}% (${application.interest_method})`, "Tenure", `${formatLoanTenure(application.tenure_months, application.tenure_days)} (${(application.repayment_frequency ?? "monthly").toUpperCase()})`],
+        ["Disbursed Date", formatDate(disbDate), "First Due Date", firstDue ? formatDate(firstDue) : "—"],
+        ["Maturity Date", formatDate(matDate), "Paid / Outst.", `${formatCurrency(totals.paid)} / ${formatCurrency(totalOutstanding)}`],
+      ];
+      const halfW = usableW / 2;
+      for (const [l1, v1, l2, v2] of summary) {
+        pdf.setFont(fontFamily, "normal");
+        pdf.setFontSize(8);
+        pdf.setTextColor(91, 100, 121);
+        pdf.text(`${l1}:`, margin, y);
+        pdf.text(`${l2}:`, margin + halfW, y);
+        pdf.setFont(fontFamily, "bold");
+        pdf.setTextColor(28, 35, 51);
+        pdf.text(String(v1), margin + 26, y);
+        pdf.text(String(v2), margin + halfW + 26, y);
+        y += 5;
+      }
+      y += 2;
+    }
+
+    // Table Header
+    pdf.setFillColor(238, 241, 247);
+    pdf.rect(margin, y, usableW, 7, "F");
+    pdf.setFont(fontFamily, "bold");
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(44, 58, 99);
+    let cx = margin;
+    for (const c of cols) {
+      if (c.right) pdf.text(c.header, cx + c.width - 1.5, y + 4.8, { align: "right" });
+      else pdf.text(c.header, cx + 1.5, y + 4.8);
+      cx += c.width;
+    }
+    return y + 7;
+  };
+
+  let y = drawPageChrome(true);
+  pdf.setFont(fontFamily, "normal");
+  pdf.setFontSize(7.5);
+
+  schedule.forEach((r, idx) => {
+    if (y + 6 > pageHeight - 16) {
+      pdf.addPage();
+      y = drawPageChrome(false);
+    }
+    if (idx % 2 === 1) {
+      pdf.setFillColor(250, 251, 253);
+      pdf.rect(margin, y, usableW, 6, "F");
+    }
+    pdf.setDrawColor(211, 217, 230);
+    pdf.setLineWidth(0.15);
+    pdf.rect(margin, y, usableW, 6, "S");
+
+    const opening = r.opening_principal != null ? Number(r.opening_principal) : Number(r.outstanding) + Number(r.principal);
+    const vals: string[] = [String(r.installment_no), formatDate(r.due_date), formatCurrency(opening)];
+    if (showPrincipal) vals.push(formatCurrency(r.principal));
+    if (showInterest) vals.push(formatCurrency(r.interest));
+    vals.push(formatCurrency(r.total_due), formatCurrency(r.paid_amount ?? 0), formatCurrency(r.outstanding));
+
+    pdf.setFont(fontFamily, "normal");
+    pdf.setTextColor(28, 35, 51);
+    let cx = margin;
+    cols.forEach((c, ci) => {
+      if (c.right) pdf.text(vals[ci] ?? "", cx + c.width - 1.5, y + 4.2, { align: "right" });
+      else pdf.text(vals[ci] ?? "", cx + 1.5, y + 4.2);
+      cx += c.width;
+    });
+    y += 6;
+  });
+
+  // Totals row
+  if (y + 18 > pageHeight - 16) {
+    pdf.addPage();
+    y = drawPageChrome(false);
+  }
+  pdf.setFillColor(238, 241, 247);
+  pdf.rect(margin, y, usableW, 7, "F");
+  pdf.setDrawColor(211, 217, 230);
+  pdf.rect(margin, y, usableW, 7, "S");
+  pdf.setFont(fontFamily, "bold");
+  pdf.setFontSize(7.5);
+  pdf.setTextColor(28, 35, 51);
+  const totVals: string[] = ["Totals", "", ""];
+  if (showPrincipal) totVals.push(formatCurrency(totals.p));
+  if (showInterest) totVals.push(formatCurrency(totals.i));
+  totVals.push(formatCurrency(totals.t), formatCurrency(totals.paid), formatCurrency(totalOutstanding));
+  let cx = margin;
+  cols.forEach((c, ci) => {
+    if (c.right && totVals[ci]) pdf.text(totVals[ci], cx + c.width - 1.5, y + 4.8, { align: "right" });
+    else if (totVals[ci]) pdf.text(totVals[ci], cx + 1.5, y + 4.8);
+    cx += c.width;
+  });
+  y += 10;
+
+  pdf.setFont(fontFamily, "bold");
+  pdf.setFontSize(8);
+  pdf.text(`Total Repayment in Words: ${amountInWords(totals.t)}`, margin, y);
+
+  const totalPages = pdf.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    pdf.setPage(p);
+    pdf.setDrawColor(211, 217, 230);
+    pdf.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11);
+    pdf.setFont(fontFamily, "normal");
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(107, 116, 136);
+    pdf.text(`${s.name} — Official Loan Schedule`, margin, pageHeight - 7);
+    pdf.text(`Page ${p} of ${totalPages}`, pageWidth - margin, pageHeight - 7, { align: "right" });
+  }
+
+  const safeAppNo = String(application.application_number || "LOAN").replace(/[^a-zA-Z0-9._-]+/g, "-");
+  pdf.save(`UnityCredit_LoanSchedule_${safeAppNo}.pdf`);
 }
 
 /** Printable official loan disbursement receipt reflecting exact disbursed vs approved/requested amounts. */

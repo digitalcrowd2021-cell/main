@@ -15,7 +15,7 @@ import {
   resolveLoanDisbursement,
   recordLoanRepayment,
 } from '../services/loans.js';
-import { buildScheduleRows } from '../services/loan-math.js';
+import { addDaysIso, buildScheduleRows, toIsoDate } from '../services/loan-math.js';
 import { writeAudit } from '../services/core.js';
 
 const router = Router();
@@ -377,13 +377,14 @@ router.get(
       const recalc = buildScheduleRows({
         principalAmount: principalBase,
         annualRate: Number(a.interest_rate),
-        interestMethod: 'reducing',
+        interestMethod: a.interest_method || 'reducing',
         interestPeriod: 'annual',
         dayCountConvention: a.day_count_convention || 'actual_365',
-        tenureMonths: Number(a.tenure_months),
+        tenureMonths: Number(a.tenure_months || 0),
+        tenureDays: Number(a.tenure_days || 0),
         frequency: a.repayment_frequency || 'monthly',
-        startDate: a.disbursed_date || a.applied_date,
-        firstDueDate: a.first_due_date,
+        startDate: toIsoDate(a.disbursed_date) || toIsoDate(a.applied_date),
+        firstDueDate: toIsoDate(a.first_due_date),
       });
       const diff = money(existingInterest - recalc.totalInterest);
       diagnostics.push({
@@ -419,16 +420,24 @@ router.post(
     if (!app) throw notFound('Loan application not found');
     const existingSched = await query(`SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`, [app.id]);
     const principalBase = Number(app.disbursed_amount ?? 0) > 0 ? Number(app.disbursed_amount) : Number(app.approved_amount ?? app.requested_amount);
+    const startAnchor = toIsoDate(app.disbursed_date) || toIsoDate(app.applied_date);
+    const freq = app.repayment_frequency || 'monthly';
+    const firstDueAnchor =
+      toIsoDate(app.first_due_date) ||
+      (startAnchor
+        ? addDaysIso(startAnchor, freq === 'daily' ? 1 : freq === 'weekly' ? 7 : 30)
+        : null);
     const corrected = buildScheduleRows({
       principalAmount: principalBase,
       annualRate: Number(app.interest_rate),
-      interestMethod: 'reducing',
+      interestMethod: app.interest_method || 'reducing',
       interestPeriod: 'annual',
-      dayCountConvention: 'actual_365',
-      tenureMonths: Number(app.tenure_months),
-      frequency: app.repayment_frequency || 'monthly',
-      startDate: app.disbursed_date || app.applied_date,
-      firstDueDate: app.first_due_date,
+      dayCountConvention: app.day_count_convention || 'actual_365',
+      tenureMonths: Number(app.tenure_months || 0),
+      tenureDays: Number(app.tenure_days || 0),
+      frequency: freq,
+      startDate: startAnchor,
+      firstDueDate: firstDueAnchor,
     });
     const oldInterest = money(existingSched.reduce((s, r) => s + Number(r.interest ?? 0), 0));
     res.json({
@@ -478,13 +487,14 @@ router.post(
       const corrected = buildScheduleRows({
         principalAmount: remainingPrin,
         annualRate: Number(app.interest_rate),
-        interestMethod: 'reducing',
+        interestMethod: app.interest_method || 'reducing',
         interestPeriod: 'annual',
-        dayCountConvention: 'actual_365',
-        tenureMonths: Number(app.tenure_months),
+        dayCountConvention: app.day_count_convention || 'actual_365',
+        tenureMonths: Number(app.tenure_months || 0),
+        tenureDays: Number(app.tenure_days || 0),
         frequency: app.repayment_frequency || 'monthly',
-        startDate: app.disbursed_date || app.applied_date,
-        firstDueDate: app.first_due_date,
+        startDate: toIsoDate(app.disbursed_date) || toIsoDate(app.applied_date),
+        firstDueDate: toIsoDate(app.first_due_date),
       });
       await tx.execute(`DELETE FROM loan_schedules WHERE application_id = ? AND paid_amount = 0`, [app.id]);
       for (const r of corrected.rows) {
