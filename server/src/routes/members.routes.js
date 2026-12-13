@@ -85,8 +85,13 @@ router.post(
     const params = [];
     if (data.search) {
       const term = `%${data.search.trim()}%`;
-      where.push('(m.full_name LIKE ? OR m.member_number LIKE ? OR m.mobile LIKE ?)');
-      params.push(term, term, term);
+      where.push(`(
+        m.full_name LIKE ? OR m.member_number LIKE ? OR m.mobile LIKE ?
+        OR EXISTS (SELECT 1 FROM savings_accounts sa WHERE sa.member_id = m.id AND sa.account_number LIKE ?)
+        OR EXISTS (SELECT 1 FROM deposit_accounts da WHERE da.member_id = m.id AND da.account_number LIKE ?)
+        OR EXISTS (SELECT 1 FROM loan_applications la WHERE la.member_id = m.id AND la.application_number LIKE ?)
+      )`);
+      params.push(term, term, term, term, term, term);
     }
     if (data.status && data.status !== 'all') {
       where.push('m.status = ?');
@@ -116,6 +121,7 @@ router.post(
                 m.status, m.joined_date, m.created_at,
                 (m.password_hash IS NOT NULL AND m.password_hash <> '') AS has_portal_password,
                 k.kyc_status AS kyc_status,
+                (SELECT sa.account_number FROM savings_accounts sa WHERE sa.member_id = m.id ORDER BY sa.created_at DESC LIMIT 1) AS primary_account,
                 (SELECT COUNT(*) FROM member_nominees n WHERE n.member_id = m.id) AS nominee_count
            FROM members m
            LEFT JOIN member_kyc k ON k.member_id = m.id

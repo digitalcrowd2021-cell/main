@@ -325,7 +325,11 @@ function NewLoanPage() {
                       onChange={(id, m) =>
                         setGuarantors(
                           guarantors.map((row, idx) =>
-                            idx === i ? { ...row, member_id: id, full_name: m.full_name, mobile: m.mobile } : row,
+                            idx === i
+                              ? m
+                                ? { ...row, member_id: id, full_name: m.full_name, mobile: m.mobile, address: m.city || row.address }
+                                : { ...row, member_id: "" }
+                              : row,
                           ),
                         )
                       }
