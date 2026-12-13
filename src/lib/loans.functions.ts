@@ -8,7 +8,11 @@ export const loanProductSchema = z.object({
   interest_method: z.enum(["flat", "reducing"]),
   interest_rate: z.coerce.number().min(0).max(60),
   max_amount: z.coerce.number().min(0).optional(),
-  max_tenure_months: z.coerce.number().int().min(1).max(360).optional(),
+  tenure_months: z.coerce.number().int().min(0).max(360).optional(),
+  tenure_days: z.coerce.number().int().min(0).max(3650).optional(),
+  max_tenure_months: z.coerce.number().int().min(0).max(360).optional(),
+  max_tenure_days: z.coerce.number().int().min(0).max(3650).optional(),
+  repayment_frequency: z.enum(["daily", "weekly", "monthly"]).optional(),
   is_active: z.boolean().default(true),
 });
 
@@ -32,7 +36,9 @@ export const loanApplicationSchema = z.object({
   member_id: z.string().uuid({ message: "Select a member" }),
   product_id: z.string().uuid({ message: "Select a loan product" }),
   requested_amount: z.coerce.number().min(1),
-  tenure_months: z.coerce.number().int().min(1).max(360),
+  tenure_months: z.coerce.number().int().min(0).max(360).default(0),
+  tenure_days: z.coerce.number().int().min(0).max(3650).default(0),
+  interest_method: z.enum(["flat", "reducing"]).optional(),
   interest_rate: z.coerce.number().min(0).max(60).optional(),
   repayment_frequency: z.enum(["daily", "weekly", "monthly"]).optional(),
   interest_period: z.enum(["annual", "monthly", "daily"]).optional(),

@@ -14,7 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatLoanTenure } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/loans/products")({
   head: () => ({
@@ -41,7 +41,11 @@ type Product = {
   interest_method: string;
   interest_rate: number;
   max_amount: number | null;
+  tenure_months: number | null;
+  tenure_days: number | null;
   max_tenure_months: number | null;
+  max_tenure_days: number | null;
+  repayment_frequency?: string | null;
   is_active: boolean;
 };
 
@@ -51,7 +55,11 @@ const EMPTY: LoanProductValues = {
   interest_method: "reducing",
   interest_rate: 12,
   max_amount: 100000,
+  tenure_months: 12,
+  tenure_days: 0,
   max_tenure_months: 36,
+  max_tenure_days: 0,
+  repayment_frequency: "monthly",
   is_active: true,
 };
 
@@ -110,9 +118,10 @@ function ProductsPage() {
               </div>
             </CardHeader>
             <CardContent className="space-y-2 text-sm">
-              <Row label="Interest" value={`${p.interest_rate}% p.a. (${p.interest_method})`} />
+              <Row label="Interest" value={`${p.interest_rate}% p.a. (${p.interest_method === "flat" ? "Flat Interest" : "Reducing Balance"})`} />
+              <Row label="Default tenure" value={formatLoanTenure(p.tenure_months, p.tenure_days)} />
               <Row label="Max amount" value={p.max_amount ? formatCurrency(p.max_amount) : "No ceiling"} />
-              <Row label="Max tenure" value={p.max_tenure_months ? `${p.max_tenure_months} months` : "—"} />
+              <Row label="Max tenure" value={formatLoanTenure(p.max_tenure_months, p.max_tenure_days)} />
               <Button
                 variant="outline"
                 size="sm"
@@ -126,7 +135,11 @@ function ProductsPage() {
                       interest_method: p.interest_method as "flat",
                       interest_rate: p.interest_rate,
                       max_amount: p.max_amount ?? undefined,
+                      tenure_months: p.tenure_months ?? undefined,
+                      tenure_days: p.tenure_days ?? 0,
                       max_tenure_months: p.max_tenure_months ?? undefined,
+                      max_tenure_days: p.max_tenure_days ?? undefined,
+                      repayment_frequency: (p.repayment_frequency as "daily" | "weekly" | "monthly") ?? "monthly",
                       is_active: p.is_active,
                     },
                   })
@@ -173,8 +186,8 @@ function ProductsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="reducing">Reducing balance</SelectItem>
-                      <SelectItem value="flat">Flat rate</SelectItem>
+                      <SelectItem value="reducing">Reducing Balance Interest</SelectItem>
+                      <SelectItem value="flat">Flat Interest</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -209,12 +222,48 @@ function ProductsPage() {
                   />
                 </div>
                 <div>
+                  <Label className="mb-1.5 block">Default tenure (mo)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={editing.values.tenure_months ?? ""}
+                    onChange={(e) =>
+                      setEditing({ ...editing, values: { ...editing.values, tenure_months: e.target.value === "" ? undefined : Number(e.target.value) } })
+                    }
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <Label className="mb-1.5 block">Default tenure (days)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={editing.values.tenure_days ?? 0}
+                    onChange={(e) =>
+                      setEditing({ ...editing, values: { ...editing.values, tenure_days: e.target.value === "" ? 0 : Number(e.target.value) } })
+                    }
+                  />
+                </div>
+                <div>
                   <Label className="mb-1.5 block">Max tenure (mo)</Label>
                   <Input
                     type="number"
+                    min={0}
                     value={editing.values.max_tenure_months ?? ""}
                     onChange={(e) =>
                       setEditing({ ...editing, values: { ...editing.values, max_tenure_months: e.target.value === "" ? undefined : Number(e.target.value) } })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label className="mb-1.5 block">Max tenure (days)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={editing.values.max_tenure_days ?? ""}
+                    onChange={(e) =>
+                      setEditing({ ...editing, values: { ...editing.values, max_tenure_days: e.target.value === "" ? undefined : Number(e.target.value) } })
                     }
                   />
                 </div>

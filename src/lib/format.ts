@@ -127,3 +127,32 @@ export function amountInWords(value: string | number | null | undefined): string
   const rupeeWords = `${prefix}Rupees ${intWords(rupees)}`;
   return fraction > 0 ? `${rupeeWords} and ${two(fraction)} Paise Only.` : `${rupeeWords} Only.`;
 }
+
+export function formatLoanTenure(months?: number | null, days?: number | null): string {
+  const m = Math.max(0, Math.round(Number(months ?? 0)));
+  const d = Math.max(0, Math.round(Number(days ?? 0)));
+  const parts: string[] = [];
+  if (m > 0) parts.push(`${m} ${m === 1 ? "month" : "months"}`);
+  if (d > 0) parts.push(`${d} ${d === 1 ? "day" : "days"}`);
+  return parts.length > 0 ? parts.join(" ") : "—";
+}
+
+export function computeLoanMaturityDate(startDateIso: string, months?: number | null, days?: number | null): string {
+  if (!startDateIso) return "";
+  const [y, m, d] = startDateIso.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const addM = Math.max(0, Math.round(Number(months ?? 0)));
+  const addD = Math.max(0, Math.round(Number(days ?? 0)));
+  if (addM > 0) {
+    const targetMonth = dt.getUTCMonth() + addM;
+    const origDay = dt.getUTCDate();
+    dt.setUTCMonth(targetMonth, 1);
+    const maxDay = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+    dt.setUTCDate(Math.min(origDay, maxDay));
+  }
+  if (addD > 0) {
+    dt.setUTCDate(dt.getUTCDate() + addD);
+  }
+  return dt.toISOString().slice(0, 10);
+}

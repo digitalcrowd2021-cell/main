@@ -21,6 +21,9 @@ export async function migrateCaUpgrade() {
   await ensureColumn('loan_products', 'processing_fee_rate', 'DECIMAL(6,2) NOT NULL DEFAULT 0.00');
   await ensureColumn('loan_products', 'late_penalty_rate', 'DECIMAL(6,2) NOT NULL DEFAULT 0.00');
   await ensureColumn('loan_products', 'interest_collection_policy', "VARCHAR(40) NOT NULL DEFAULT 'periodic'");
+  await ensureColumn('loan_products', 'tenure_months', 'INT NULL DEFAULT NULL');
+  await ensureColumn('loan_products', 'tenure_days', 'INT NOT NULL DEFAULT 0');
+  await ensureColumn('loan_products', 'max_tenure_days', 'INT NULL DEFAULT NULL');
 
   await ensureColumn('loan_applications', 'repayment_frequency', "VARCHAR(20) NOT NULL DEFAULT 'monthly'");
   await ensureColumn('loan_applications', 'interest_period', "VARCHAR(20) NOT NULL DEFAULT 'annual'");
@@ -32,6 +35,8 @@ export async function migrateCaUpgrade() {
   await ensureColumn('loan_applications', 'terms_confirmed_by', 'CHAR(36) NULL');
   await ensureColumn('loan_applications', 'day_count_convention', "VARCHAR(20) NOT NULL DEFAULT 'actual_365'");
   await ensureColumn('loan_applications', 'interest_collection_policy', "VARCHAR(40) NOT NULL DEFAULT 'periodic'");
+  await ensureColumn('loan_applications', 'tenure_days', 'INT NOT NULL DEFAULT 0');
+  await ensureColumn('loan_applications', 'maturity_date', 'DATE NULL');
 
   await ensureColumn('loan_disbursements', 'gross_amount', 'DECIMAL(18,2) NOT NULL DEFAULT 0.00');
   await ensureColumn('loan_disbursements', 'upfront_interest_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');

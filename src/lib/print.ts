@@ -1,4 +1,4 @@
-import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import { computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure, formatNumber } from "@/lib/format";
 import {
   LETTERHEAD_BASE_CSS,
   buildLetterheadHeader,
@@ -352,6 +352,9 @@ function buildLoanScheduleBody(
     interest_rate: number | string;
     interest_method: string;
     tenure_months: number;
+    tenure_days?: number;
+    maturity_date?: string | null;
+    disbursed_date?: string | null;
     applied_date: string;
     repayment_frequency?: string;
     interest_period?: string;
@@ -425,7 +428,8 @@ ${header(society, "Loan Statement & Repayment Schedule", `Application ${applicat
   <div class="field"><b>Borrower</b><span>${esc(member.full_name)} (${esc(member.member_number)})</span></div>
   <div class="field"><b>Product</b><span>${esc(product ? `${product.code} — ${product.name}` : "—")}</span></div>
   <div class="field"><b>Interest</b><span>${esc(application.interest_rate)}% (${esc(application.interest_period ?? "annual")} · ${esc(application.interest_method)} · ${esc((application.day_count_convention ?? "actual_365").replace("_", "/").toUpperCase())})</span></div>
-  <div class="field"><b>Tenure & Frequency</b><span>${application.tenure_months} months · ${esc((application.repayment_frequency ?? "monthly").toUpperCase())}</span></div>
+  <div class="field"><b>Tenure & Frequency</b><span>${esc(formatLoanTenure(application.tenure_months, application.tenure_days))} · ${esc((application.repayment_frequency ?? "monthly").toUpperCase())}</span></div>
+  <div class="field"><b>Maturity Date</b><span>${esc(formatDate(application.maturity_date || computeLoanMaturityDate(application.disbursed_date || application.applied_date, application.tenure_months, application.tenure_days)))}</span></div>
   <div class="field"><b>Total Paid / Outstanding</b><span>${esc(formatCurrency(totals.paid))} / ${esc(formatCurrency(totalOutstanding))}</span></div>
   <div class="field"><b>Overdue Installments</b><span>${overdueCount}</span></div>
   <div class="field" style="grid-column:span 2"><b>Total Repayment in Words</b><span>${esc(amountInWords(totals.t))}</span></div>

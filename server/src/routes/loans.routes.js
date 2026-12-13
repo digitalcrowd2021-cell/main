@@ -29,7 +29,10 @@ const loanProductSchema = z.object({
   processing_fee_rate: z.coerce.number().min(0).max(20).default(0),
   late_penalty_rate: z.coerce.number().min(0).max(50).default(0),
   max_amount: z.coerce.number().min(0).optional(),
-  max_tenure_months: z.coerce.number().int().min(1).max(360).optional(),
+  tenure_months: z.coerce.number().int().min(0).max(360).optional(),
+  tenure_days: z.coerce.number().int().min(0).max(3650).optional(),
+  max_tenure_months: z.coerce.number().int().min(0).max(360).optional(),
+  max_tenure_days: z.coerce.number().int().min(0).max(3650).optional(),
   is_active: z.boolean().default(true),
 });
 
@@ -53,7 +56,9 @@ const loanApplicationSchema = z.object({
   member_id: z.string().uuid({ message: 'Select a member' }),
   product_id: z.string().uuid({ message: 'Select a loan product' }),
   requested_amount: z.coerce.number().min(1),
-  tenure_months: z.coerce.number().int().min(1).max(360),
+  tenure_months: z.coerce.number().int().min(0).max(360).default(0),
+  tenure_days: z.coerce.number().int().min(0).max(3650).default(0),
+  interest_method: z.enum(['flat', 'reducing']).optional(),
   interest_rate: z.coerce.number().min(0).max(60).optional(),
   repayment_frequency: z.enum(['daily', 'weekly', 'monthly']).optional(),
   interest_period: z.enum(['annual', 'monthly', 'daily']).optional(),
@@ -90,10 +95,10 @@ router.post(
       const v = data.values;
       await execute(
         `UPDATE loan_products SET code=?, name=?, interest_method=?, interest_rate=?, repayment_frequency=?, interest_period=?,
-            processing_fee_rate=?, late_penalty_rate=?, max_amount=?, max_tenure_months=?, is_active=? WHERE id = ?`,
+            processing_fee_rate=?, late_penalty_rate=?, max_amount=?, tenure_months=?, tenure_days=?, max_tenure_months=?, max_tenure_days=?, is_active=? WHERE id = ?`,
         [
           v.code, v.name, v.interest_method, v.interest_rate, v.repayment_frequency, v.interest_period,
-          v.processing_fee_rate, v.late_penalty_rate, v.max_amount ?? null, v.max_tenure_months ?? null, v.is_active ? 1 : 0, data.id,
+          v.processing_fee_rate, v.late_penalty_rate, v.max_amount ?? null, v.tenure_months ?? null, v.tenure_days ?? 0, v.max_tenure_months ?? null, v.max_tenure_days ?? null, v.is_active ? 1 : 0, data.id,
         ],
       );
       return res.json({ ok: true });
@@ -102,11 +107,11 @@ router.post(
     const v = data.values;
     await execute(
       `INSERT INTO loan_products (id, society_id, code, name, interest_method, interest_rate, repayment_frequency, interest_period,
-          processing_fee_rate, late_penalty_rate, max_amount, max_tenure_months, is_active)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          processing_fee_rate, late_penalty_rate, max_amount, tenure_months, tenure_days, max_tenure_months, max_tenure_days, is_active)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         newId(), societyId, v.code, v.name, v.interest_method, v.interest_rate, v.repayment_frequency, v.interest_period,
-        v.processing_fee_rate, v.late_penalty_rate, v.max_amount ?? null, v.max_tenure_months ?? null, v.is_active ? 1 : 0,
+        v.processing_fee_rate, v.late_penalty_rate, v.max_amount ?? null, v.tenure_months ?? null, v.tenure_days ?? 0, v.max_tenure_months ?? null, v.max_tenure_days ?? null, v.is_active ? 1 : 0,
       ],
     );
     res.json({ ok: true });

@@ -1,7 +1,7 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
-import { buildScheduleRows, computeUpfrontInterest, generateDueDates } from './loan-math.js';
+import { buildScheduleRows, computeMaturityDate, computeUpfrontInterest, generateDueDates } from './loan-math.js';
 import { amountInWords } from '../lib/amount-in-words.js';
 
 /** create_loan_application() */
@@ -16,8 +16,23 @@ export async function createLoanApplication(tx, actor, payload, ip) {
     throw badRequest(`Requested amount exceeds product maximum of ${product.max_amount}`);
   }
 
+  const tenureMonths = Math.max(0, Math.round(Number(payload.tenure_months ?? product.tenure_months ?? 0)));
+  const tenureDays = Math.max(0, Math.round(Number(payload.tenure_days ?? product.tenure_days ?? 0)));
+  if (tenureMonths === 0 && tenureDays === 0) {
+    throw badRequest('Loan tenure must be at least 1 month or 1 day');
+  }
+  if (product.max_tenure_months != null && tenureMonths > Number(product.max_tenure_months)) {
+    throw badRequest(`Tenure months (${tenureMonths}) exceeds product maximum of ${product.max_tenure_months} months`);
+  }
+  if (product.max_tenure_days != null && tenureDays > Number(product.max_tenure_days)) {
+    throw badRequest(`Tenure days (${tenureDays}) exceeds product maximum of ${product.max_tenure_days} days`);
+  }
+
   const frequency = payload.repayment_frequency || product.repayment_frequency || 'monthly';
+  const interestMethod = payload.interest_method || product.interest_method || 'reducing';
   const interestPeriod = 'annual';
+  const appliedDate = payload.applied_date || today();
+  const maturityDate = computeMaturityDate(appliedDate, tenureMonths, tenureDays);
   const processingFee =
     payload.processing_fee_amount != null
       ? money(payload.processing_fee_amount)
@@ -28,9 +43,9 @@ export async function createLoanApplication(tx, actor, payload, ip) {
   const applicationId = newId();
   await tx.execute(
     `INSERT INTO loan_applications (id, society_id, member_id, product_id, application_number, requested_amount,
-        tenure_months, interest_rate, interest_method, repayment_frequency, interest_period, repayment_weekday,
+        tenure_months, tenure_days, maturity_date, interest_rate, interest_method, repayment_frequency, interest_period, repayment_weekday,
         repayment_day_of_month, processing_fee_amount, late_penalty_rate, purpose, status, applied_date, first_due_date, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       applicationId,
       societyId,
@@ -38,9 +53,11 @@ export async function createLoanApplication(tx, actor, payload, ip) {
       product.id,
       applicationNumber,
       money(payload.requested_amount),
-      Number(payload.tenure_months),
+      tenureMonths,
+      tenureDays,
+      maturityDate,
       Number(payload.interest_rate ?? product.interest_rate),
-      product.interest_method,
+      interestMethod,
       frequency,
       interestPeriod,
       payload.repayment_weekday ?? null,
@@ -49,7 +66,7 @@ export async function createLoanApplication(tx, actor, payload, ip) {
       latePenaltyRate,
       orNull(payload.purpose),
       payload.status || 'submitted',
-      payload.applied_date || today(),
+      appliedDate,
       orNull(payload.first_due_date),
       actor.id,
     ],
@@ -156,7 +173,8 @@ async function rebuildLoanSchedule(tx, app, principalAmount, startDate, firstDue
     interestMethod: app.interest_method || 'reducing',
     interestPeriod: safePeriod,
     dayCountConvention: app.day_count_convention || 'actual_365',
-    tenureMonths: Number(app.tenure_months || 1),
+    tenureMonths: Number(app.tenure_months || 0),
+    tenureDays: Number(app.tenure_days || 0),
     frequency: app.repayment_frequency || 'monthly',
     startDate: startDate || app.disbursed_date || today(),
     firstDueDate: firstDueDate || app.first_due_date || null,
@@ -687,12 +705,18 @@ export async function disburseLoan(tx, actor, payload, ip) {
     const remainingAfter = money(Math.max(0, approved - totalDisbursed));
     const nextStatus = remainingAfter <= 0 ? 'disbursed' : 'partially_disbursed';
 
+    const maturityDate = computeMaturityDate(
+      app.disbursed_date || date,
+      Number(app.tenure_months || 0),
+      Number(app.tenure_days || 0),
+    );
     await tx.execute(
       `UPDATE loan_applications
           SET status = ?,
               disbursed_amount = ?,
               remaining_disbursement_amount = ?,
               disbursed_date = ?,
+              maturity_date = ?,
               disbursement_mode = ?,
               disbursement_journal_id = ?,
               disbursed_by = ?,
@@ -700,7 +724,7 @@ export async function disburseLoan(tx, actor, payload, ip) {
               disbursement_remarks = ?,
               interest_collection_policy = ?
         WHERE id = ?`,
-      [nextStatus, totalDisbursed, remainingAfter, date, mode, journalId, actor.id, orNull(payload.remarks), collectionPolicy, app.id],
+      [nextStatus, totalDisbursed, remainingAfter, date, maturityDate, mode, journalId, actor.id, orNull(payload.remarks), collectionPolicy, app.id],
     );
 
     const updatedApp = { ...app, interest_collection_policy: collectionPolicy };

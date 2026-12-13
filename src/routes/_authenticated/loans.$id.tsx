@@ -23,7 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure } from "@/lib/format";
 import { AmountInWords } from "@/components/ui/amount-in-words";
 import { EditDateButton } from "@/components/edit-date-dialog";
 import { downloadLoanDisbursementReceiptPdf, downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
@@ -180,6 +180,9 @@ function LoanDetail() {
     processing_fee_amount?: number;
     terms_confirmed_at?: string | null;
     tenure_months: number;
+    tenure_days?: number;
+    maturity_date?: string | null;
+    disbursed_date?: string | null;
     applied_date: string;
     first_due_date: string | null;
     purpose: string | null;
@@ -596,7 +599,17 @@ function LoanDetail() {
                 value={app.approved_amount != null ? formatCurrency(remainingDisbursement) : "—"}
               />
               <Field label="Interest" value={`${app.interest_rate}% (${app.interest_period ?? "annual"}, ${app.interest_method})`} />
-              <Field label="Tenure & Frequency" value={`${app.tenure_months} months · ${(app.repayment_frequency ?? "monthly").toUpperCase()}`} />
+              <Field
+                label="Tenure & Frequency"
+                value={`${formatLoanTenure(app.tenure_months, app.tenure_days)} · ${(app.repayment_frequency ?? "monthly").toUpperCase()}`}
+              />
+              <Field
+                label="Maturity Date"
+                value={formatDate(
+                  app.maturity_date ||
+                    computeLoanMaturityDate(app.disbursed_date || app.applied_date, app.tenure_months, app.tenure_days),
+                )}
+              />
               {app.status === "approved" && !app.terms_confirmed_at && can("loans", "approve") && (
                 <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
                   <span>Review interest rate, frequency & schedule, then confirm loan terms before disbursement.</span>

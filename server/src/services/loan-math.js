@@ -55,15 +55,35 @@ function alignDayOfMonth(isoDate, dayOfMonth) {
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
+/** Compute maturity date from startDate + tenureMonths + tenureDays. */
+export function computeMaturityDate(startDate, tenureMonths = 0, tenureDays = 0) {
+  const start = (startDate || today()).slice(0, 10);
+  const months = Math.max(0, Math.round(Number(tenureMonths || 0)));
+  const days = Math.max(0, Math.round(Number(tenureDays || 0)));
+  const afterMonths = months > 0 ? addMonths(start, months) : start;
+  return days > 0 ? addDaysIso(afterMonths, days) : afterMonths;
+}
+
 /**
  * Generate scheduled due dates for daily, weekly, or monthly frequencies.
- * Daily uses actual calendar days across the tenure; weekly uses 7-day steps;
- * monthly uses calendar months (clamping to month-end).
+ * Supports flexible tenure: months only, days only, or both.
  */
-export function generateDueDates({ startDate, firstDueDate, tenureMonths, frequency, weekday = null, dayOfMonth = null }) {
+export function generateDueDates({
+  startDate,
+  firstDueDate,
+  tenureMonths = 0,
+  tenureDays = 0,
+  frequency,
+  weekday = null,
+  dayOfMonth = null,
+}) {
   const start = (startDate || today()).slice(0, 10);
-  const months = Math.max(1, Number(tenureMonths || 1));
-  const endDate = addMonths(start, months);
+  const months = Math.max(0, Math.round(Number(tenureMonths || 0)));
+  const days = Math.max(0, Math.round(Number(tenureDays || 0)));
+  if (months === 0 && days === 0) {
+    throw new Error('Loan tenure must be at least 1 month or 1 day.');
+  }
+  const endDate = computeMaturityDate(start, months, days);
 
   if (frequency === 'daily') {
     const first = (firstDueDate || addDaysIso(start, 1)).slice(0, 10);
@@ -72,7 +92,7 @@ export function generateDueDates({ startDate, firstDueDate, tenureMonths, freque
     for (let i = 0; i < totalDays; i += 1) {
       dates.push(addDaysIso(first, i));
     }
-    return { startDate: start, dates };
+    return { startDate: start, endDate, dates };
   }
 
   if (frequency === 'weekly') {
@@ -83,18 +103,25 @@ export function generateDueDates({ startDate, firstDueDate, tenureMonths, freque
     for (let i = 0; i < totalWeeks; i += 1) {
       dates.push(addDaysIso(first, i * 7));
     }
-    return { startDate: start, dates };
+    return { startDate: start, endDate, dates };
   }
 
-  // monthly
-  const baseFirst = (firstDueDate || addMonths(start, 1)).slice(0, 10);
-  const first = alignDayOfMonth(baseFirst, dayOfMonth);
+  // monthly (supports months only, days only -> single maturity installment, or months + days)
   const dates = [];
-  for (let i = 0; i < months; i += 1) {
-    const dt = addMonths(first, i);
-    dates.push(dayOfMonth ? alignDayOfMonth(dt, dayOfMonth) : dt);
+  if (months > 0) {
+    const baseFirst = (firstDueDate || addMonths(start, 1)).slice(0, 10);
+    const first = alignDayOfMonth(baseFirst, dayOfMonth);
+    for (let i = 0; i < months; i += 1) {
+      const dt = addMonths(first, i);
+      dates.push(dayOfMonth ? alignDayOfMonth(dt, dayOfMonth) : dt);
+    }
   }
-  return { startDate: start, dates };
+  if (days > 0) {
+    const lastScheduled = dates[dates.length - 1];
+    const finalDue = lastScheduled ? addDaysIso(lastScheduled, days) : endDate;
+    dates.push(finalDue);
+  }
+  return { startDate: start, endDate, dates };
 }
 
 /**
@@ -108,7 +135,8 @@ export function buildScheduleRows({
   interestMethod = 'reducing',
   interestPeriod = 'annual',
   dayCountConvention = 'actual_365',
-  tenureMonths,
+  tenureMonths = 0,
+  tenureDays = 0,
   frequency = 'monthly',
   startDate,
   firstDueDate,
@@ -117,7 +145,7 @@ export function buildScheduleRows({
 }) {
   const totalPrincipalP = toPaise(principalAmount);
   if (totalPrincipalP <= 0n) {
-    return { rows: [], totalPrincipal: 0, totalInterest: 0, totalRepayment: 0, installmentCount: 0, effectiveAnnualRate: 0 };
+    return { rows: [], totalPrincipal: 0, totalInterest: 0, totalRepayment: 0, installmentCount: 0, effectiveAnnualRate: 0, maturityDate: null };
   }
 
   // Always treat rate as Annual % unless explicitly 'monthly'; never multiply an annual rate by 365.
@@ -129,10 +157,11 @@ export function buildScheduleRows({
   const annualRateBps = BigInt(Math.round(effectiveAnnualRate * 100));
   const dayBasis = dayCountConvention === 'actual_360' ? 360n : 365n;
 
-  const { startDate: accrualStart, dates } = generateDueDates({
+  const { startDate: accrualStart, endDate: maturityDate, dates } = generateDueDates({
     startDate,
     firstDueDate,
     tenureMonths,
+    tenureDays,
     frequency,
     weekday,
     dayOfMonth,
@@ -193,6 +222,7 @@ export function buildScheduleRows({
     rows,
     installmentCount: rows.length,
     effectiveAnnualRate,
+    maturityDate,
     totalPrincipal: fromPaise(sumPrincipalP),
     totalInterest: fromPaise(sumInterestP),
     totalRepayment: fromPaise(sumPrincipalP + sumInterestP),

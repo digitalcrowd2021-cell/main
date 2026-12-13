@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { formatCurrency } from "@/lib/format";
+import { computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure } from "@/lib/format";
 import { AmountInWords } from "@/components/ui/amount-in-words";
 import { RELATIONSHIPS } from "@/lib/constants";
 
@@ -43,7 +43,11 @@ type Product = {
   interest_method: string;
   interest_rate: number;
   max_amount: number | null;
+  tenure_months?: number | null;
+  tenure_days?: number | null;
   max_tenure_months: number | null;
+  max_tenure_days?: number | null;
+  repayment_frequency?: string | null;
   is_active: boolean;
 };
 
@@ -71,6 +75,8 @@ function NewLoanPage() {
   const [productId, setProductId] = useState("");
   const [amount, setAmount] = useState("50000");
   const [tenure, setTenure] = useState("24");
+  const [tenureDays, setTenureDays] = useState("0");
+  const [interestMethod, setInterestMethod] = useState<"reducing" | "flat">("reducing");
   const [rate, setRate] = useState("");
   const [repaymentFrequency, setRepaymentFrequency] = useState<"daily" | "weekly" | "monthly">("monthly");
   const interestPeriod = "annual" as const;
@@ -82,6 +88,22 @@ function NewLoanPage() {
 
   const product = products.find((p) => p.id === productId);
   const effectiveRate = rate === "" ? (product?.interest_rate ?? 0) : Number(rate);
+  const maturityPreview = computeLoanMaturityDate(appliedDate, Number(tenure || 0), Number(tenureDays || 0));
+
+  const handleProductSelect = (id: string) => {
+    setProductId(id);
+    const chosen = products.find((p) => p.id === id);
+    if (chosen) {
+      if (chosen.tenure_months != null || (chosen.tenure_days ?? 0) > 0) {
+        setTenure(String(chosen.tenure_months ?? 0));
+        setTenureDays(String(chosen.tenure_days ?? 0));
+      }
+      setInterestMethod((chosen.interest_method === "flat" ? "flat" : "reducing"));
+      if (chosen.repayment_frequency && ["daily", "weekly", "monthly"].includes(chosen.repayment_frequency)) {
+        setRepaymentFrequency(chosen.repayment_frequency as "daily" | "weekly" | "monthly");
+      }
+    }
+  };
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -90,7 +112,9 @@ function NewLoanPage() {
           member_id: memberId,
           product_id: productId,
           requested_amount: Number(amount),
-          tenure_months: Number(tenure),
+          tenure_months: Number(tenure || 0),
+          tenure_days: Number(tenureDays || 0),
+          interest_method: interestMethod,
           interest_rate: effectiveRate,
           repayment_frequency: repaymentFrequency,
           interest_period: interestPeriod,
@@ -121,6 +145,8 @@ function NewLoanPage() {
 
   const overCeiling = product?.max_amount ? Number(amount) > Number(product.max_amount) : false;
   const overTenure = product?.max_tenure_months ? Number(tenure) > product.max_tenure_months : false;
+  const overTenureDays = product?.max_tenure_days ? Number(tenureDays) > product.max_tenure_days : false;
+  const zeroTenure = Number(tenure || 0) <= 0 && Number(tenureDays || 0) <= 0;
 
   return (
     <>
@@ -150,7 +176,7 @@ function NewLoanPage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <Label className="mb-1.5 block">Loan product</Label>
-                  <Select value={productId} onValueChange={setProductId}>
+                  <Select value={productId} onValueChange={handleProductSelect}>
                     <SelectTrigger>
                       <SelectValue placeholder="Select scheme" />
                     </SelectTrigger>
@@ -175,12 +201,47 @@ function NewLoanPage() {
                 </div>
                 <div>
                   <Label className="mb-1.5 block">Tenure (months)</Label>
-                  <Input type="number" min={1} value={tenure} onChange={(e) => setTenure(e.target.value)} />
+                  <Input type="number" min={0} value={tenure} onChange={(e) => setTenure(e.target.value)} />
                   {overTenure && (
                     <p className="mt-1 text-xs text-destructive">
                       Exceeds maximum tenure of {product!.max_tenure_months} months
                     </p>
                   )}
+                </div>
+                <div>
+                  <Label className="mb-1.5 block">Tenure (days)</Label>
+                  <Input type="number" min={0} value={tenureDays} onChange={(e) => setTenureDays(e.target.value)} />
+                  {overTenureDays && (
+                    <p className="mt-1 text-xs text-destructive">
+                      Exceeds maximum tenure of {product!.max_tenure_days} days
+                    </p>
+                  )}
+                  {zeroTenure && (
+                    <p className="mt-1 text-xs text-destructive">Enter at least 1 month or 1 day.</p>
+                  )}
+                </div>
+                <div>
+                  <Label className="mb-1.5 block">Interest method</Label>
+                  <select
+                    className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                    value={interestMethod}
+                    onChange={(e) => setInterestMethod(e.target.value as "reducing" | "flat")}
+                  >
+                    <option value="reducing">Reducing Balance Interest</option>
+                    <option value="flat">Flat Interest</option>
+                  </select>
+                </div>
+                <div>
+                  <Label className="mb-1.5 block">Calculated maturity</Label>
+                  <Input
+                    value={
+                      maturityPreview
+                        ? `${formatDate(maturityPreview)} (${formatLoanTenure(Number(tenure || 0), Number(tenureDays || 0))})`
+                        : "—"
+                    }
+                    readOnly
+                    className="bg-muted/40"
+                  />
                 </div>
                 <div>
                   <Label className="mb-1.5 block">Interest rate (%)</Label>
