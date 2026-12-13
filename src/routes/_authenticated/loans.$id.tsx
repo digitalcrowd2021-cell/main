@@ -853,39 +853,6 @@ function LoanDetail() {
             </CardContent>
           </Card>
 
-          <LoanInstallmentSchedule
-            applicationNumber={app.application_number}
-            productName={app.loan_products ? `${app.loan_products.code} — ${app.loan_products.name}` : "—"}
-            repaymentFrequency={app.repayment_frequency ?? "monthly"}
-            disbursementDate={app.disbursed_date || disbursements[0]?.txn_date || null}
-            appliedDate={app.applied_date}
-            tenureMonths={app.tenure_months}
-            tenureDays={app.tenure_days}
-            maturityDate={app.maturity_date}
-            schedule={schedule}
-            repayments={((data as { repayments?: unknown[] }).repayments ?? []) as any}
-            showPrincipal={showPrincipal}
-            setShowPrincipal={setShowPrincipal}
-            showInterest={showInterest}
-            setShowInterest={setShowInterest}
-            downloadingPdf={downloadingPdf}
-            onDownloadPdf={handleDownloadPdf}
-            onPrintSchedule={handlePrintSchedule}
-            canRecalculate={can("loans", "approve")}
-            recalculating={recalculating}
-            onRecalculate={async () => {
-              setRecalculating(true);
-              try {
-                const prev = await loanProfitApi.recalculatePreview(app.id);
-                setRecalcPreview(prev);
-                setRecalcOpen(true);
-              } catch (err) {
-                toast.error(err instanceof Error ? err.message : "Failed to recalculate interest preview");
-              } finally {
-                setRecalculating(false);
-              }
-            }}
-          />
         </div>
 
         <div className="space-y-6">
@@ -1114,6 +1081,42 @@ function LoanDetail() {
               ))}
             </CardContent>
           </Card>
+        </div>
+
+        <div className="lg:col-span-3">
+          <LoanInstallmentSchedule
+            applicationNumber={app.application_number}
+            productName={app.loan_products ? `${app.loan_products.code} — ${app.loan_products.name}` : "—"}
+            repaymentFrequency={app.repayment_frequency ?? "monthly"}
+            disbursementDate={app.disbursed_date || disbursements[0]?.txn_date || null}
+            appliedDate={app.applied_date}
+            tenureMonths={app.tenure_months}
+            tenureDays={app.tenure_days}
+            maturityDate={app.maturity_date}
+            schedule={schedule}
+            repayments={((data as { repayments?: unknown[] }).repayments ?? []) as any}
+            showPrincipal={showPrincipal}
+            setShowPrincipal={setShowPrincipal}
+            showInterest={showInterest}
+            setShowInterest={setShowInterest}
+            downloadingPdf={downloadingPdf}
+            onDownloadPdf={handleDownloadPdf}
+            onPrintSchedule={handlePrintSchedule}
+            canRecalculate={can("loans", "approve")}
+            recalculating={recalculating}
+            onRecalculate={async () => {
+              setRecalculating(true);
+              try {
+                const prev = await loanProfitApi.recalculatePreview(app.id);
+                setRecalcPreview(prev);
+                setRecalcOpen(true);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to recalculate interest preview");
+              } finally {
+                setRecalculating(false);
+              }
+            }}
+          />
         </div>
       </div>
 

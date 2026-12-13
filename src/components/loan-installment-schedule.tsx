@@ -312,21 +312,21 @@ export function LoanInstallmentSchedule({
           </p>
         ) : (
           <>
-            {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground">
+            {/* Desktop Table with internal vertical scroll, sticky header & sticky totals */}
+            <div className="hidden max-h-[480px] w-full overflow-x-auto overflow-y-auto [scrollbar-gutter:stable] [scrollbar-width:thin] print:max-h-none print:overflow-visible md:block">
+              <table className="w-full border-collapse text-sm">
+                <thead className="sticky top-0 z-20 bg-muted text-[11px] uppercase tracking-wider text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))]">
                   <tr>
-                    <th className="px-3 py-2.5 text-left">EMI No.</th>
-                    <th className="px-3 py-2.5 text-left">EMI Date</th>
-                    <th className="px-3 py-2.5 text-right">Opening Balance</th>
-                    {showPrincipal && <th className="px-3 py-2.5 text-right">Principal</th>}
-                    {showInterest && <th className="px-3 py-2.5 text-right">Interest</th>}
-                    <th className="px-3 py-2.5 text-right">EMI Amount</th>
-                    <th className="px-3 py-2.5 text-right">Paid Amount</th>
-                    <th className="px-3 py-2.5 text-right">Closing Balance</th>
-                    <th className="px-3 py-2.5 text-left">Status</th>
-                    <th className="px-3 py-2.5 text-right">Action</th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-left">EMI No.</th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-left">EMI Date</th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-right">Opening Balance</th>
+                    {showPrincipal && <th className="whitespace-nowrap px-3 py-2.5 text-right">Principal</th>}
+                    {showInterest && <th className="whitespace-nowrap px-3 py-2.5 text-right">Interest</th>}
+                    <th className="whitespace-nowrap px-3 py-2.5 text-right">EMI Amount</th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-right">Paid Amount</th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-right">Closing Balance</th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-left">Status</th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -335,27 +335,27 @@ export function LoanInstallmentSchedule({
                     return (
                       <Fragment key={s.id}>
                         <tr
-                          className="cursor-pointer border-t transition-colors hover:bg-muted/30"
+                          className="cursor-pointer border-t odd:bg-background even:bg-muted/20 transition-colors hover:bg-muted/40"
                           onClick={() => setExpandedId(isExpanded ? null : s.id)}
                         >
-                          <td className="px-3 py-2.5 font-semibold">#{s.installment_no}</td>
-                          <td className="px-3 py-2.5">{formatDate(s.due_date)}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(s.opening)}</td>
+                          <td className="whitespace-nowrap px-3 py-2 font-semibold">#{s.installment_no}</td>
+                          <td className="whitespace-nowrap px-3 py-2">{formatDate(s.due_date)}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(s.opening)}</td>
                           {showPrincipal && (
-                            <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(s.principal)}</td>
+                            <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(s.principal)}</td>
                           )}
                           {showInterest && (
-                            <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(s.interest)}</td>
+                            <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(s.interest)}</td>
                           )}
-                          <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{formatCurrency(s.total_due)}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700 dark:text-emerald-400">
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{formatCurrency(s.total_due)}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-emerald-700 dark:text-emerald-400">
                             {formatCurrency(s.paid_amount)}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(s.outstanding)}</td>
-                          <td className="px-3 py-2.5">
+                          <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(s.outstanding)}</td>
+                          <td className="whitespace-nowrap px-3 py-2">
                             <StatusBadge status={s.derivedStatus} />
                           </td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="whitespace-nowrap px-3 py-2 text-right">
                             <Button
                               type="button"
                               size="sm"
@@ -446,28 +446,28 @@ export function LoanInstallmentSchedule({
                     </tr>
                   )}
                 </tbody>
-                <tfoot className="border-t bg-muted/40 font-semibold">
+                <tfoot className="sticky bottom-0 z-20 border-t bg-muted font-semibold shadow-[0_-1px_0_0_hsl(var(--border))]">
                   <tr>
-                    <td className="px-3 py-2.5" colSpan={3}>
-                      Totals ({schedule.length} EMIs)
+                    <td className="whitespace-nowrap px-3 py-2.5" colSpan={3}>
+                      Totals ({schedule.length} EMIs{filtered.length !== schedule.length ? ` · ${filtered.length} shown` : ""})
                     </td>
                     {showPrincipal && (
-                      <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(totals.principal)}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatCurrency(totals.principal)}</td>
                     )}
                     {showInterest && (
-                      <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(totals.interest)}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatCurrency(totals.interest)}</td>
                     )}
-                    <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(totals.repayment)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(totals.paid)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(outstandingAmount)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatCurrency(totals.repayment)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatCurrency(totals.paid)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatCurrency(outstandingAmount)}</td>
                     <td colSpan={2} />
                   </tr>
                 </tfoot>
               </table>
             </div>
 
-            {/* Mobile Cards */}
-            <div className="divide-y md:hidden">
+            {/* Mobile Cards with internal vertical scroll */}
+            <div className="max-h-[480px] divide-y overflow-y-auto [scrollbar-width:thin] md:hidden">
               {filtered.map((s) => {
                 const isExpanded = expandedId === s.id;
                 return (
@@ -482,7 +482,7 @@ export function LoanInstallmentSchedule({
                           <span className="font-semibold">EMI #{s.installment_no}</span>
                           <StatusBadge status={s.derivedStatus} />
                         </div>
-                        <p className="mt-0.5 text-xs text-muted-foreground">Due {formatDate(s.due_date)}</p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">EMI Date: {formatDate(s.due_date)}</p>
                       </div>
                       <div className="flex items-center gap-2 text-right">
                         <div>
@@ -528,6 +528,19 @@ export function LoanInstallmentSchedule({
               {filtered.length === 0 && (
                 <p className="p-6 text-center text-sm text-muted-foreground">No installments match the selected filter.</p>
               )}
+            </div>
+            <div className="border-t bg-muted/60 px-3.5 py-2.5 text-xs md:hidden">
+              <div className="flex items-center justify-between font-semibold">
+                <span>
+                  Totals ({schedule.length} EMIs{filtered.length !== schedule.length ? ` · ${filtered.length} shown` : ""})
+                </span>
+                <span className="tabular-nums">{formatCurrency(totals.repayment)}</span>
+              </div>
+              <div className="mt-1 grid grid-cols-3 gap-2 text-[11px] text-muted-foreground tabular-nums">
+                <span>Prin: <strong className="text-foreground">{formatCurrency(totals.principal)}</strong></span>
+                <span>Int: <strong className="text-foreground">{formatCurrency(totals.interest)}</strong></span>
+                <span className="text-right">Paid: <strong className="text-emerald-700 dark:text-emerald-400">{formatCurrency(totals.paid)}</strong></span>
+              </div>
             </div>
           </>
         )}
