@@ -196,7 +196,7 @@ export function LoanInstallmentSchedule({
                 Disbursed: <strong className="text-foreground">{effectiveDisbDate ? formatDate(effectiveDisbDate) : "—"}</strong>
               </span>
               <span>
-                First EMI: <strong className="text-foreground">{firstEmiDate ? formatDate(firstEmiDate) : "—"}</strong>
+                First EMI Date: <strong className="text-foreground">{firstEmiDate ? formatDate(firstEmiDate) : "—"}</strong>
               </span>
               <span>
                 Maturity: <strong className="text-foreground">{effectiveMaturityDate ? formatDate(effectiveMaturityDate) : "—"}</strong>

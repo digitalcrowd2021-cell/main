@@ -629,7 +629,7 @@ function LoanDetail() {
               )}
               <Field label="Applied on" value={formatDate(app.applied_date)} />
               <Field
-                label="First due"
+                label="First EMI Date"
                 value={
                   schedule[0]?.due_date
                     ? formatDate(schedule[0].due_date)
@@ -1232,21 +1232,62 @@ function LoanDetail() {
           </DialogHeader>
           {recalcPreview && (
             <div className="space-y-4 text-sm">
-              <div className="grid grid-cols-2 gap-3 rounded-md border bg-muted/40 p-3 text-xs">
-                <div>
-                  <p className="text-muted-foreground">Current Scheduled Interest</p>
-                  <p className="font-semibold text-destructive">{formatCurrency(recalcPreview.original?.total_interest ?? 0)}</p>
-                  <p className="text-muted-foreground capitalize">{recalcPreview.original?.interest_method} · {recalcPreview.original?.installments} inst.</p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Corrected (Actual/365 Reducing)</p>
-                  <p className="font-semibold text-success">{formatCurrency(recalcPreview.corrected?.totalInterest ?? 0)}</p>
-                  <p className="text-muted-foreground">Reducing · {recalcPreview.corrected?.installmentCount} inst.</p>
-                </div>
+              <div className="overflow-hidden rounded-md border">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/60 text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2 text-left font-medium">Field</th>
+                      <th className="px-3 py-2 text-right font-medium">Existing</th>
+                      <th className="px-3 py-2 text-right font-medium">Proposed</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    <tr>
+                      <td className="px-3 py-1.5 text-muted-foreground">First EMI Date</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{recalcPreview.original?.first_emi_date ? formatDate(recalcPreview.original.first_emi_date) : "—"}</td>
+                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-success">{recalcPreview.corrected?.first_emi_date ? formatDate(recalcPreview.corrected.first_emi_date) : "—"}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-1.5 text-muted-foreground">Maturity Date</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{recalcPreview.original?.maturity_date ? formatDate(recalcPreview.original.maturity_date) : "—"}</td>
+                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-success">{recalcPreview.corrected?.maturity_date ? formatDate(recalcPreview.corrected.maturity_date) : "—"}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-1.5 text-muted-foreground">Installment Count</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{recalcPreview.original?.installments ?? 0}</td>
+                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{recalcPreview.corrected?.installmentCount ?? 0}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-1.5 text-muted-foreground">Total Principal</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(recalcPreview.original?.total_principal ?? 0)}</td>
+                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{formatCurrency(recalcPreview.corrected?.totalPrincipal ?? 0)}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-1.5 text-muted-foreground">Total Interest</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums text-destructive">{formatCurrency(recalcPreview.original?.total_interest ?? 0)}</td>
+                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-success">{formatCurrency(recalcPreview.corrected?.totalInterest ?? 0)}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-1.5 text-muted-foreground">Total Repayment</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(recalcPreview.original?.total_repayment ?? 0)}</td>
+                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{formatCurrency(recalcPreview.corrected?.totalRepayment ?? 0)}</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
+              {Array.isArray(recalcPreview.corrected?.warnings) && recalcPreview.corrected.warnings.length > 0 && (
+                <div className="rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-warning-foreground">
+                  {recalcPreview.corrected.warnings.map((w: string, i: number) => (
+                    <p key={i}>{w}</p>
+                  ))}
+                </div>
+              )}
               <div>
                 <p className="text-xs text-muted-foreground">
-                  Difference: <strong>{formatCurrency(recalcPreview.interest_difference ?? 0)}</strong>. Existing receipts and repayment transactions are preserved.
+                  Interest difference: <strong>{formatCurrency(recalcPreview.interest_difference ?? 0)}</strong>.
+                  {(recalcPreview.original?.paid_installments ?? 0) > 0
+                    ? ` ${recalcPreview.original.paid_installments} paid installment(s) and all posted receipts/GL entries will remain untouched.`
+                    : " Existing receipts, disbursements, and posted accounting entries remain untouched."}
                 </p>
               </div>
               <div>
@@ -1263,7 +1304,7 @@ function LoanDetail() {
                 setRecalcBusy(true);
                 try {
                   await loanProfitApi.applyRecalculation(app.id, recalcReason.trim());
-                  toast.success("Loan schedule recalculated (Actual/365 reducing) & audit logged");
+                  toast.success("Loan schedule corrected & audit logged");
                   setRecalcOpen(false);
                   await queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
                 } catch (err) {

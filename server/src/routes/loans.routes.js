@@ -426,16 +426,9 @@ router.post(
     const expectedMaturity = startAnchor
       ? computeMaturityDate(startAnchor, Number(app.tenure_months || 0), Number(app.tenure_days || 0))
       : null;
-    const storedFirstDue = toIsoDate(app.first_due_date);
-    const firstDueInconsistent =
-      !storedFirstDue ||
-      (startAnchor && storedFirstDue <= startAnchor) ||
-      (expectedMaturity && storedFirstDue > expectedMaturity);
-    const firstDueAnchor = !firstDueInconsistent
-      ? storedFirstDue
-      : startAnchor
-        ? (freq === 'daily' ? addDaysIso(startAnchor, 2) : freq === 'weekly' ? addDaysIso(startAnchor, 7) : addMonths(startAnchor, 1))
-        : null;
+    const canonicalFirstDue = startAnchor
+      ? (freq === 'daily' ? addDaysIso(startAnchor, 2) : freq === 'weekly' ? addDaysIso(startAnchor, 7) : addMonths(startAnchor, 1))
+      : null;
     const corrected = buildScheduleRows({
       principalAmount: principalBase,
       annualRate: Number(app.interest_rate),
@@ -446,19 +439,36 @@ router.post(
       tenureDays: Number(app.tenure_days || 0),
       frequency: freq,
       startDate: startAnchor,
-      firstDueDate: firstDueAnchor,
+      firstDueDate: canonicalFirstDue,
+      weekday: app.repayment_weekday ?? null,
+      dayOfMonth: app.repayment_day_of_month ?? null,
     });
+    const oldPrincipal = money(existingSched.reduce((s, r) => s + Number(r.principal ?? 0), 0));
     const oldInterest = money(existingSched.reduce((s, r) => s + Number(r.interest ?? 0), 0));
+    const oldTotalRepayment = money(existingSched.reduce((s, r) => s + Number(r.total_due ?? 0), 0));
+    const paidRows = existingSched.filter((r) => Number(r.paid_amount ?? 0) > 0);
+    const paidTotal = money(paidRows.reduce((s, r) => s + Number(r.paid_amount ?? 0), 0));
     res.json({
       application_id: app.id,
       application_number: app.application_number,
       original: {
         interest_method: app.interest_method,
+        interest_collection_policy: app.interest_collection_policy || 'periodic',
+        first_emi_date: existingSched[0]?.due_date ? toIsoDate(existingSched[0].due_date) : toIsoDate(app.first_due_date),
+        maturity_date: toIsoDate(app.maturity_date) || (existingSched.at(-1)?.due_date ? toIsoDate(existingSched.at(-1).due_date) : null),
         installments: existingSched.length,
+        total_principal: oldPrincipal,
         total_interest: oldInterest,
+        total_repayment: oldTotalRepayment,
+        paid_installments: paidRows.length,
+        paid_amount: paidTotal,
       },
-      corrected,
-      interest_difference: money(oldInterest - corrected.totalInterest),
+      corrected: {
+        ...corrected,
+        first_emi_date: corrected.firstEmiDate,
+        maturity_date: corrected.maturityDate,
+      },
+      interest_difference: money(corrected.totalInterest - oldInterest),
     });
   }),
 );
@@ -486,42 +496,125 @@ router.post(
           req.user.id,
         ],
       );
+      const startAnchor = toIsoDate(app.disbursed_date) || toIsoDate(app.applied_date);
+      const freq = app.repayment_frequency || 'monthly';
+      const canonicalFirstDue = startAnchor
+        ? (freq === 'daily' ? addDaysIso(startAnchor, 2) : freq === 'weekly' ? addDaysIso(startAnchor, 7) : addMonths(startAnchor, 1))
+        : null;
+      const expectedMaturity = startAnchor
+        ? computeMaturityDate(startAnchor, Number(app.tenure_months || 0), Number(app.tenure_days || 0))
+        : toIsoDate(app.maturity_date);
+      const method = app.interest_method || 'reducing';
+
       await tx.execute(
-        `UPDATE loan_applications SET interest_method = 'reducing', interest_period = 'annual', day_count_convention = 'actual_365' WHERE id = ?`,
+        `UPDATE loan_applications
+            SET interest_period = 'annual',
+                day_count_convention = ?,
+                first_due_date = COALESCE(?, first_due_date),
+                maturity_date = COALESCE(?, maturity_date)
+          WHERE id = ?`,
+        [app.day_count_convention || 'actual_365', canonicalFirstDue, expectedMaturity, app.id],
+      );
+
+      const paidRows = existing.filter((r) => Number(r.paid_amount ?? 0) > 0);
+      const paidTotalRow = await tx.queryOne(
+        `SELECT COALESCE(SUM(principal_component), 0) AS prin_paid FROM loan_repayments WHERE application_id = ? AND is_reversed = 0`,
         [app.id],
       );
-      const paidTotalRow = await tx.queryOne(`SELECT COALESCE(SUM(principal_component), 0) AS prin_paid FROM loan_repayments WHERE application_id = ? AND is_reversed = 0`, [app.id]);
       const principalBase = Number(app.disbursed_amount ?? 0) > 0 ? Number(app.disbursed_amount) : Number(app.approved_amount ?? app.requested_amount);
       const remainingPrin = money(Math.max(0, principalBase - Number(paidTotalRow?.prin_paid ?? 0)));
-      const corrected = buildScheduleRows({
-        principalAmount: remainingPrin,
+
+      if (paidRows.length === 0) {
+        const corrected = buildScheduleRows({
+          principalAmount: principalBase,
+          annualRate: Number(app.interest_rate),
+          interestMethod: method,
+          interestPeriod: 'annual',
+          dayCountConvention: app.day_count_convention || 'actual_365',
+          tenureMonths: Number(app.tenure_months || 0),
+          tenureDays: Number(app.tenure_days || 0),
+          frequency: freq,
+          startDate: startAnchor,
+          firstDueDate: canonicalFirstDue,
+          weekday: app.repayment_weekday ?? null,
+          dayOfMonth: app.repayment_day_of_month ?? null,
+        });
+        await tx.execute(`DELETE FROM loan_schedules WHERE application_id = ? AND paid_amount = 0`, [app.id]);
+        for (const r of corrected.rows) {
+          await tx.execute(
+            `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
+             VALUES (?,?,?,?,?,?,?,?,?,?)`,
+            [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
+          );
+        }
+        await writeAudit(tx, req.user, {
+          action: 'recalculate',
+          module: 'loans',
+          recordId: app.id,
+          description: `Applied ${method} schedule correction to ${app.application_number}: ${data.reason}`,
+          newValue: { remaining_principal: remainingPrin, new_total_interest: corrected.totalInterest, first_emi_date: canonicalFirstDue, maturity_date: expectedMaturity },
+          ip: clientIp(req),
+        });
+        return { ok: true, new_total_interest: corrected.totalInterest, installments: corrected.installmentCount };
+      }
+
+      // Historical protection: preserve paid rows untouched, only rebuild remaining unpaid future installments
+      const maxPaidNo = Math.max(...paidRows.map((r) => Number(r.installment_no)));
+      const lastPaidDate = toIsoDate(paidRows[paidRows.length - 1].due_date) || startAnchor;
+      const fullCorrected = buildScheduleRows({
+        principalAmount: principalBase,
         annualRate: Number(app.interest_rate),
-        interestMethod: app.interest_method || 'reducing',
+        interestMethod: method,
         interestPeriod: 'annual',
         dayCountConvention: app.day_count_convention || 'actual_365',
         tenureMonths: Number(app.tenure_months || 0),
         tenureDays: Number(app.tenure_days || 0),
-        frequency: app.repayment_frequency || 'monthly',
-        startDate: toIsoDate(app.disbursed_date) || toIsoDate(app.applied_date),
-        firstDueDate: toIsoDate(app.first_due_date),
+        frequency: freq,
+        startDate: startAnchor,
+        firstDueDate: canonicalFirstDue,
+        weekday: app.repayment_weekday ?? null,
+        dayOfMonth: app.repayment_day_of_month ?? null,
       });
+      const futureDates = fullCorrected.rows
+        .map((r) => r.due_date)
+        .filter((d) => d > lastPaidDate && (!expectedMaturity || d <= expectedMaturity));
       await tx.execute(`DELETE FROM loan_schedules WHERE application_id = ? AND paid_amount = 0`, [app.id]);
-      for (const r of corrected.rows) {
-        await tx.execute(
-          `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
-           VALUES (?,?,?,?,?,?,?,?,?,?)`,
-          [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
-        );
+      let newInterestSum = paidRows.reduce((s, r) => s + Number(r.interest ?? 0), 0);
+      if (futureDates.length > 0 && remainingPrin > 0) {
+        const remDays = Math.max(1, Math.round((new Date(`${expectedMaturity}T00:00:00Z`) - new Date(`${lastPaidDate}T00:00:00Z`)) / 86_400_000));
+        const remSched = buildScheduleRows({
+          principalAmount: remainingPrin,
+          annualRate: Number(app.interest_rate),
+          interestMethod: method,
+          interestPeriod: 'annual',
+          dayCountConvention: app.day_count_convention || 'actual_365',
+          tenureMonths: 0,
+          tenureDays: remDays,
+          frequency: freq,
+          startDate: lastPaidDate,
+          firstDueDate: futureDates[0],
+          weekday: app.repayment_weekday ?? null,
+          dayOfMonth: app.repayment_day_of_month ?? null,
+        });
+        for (let idx = 0; idx < remSched.rows.length; idx += 1) {
+          const r = remSched.rows[idx];
+          newInterestSum += r.interest;
+          await tx.execute(
+            `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
+             VALUES (?,?,?,?,?,?,?,?,?,?)`,
+            [newId(), app.id, maxPaidNo + idx + 1, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
+          );
+        }
       }
       await writeAudit(tx, req.user, {
         action: 'recalculate',
         module: 'loans',
         recordId: app.id,
-        description: `Applied Actual/365 reducing recalculation to ${app.application_number}: ${data.reason}`,
-        newValue: { remaining_principal: remainingPrin, new_total_interest: corrected.totalInterest },
+        description: `Applied controlled ${method} correction to ${app.application_number} (preserved ${paidRows.length} paid rows): ${data.reason}`,
+        newValue: { remaining_principal: remainingPrin, preserved_paid_installments: paidRows.length, new_total_interest: money(newInterestSum) },
         ip: clientIp(req),
       });
-      return { ok: true, new_total_interest: corrected.totalInterest, installments: corrected.installmentCount };
+      return { ok: true, new_total_interest: money(newInterestSum), installments: paidRows.length + futureDates.length };
     });
     res.json(result);
   }),

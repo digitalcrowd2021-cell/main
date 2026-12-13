@@ -261,7 +261,8 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
   const amount = money(payload.approved_amount ?? app.requested_amount);
   const frequency = payload.repayment_frequency || app.repayment_frequency || 'monthly';
   const interestPeriod = payload.interest_period || app.interest_period || 'annual';
-  const firstDue = payload.first_due_date || app.first_due_date || computeDueDate(today(), frequency, 1);
+  // Do not anchor first_due_date to approval date; leave null until actual disbursement unless explicitly specified.
+  const firstDue = orNull(payload.first_due_date) || orNull(app.first_due_date) || null;
 
   await tx.execute(
     `UPDATE loan_applications
@@ -792,18 +793,22 @@ export async function disburseLoan(tx, actor, payload, ip) {
 
     const disbAnchorDate = toIsoDate(app.disbursed_date) || toIsoDate(date) || today();
     const freq = app.repayment_frequency || 'monthly';
+    const maturityDate = computeMaturityDate(
+      disbAnchorDate,
+      Number(app.tenure_months || 0),
+      Number(app.tenure_days || 0),
+    );
     const defaultFirstDue =
       freq === 'daily'
         ? addDaysIso(disbAnchorDate, 2)
         : freq === 'weekly'
           ? addDaysIso(disbAnchorDate, 7)
           : addMonths(disbAnchorDate, 1);
-    const effectiveFirstDue = toIsoDate(app.first_due_date) || defaultFirstDue;
-    const maturityDate = computeMaturityDate(
-      disbAnchorDate,
-      Number(app.tenure_months || 0),
-      Number(app.tenure_days || 0),
-    );
+    const candidateFirstDue = toIsoDate(app.first_due_date);
+    const effectiveFirstDue =
+      candidateFirstDue && candidateFirstDue > disbAnchorDate && candidateFirstDue <= maturityDate
+        ? candidateFirstDue
+        : defaultFirstDue;
     await tx.execute(
       `UPDATE loan_applications
           SET status = ?,

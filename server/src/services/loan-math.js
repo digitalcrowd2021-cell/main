@@ -102,44 +102,83 @@ export function generateDueDates({
   }
   const endDate = computeMaturityDate(start, months, days);
   const safeFirstDue = toIsoDate(firstDueDate);
+  const warnings = [];
 
   if (frequency === 'daily') {
     const first = safeFirstDue || addDaysIso(start, 2);
-    const totalDays = Math.max(1, daysBetweenIso(start, endDate));
-    const dates = [];
-    for (let i = 0; i < totalDays; i += 1) {
-      dates.push(addDaysIso(first, i));
+    if (first <= start) {
+      throw new Error(`First EMI date (${first}) must be after disbursement date (${start}).`);
     }
-    return { startDate: start, endDate, dates };
+    if (first > endDate) {
+      throw new Error(`First EMI date (${first}) cannot be after maturity date (${endDate}).`);
+    }
+    const dates = [];
+    for (let i = 0; ; i += 1) {
+      const dt = addDaysIso(first, i);
+      if (dt > endDate) break;
+      dates.push(dt);
+    }
+    const tenureSpanDays = daysBetweenIso(start, endDate);
+    if (dates.length < tenureSpanDays) {
+      warnings.push(
+        `Daily EMI starts +2 days after disbursement (${first}); ${dates.length} installments fit on or before maturity (${endDate}) within the ${tenureSpanDays}-day tenure.`,
+      );
+    }
+    return { startDate: start, endDate, dates, warnings };
   }
 
   if (frequency === 'weekly') {
     const baseFirst = safeFirstDue || addDaysIso(start, 7);
     const first = alignWeekday(baseFirst, weekday);
-    const totalWeeks = Math.max(1, Math.round(daysBetweenIso(start, endDate) / 7));
-    const dates = [];
-    for (let i = 0; i < totalWeeks; i += 1) {
-      dates.push(addDaysIso(first, i * 7));
+    if (first <= start) {
+      throw new Error(`First EMI date (${first}) must be after disbursement date (${start}).`);
     }
-    return { startDate: start, endDate, dates };
+    if (first > endDate) {
+      throw new Error(`First EMI date (${first}) cannot be after maturity date (${endDate}).`);
+    }
+    const dates = [];
+    for (let i = 0; ; i += 1) {
+      const dt = addDaysIso(first, i * 7);
+      if (dt > endDate) break;
+      dates.push(dt);
+    }
+    return { startDate: start, endDate, dates, warnings };
   }
 
-  // monthly: first due date = 1 calendar month after disbursement
+  // monthly: first due date = 1 calendar month after disbursement (clamped for 29/30/31)
   const dates = [];
   if (months > 0) {
     const baseFirst = safeFirstDue || addMonths(start, 1);
     const first = alignDayOfMonth(baseFirst, dayOfMonth);
+    if (first <= start) {
+      throw new Error(`First EMI date (${first}) must be after disbursement date (${start}).`);
+    }
+    if (first > endDate) {
+      throw new Error(`First EMI date (${first}) cannot be after maturity date (${endDate}).`);
+    }
+    const useStartAnchor = !safeFirstDue && !dayOfMonth;
     for (let i = 0; i < months; i += 1) {
-      const dt = addMonths(first, i);
-      dates.push(dayOfMonth ? alignDayOfMonth(dt, dayOfMonth) : dt);
+      const dt = useStartAnchor ? addMonths(start, i + 1) : addMonths(first, i);
+      const aligned = dayOfMonth ? alignDayOfMonth(dt, dayOfMonth) : dt;
+      if (aligned > endDate) {
+        warnings.push(`Installment ${i + 1} (${aligned}) would exceed maturity (${endDate}) and was omitted.`);
+        break;
+      }
+      dates.push(aligned);
     }
   }
   if (days > 0) {
     const lastScheduled = dates[dates.length - 1];
     const finalDue = lastScheduled ? addDaysIso(lastScheduled, days) : endDate;
-    dates.push(finalDue);
+    const clampedFinal = finalDue > endDate ? endDate : finalDue;
+    if (clampedFinal > start && (!lastScheduled || clampedFinal > lastScheduled)) {
+      dates.push(clampedFinal);
+    }
   }
-  return { startDate: start, endDate, dates };
+  if (dates.length === 0) {
+    throw new Error(`No valid EMI dates fit between disbursement (${start}) and maturity (${endDate}).`);
+  }
+  return { startDate: start, endDate, dates, warnings };
 }
 
 /**
@@ -175,7 +214,7 @@ export function buildScheduleRows({
   const annualRateBps = BigInt(Math.round(effectiveAnnualRate * 100));
   const dayBasis = dayCountConvention === 'actual_360' ? 360n : 365n;
 
-  const { startDate: accrualStart, endDate: maturityDate, dates } = generateDueDates({
+  const { startDate: accrualStart, endDate: maturityDate, dates, warnings } = generateDueDates({
     startDate,
     firstDueDate,
     tenureMonths,
@@ -188,8 +227,8 @@ export function buildScheduleRows({
   const n = BigInt(dates.length);
   const basePrincipalPerInst = totalPrincipalP / n;
 
-  // For flat interest, compute total interest over the full term using actual days / dayBasis
-  const totalTermDays = BigInt(Math.max(1, daysBetweenIso(accrualStart, dates[dates.length - 1])));
+  // For flat interest, compute total interest over the configured tenure (disbursement -> maturity)
+  const totalTermDays = BigInt(Math.max(1, daysBetweenIso(accrualStart, maturityDate)));
   const totalFlatInterestP =
     interestMethod === 'flat'
       ? divRoundHalfUp(totalPrincipalP * annualRateBps * totalTermDays, 10000n * dayBasis)
@@ -241,6 +280,8 @@ export function buildScheduleRows({
     installmentCount: rows.length,
     effectiveAnnualRate,
     maturityDate,
+    firstEmiDate: rows[0]?.due_date ?? null,
+    warnings,
     totalPrincipal: fromPaise(sumPrincipalP),
     totalInterest: fromPaise(sumInterestP),
     totalRepayment: fromPaise(sumPrincipalP + sumInterestP),
