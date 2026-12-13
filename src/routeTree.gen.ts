@@ -17,6 +17,7 @@ import { Route as PrivacyPolicyRouteImport } from './routes/privacy-policy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
 import { Route as AuthenticatedBackupRouteImport } from './routes/_authenticated/backup'
+import { Route as AuthenticatedCaAuditRouteImport } from './routes/_authenticated/ca-audit'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedExpensesRouteImport } from './routes/_authenticated/expenses'
 import { Route as AuthenticatedFormsRouteImport } from './routes/_authenticated/forms'
@@ -101,6 +102,11 @@ const AuthenticatedAuditRoute = AuthenticatedAuditRouteImport.update({
 const AuthenticatedBackupRoute = AuthenticatedBackupRouteImport.update({
   id: '/backup',
   path: '/backup',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedCaAuditRoute = AuthenticatedCaAuditRouteImport.update({
+  id: '/ca-audit',
+  path: '/ca-audit',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
@@ -363,6 +369,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
+  '/ca-audit': typeof AuthenticatedCaAuditRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/expenses': typeof AuthenticatedExpensesRoute
   '/forms': typeof AuthenticatedFormsRoute
@@ -418,6 +425,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
+  '/ca-audit': typeof AuthenticatedCaAuditRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/expenses': typeof AuthenticatedExpensesRoute
   '/forms': typeof AuthenticatedFormsRoute
@@ -475,6 +483,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/audit': typeof AuthenticatedAuditRoute
   '/_authenticated/backup': typeof AuthenticatedBackupRoute
+  '/_authenticated/ca-audit': typeof AuthenticatedCaAuditRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/expenses': typeof AuthenticatedExpensesRoute
   '/_authenticated/forms': typeof AuthenticatedFormsRoute
@@ -532,6 +541,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/audit'
     | '/backup'
+    | '/ca-audit'
     | '/dashboard'
     | '/expenses'
     | '/forms'
@@ -587,6 +597,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/audit'
     | '/backup'
+    | '/ca-audit'
     | '/dashboard'
     | '/expenses'
     | '/forms'
@@ -643,6 +654,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/_authenticated/audit'
     | '/_authenticated/backup'
+    | '/_authenticated/ca-audit'
     | '/_authenticated/dashboard'
     | '/_authenticated/expenses'
     | '/_authenticated/forms'
@@ -759,6 +771,13 @@ declare module '@tanstack/react-router' {
       path: '/backup'
       fullPath: '/backup'
       preLoaderRoute: typeof AuthenticatedBackupRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/ca-audit': {
+      id: '/_authenticated/ca-audit'
+      path: '/ca-audit'
+      fullPath: '/ca-audit'
+      preLoaderRoute: typeof AuthenticatedCaAuditRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/dashboard': {
@@ -1089,6 +1108,7 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAuditRoute: typeof AuthenticatedAuditRoute
   AuthenticatedBackupRoute: typeof AuthenticatedBackupRoute
+  AuthenticatedCaAuditRoute: typeof AuthenticatedCaAuditRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedExpensesRoute: typeof AuthenticatedExpensesRoute
   AuthenticatedFormsRoute: typeof AuthenticatedFormsRoute
@@ -1128,6 +1148,7 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAuditRoute: AuthenticatedAuditRoute,
   AuthenticatedBackupRoute: AuthenticatedBackupRoute,
+  AuthenticatedCaAuditRoute: AuthenticatedCaAuditRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedExpensesRoute: AuthenticatedExpensesRoute,
   AuthenticatedFormsRoute: AuthenticatedFormsRoute,
