@@ -540,7 +540,7 @@ function MemberLogin() {
 
             <footer className="flex items-center justify-between gap-2 border-t border-[#D5DCE8] pt-4 text-[#434655]">
               <span className="text-[12px] leading-[16px]">Protected by 256-bit SSL encryption</span>
-              <span className="font-mono text-[13px] font-medium text-[#737686]">UCS-PORTAL</span>
+              <span className="font-mono text-[13px] font-medium text-[#737686]"></span>
             </footer>
           </article>
         </main>
