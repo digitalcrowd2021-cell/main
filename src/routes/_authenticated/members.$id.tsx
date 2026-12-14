@@ -16,6 +16,7 @@ import {
   downloadMembershipApplicationPdf,
   printMembershipApplicationPdf,
 } from "@/components/membership-application-dialog";
+import { MemberIdCardPanel } from "@/components/id-card/member-id-card-panel";
 import {
   getMember,
   updateMember,
@@ -519,6 +520,7 @@ function MemberDetail() {
 
 
         <TabsContent value="edit" className="mt-4 space-y-6">
+          <MemberIdCardPanel memberId={id} canEdit={can("members", "edit")} />
           <MemberIdentityMediaPanels key={id}
             memberId={id}
             memberName={member.full_name}

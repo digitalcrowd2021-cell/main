@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -12,7 +13,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Users, UserPlus, ShieldCheck, ShieldAlert, ArrowRight } from "lucide-react";
+import { Users, UserPlus, ShieldCheck, ShieldAlert, ArrowRight, QrCode } from "lucide-react";
+import { QrScannerDialog } from "@/components/id-card/qr-scanner-dialog";
 import { getDashboardData } from "@/lib/dashboard.functions";
 import { api } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
@@ -41,6 +43,7 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
 
 function Dashboard() {
   const { session } = useSession();
+  const [scannerOpen, setScannerOpen] = useState(false);
   const fetchData = useServerFn(getDashboardData);
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["dashboard"],
@@ -65,9 +68,14 @@ function Dashboard() {
         title={`Welcome back, ${session?.profile?.full_name?.split(" ")[0] ?? "there"}`}
         description={session?.society?.name ?? "Set up your society profile to get started"}
         actions={
-          <Button asChild>
-            <Link to="/members/new">Register member</Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => setScannerOpen(true)}>
+              <QrCode className="mr-1.5 size-4" /> Scan Member QR
+            </Button>
+            <Button asChild>
+              <Link to="/members/new">Register member</Link>
+            </Button>
+          </div>
         }
       />
 
@@ -275,6 +283,7 @@ function Dashboard() {
           </CardContent>
         </Card>
       </div>
+      <QrScannerDialog open={scannerOpen} onOpenChange={setScannerOpen} />
     </>
   );
 }

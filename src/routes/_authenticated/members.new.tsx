@@ -2,9 +2,10 @@ import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Banknote, Receipt, ArrowRight } from "lucide-react";
+import { CheckCircle2, Banknote, Receipt, ArrowRight, IdCard, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { createMember } from "@/lib/members.functions";
+import { staffIdCardApi } from "@/lib/id-cards.functions";
 import {
   collectMembershipFee,
   getMembershipFeeReceipt,
@@ -44,6 +45,8 @@ type RegisteredMemberState = {
   full_name: string;
   idempotencyKey: string;
   fee: MembershipFeeRecord | null;
+  idCardGenerated: boolean;
+  idCardError: string | null;
 };
 
 function NewMember() {
@@ -53,6 +56,7 @@ function NewMember() {
   const submit = useServerFn(createMember);
   const [busy, setBusy] = useState(false);
   const [collecting, setCollecting] = useState(false);
+  const [retryingIdCard, setRetryingIdCard] = useState(false);
   const [registered, setRegistered] = useState<RegisteredMemberState | null>(null);
   const [feeMeta, setFeeMeta] = useState<MembershipFeeFormMeta>({
     paymentMode: "cash",
@@ -138,6 +142,49 @@ function NewMember() {
             </div>
           </CardHeader>
           <CardContent className="space-y-5">
+            {registered.idCardGenerated ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                <span className="flex items-center gap-2 font-medium">
+                  <IdCard className="size-4 text-emerald-700" />
+                  Membership ID Card &amp; QR Code generated automatically and available in Staff &amp; Member Portals.
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                <span>
+                  Member saved, but automatic ID card generation failed:{" "}
+                  <strong>{registered.idCardError || "Unknown error"}</strong>
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={retryingIdCard}
+                  onClick={async () => {
+                    setRetryingIdCard(true);
+                    try {
+                      await staffIdCardApi.generate(registered.id);
+                      setRegistered((prev) =>
+                        prev ? { ...prev, idCardGenerated: true, idCardError: null } : prev,
+                      );
+                      toast.success("Membership ID Card generated!");
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Retry failed");
+                    } finally {
+                      setRetryingIdCard(false);
+                    }
+                  }}
+                >
+                  {retryingIdCard ? (
+                    <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="mr-1.5 size-3.5" />
+                  )}
+                  Retry ID Card
+                </Button>
+              </div>
+            )}
+
             {registered.fee?.payment_status === "paid" ? (
               <>
                 <div className="grid gap-3 rounded-md border bg-muted/30 p-4 text-sm sm:grid-cols-2">
@@ -264,12 +311,20 @@ function NewMember() {
               const res = await submit({ data: values });
               await queryClient.invalidateQueries({ queryKey: ["members"] });
               if (meta) setFeeMeta(meta);
-              toast.success(`Member ${res.member_number} registered (Membership fee pending)`);
+              const cardGenerated = Boolean((res as { id_card_generated?: boolean }).id_card_generated);
+              const cardError = (res as { id_card_error?: string | null }).id_card_error ?? null;
+              if (cardGenerated) {
+                toast.success(`Member ${res.member_number} registered & Membership ID Card generated!`);
+              } else {
+                toast.warning(`Member ${res.member_number} registered, but ID Card generation needs retry.`);
+              }
               setRegistered({
                 id: res.id,
                 member_number: res.member_number,
                 full_name: values.full_name,
                 idempotencyKey: `mf_${res.id}_${Date.now()}`,
+                idCardGenerated: cardGenerated,
+                idCardError: cardError,
                 fee: {
                   id: "",
                   society_id: "",

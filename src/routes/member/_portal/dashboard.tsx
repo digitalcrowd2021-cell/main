@@ -13,6 +13,7 @@ import {
   EyeOff,
   Landmark,
   ReceiptText,
+  IdCard,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -171,11 +172,19 @@ function MemberDashboard() {
               </button>
             </div>
 
-            <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-xs text-[#B5C4FF] lg:text-[14px]">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3 text-xs text-[#B5C4FF] lg:text-[14px]">
               <span>Member ID: {member?.member_number ?? "—"}</span>
-              {primarySavings?.interest_rate ? (
-                <span className="font-semibold text-white tabular-nums">{primarySavings.interest_rate}% p.a.</span>
-              ) : null}
+              <div className="flex items-center gap-3">
+                {primarySavings?.interest_rate ? (
+                  <span className="font-semibold text-white tabular-nums">{primarySavings.interest_rate}% p.a.</span>
+                ) : null}
+                <Link
+                  to="/member/id-card"
+                  className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/25"
+                >
+                  <IdCard className="size-3.5" /> My ID Card
+                </Link>
+              </div>
             </div>
           </div>
         </FadeIn>

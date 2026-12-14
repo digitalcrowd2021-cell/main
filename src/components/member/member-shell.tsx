@@ -16,6 +16,7 @@ import {
   Bell,
   LayoutGrid,
   BadgeCheck,
+  IdCard,
 } from "lucide-react";
 import { FullPageLoader, PullToRefresh } from "@/components/ui/loading";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -42,6 +43,7 @@ const NAV = [
   { to: "/member/rd", label: "RD Account", shortLabel: "RD", icon: Repeat },
   { to: "/member/loan", label: "Loan", shortLabel: "Loan", icon: Banknote },
   { to: "/member/payment-history", label: "Payments", shortLabel: "Payments", icon: ReceiptText },
+  { to: "/member/id-card", label: "My ID Card", shortLabel: "ID Card", icon: IdCard },
   { to: "/member/profile", label: "My Profile", shortLabel: "Profile", icon: UserRound },
   { to: "/member/settings", label: "Settings", shortLabel: "Settings", icon: Settings },
 ] as const;
@@ -53,7 +55,7 @@ const BOTTOM_TABS = [
   { to: "/member/fund-transfer", label: "Transfer", icon: ArrowLeftRight },
 ] as const;
 
-const MORE_PATHS = ["/member/payment-history", "/member/fd", "/member/rd", "/member/profile", "/member/settings"];
+const MORE_PATHS = ["/member/payment-history", "/member/id-card", "/member/fd", "/member/rd", "/member/profile", "/member/settings"];
 
 function getGreeting(): string {
   const hour = new Date().getHours();

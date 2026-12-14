@@ -3,6 +3,10 @@ import { query, queryOne } from '../db.js';
 import { wrap } from '../lib/http.js';
 import { requireMemberAuth } from '../lib/member-auth.js';
 import { readMemberPhoto } from '../lib/member-photos.js';
+import { buildIdCardPayload, resolvePublicOrigin } from '../services/id-cards.js';
+import { generateIdCardPdfBuffer } from '../lib/id-card-pdf.js';
+import { notFound } from '../lib/http.js';
+import { clientIp, newId } from '../lib/util.js';
 
 /**
  * Everything a signed-in member may see about THEMSELVES.
@@ -264,6 +268,50 @@ router.get(
       page,
       pageSize,
     });
+  }),
+);
+
+router.get(
+  '/id-card',
+  wrap(async (req, res) => {
+    const payload = await buildIdCardPayload(req.member.id, { origin: resolvePublicOrigin(req) });
+    res.json(payload);
+  }),
+);
+
+router.get(
+  '/id-card/pdf',
+  wrap(async (req, res) => {
+    const payload = await buildIdCardPayload(req.member.id, { origin: resolvePublicOrigin(req) });
+    if (!payload.generated) {
+      throw notFound('Your Membership ID Card has not been generated yet. Please contact the society office.');
+    }
+    const pdfBytes = await generateIdCardPdfBuffer(payload);
+    const mode = req.query.mode === 'preview' || req.query.mode === 'print' ? req.query.mode : 'download';
+
+    await query(
+      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, description, ip_address)
+       VALUES (?, ?, ?, ?, 'members', ?, ?, ?)`,
+      [
+        newId(),
+        req.member.id,
+        req.member.full_name || req.member.member_number,
+        `member_id_card_${mode}`,
+        req.member.id,
+        `Member ${req.member.member_number} accessed ID Card PDF (${mode})`,
+        clientIp(req),
+      ],
+    ).catch(() => {});
+
+    const safeMemberNo = String(payload.member.member_number || 'MEMBER').replace(/[^a-zA-Z0-9._-]+/g, '-');
+    const filename = `Unity_ID_Card_${safeMemberNo}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader(
+      'Content-Disposition',
+      mode === 'download' ? `attachment; filename="${filename}"` : `inline; filename="${filename}"`,
+    );
+    res.send(pdfBytes);
   }),
 );
 

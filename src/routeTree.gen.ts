@@ -59,12 +59,14 @@ import { Route as AuthenticatedSharesCertificatesRouteImport } from './routes/_a
 import { Route as MemberPortalDashboardRouteImport } from './routes/member/_portal/dashboard'
 import { Route as MemberPortalFdRouteImport } from './routes/member/_portal/fd'
 import { Route as MemberPortalFundTransferRouteImport } from './routes/member/_portal/fund-transfer'
+import { Route as MemberPortalIdCardRouteImport } from './routes/member/_portal/id-card'
 import { Route as MemberPortalLoanRouteImport } from './routes/member/_portal/loan'
 import { Route as MemberPortalPaymentHistoryRouteImport } from './routes/member/_portal/payment-history'
 import { Route as MemberPortalProfileRouteImport } from './routes/member/_portal/profile'
 import { Route as MemberPortalRdRouteImport } from './routes/member/_portal/rd'
 import { Route as MemberPortalSavingsRouteImport } from './routes/member/_portal/savings'
 import { Route as MemberPortalSettingsRouteImport } from './routes/member/_portal/settings'
+import { Route as VerifyMemberTokenRouteImport } from './routes/verify/member.$token'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -336,6 +338,11 @@ const MemberPortalFundTransferRoute =
     path: '/fund-transfer',
     getParentRoute: () => MemberPortalRoute,
   } as any)
+const MemberPortalIdCardRoute = MemberPortalIdCardRouteImport.update({
+  id: '/id-card',
+  path: '/id-card',
+  getParentRoute: () => MemberPortalRoute,
+} as any)
 const MemberPortalLoanRoute = MemberPortalLoanRouteImport.update({
   id: '/loan',
   path: '/loan',
@@ -366,6 +373,11 @@ const MemberPortalSettingsRoute = MemberPortalSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => MemberPortalRoute,
+} as any)
+const VerifyMemberTokenRoute = VerifyMemberTokenRouteImport.update({
+  id: '/verify/member/$token',
+  path: '/verify/member/$token',
+  getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -411,12 +423,14 @@ export interface FileRoutesByFullPath {
   '/member/dashboard': typeof MemberPortalDashboardRoute
   '/member/fd': typeof MemberPortalFdRoute
   '/member/fund-transfer': typeof MemberPortalFundTransferRoute
+  '/member/id-card': typeof MemberPortalIdCardRoute
   '/member/loan': typeof MemberPortalLoanRoute
   '/member/payment-history': typeof MemberPortalPaymentHistoryRoute
   '/member/profile': typeof MemberPortalProfileRoute
   '/member/rd': typeof MemberPortalRdRoute
   '/member/savings': typeof MemberPortalSavingsRoute
   '/member/settings': typeof MemberPortalSettingsRoute
+  '/verify/member/$token': typeof VerifyMemberTokenRoute
   '/accounting/': typeof AuthenticatedAccountingIndexRoute
   '/collections/': typeof AuthenticatedCollectionsIndexRoute
   '/deposits/': typeof AuthenticatedDepositsIndexRoute
@@ -468,12 +482,14 @@ export interface FileRoutesByTo {
   '/member/dashboard': typeof MemberPortalDashboardRoute
   '/member/fd': typeof MemberPortalFdRoute
   '/member/fund-transfer': typeof MemberPortalFundTransferRoute
+  '/member/id-card': typeof MemberPortalIdCardRoute
   '/member/loan': typeof MemberPortalLoanRoute
   '/member/payment-history': typeof MemberPortalPaymentHistoryRoute
   '/member/profile': typeof MemberPortalProfileRoute
   '/member/rd': typeof MemberPortalRdRoute
   '/member/savings': typeof MemberPortalSavingsRoute
   '/member/settings': typeof MemberPortalSettingsRoute
+  '/verify/member/$token': typeof VerifyMemberTokenRoute
   '/accounting': typeof AuthenticatedAccountingIndexRoute
   '/collections': typeof AuthenticatedCollectionsIndexRoute
   '/deposits': typeof AuthenticatedDepositsIndexRoute
@@ -527,12 +543,14 @@ export interface FileRoutesById {
   '/member/_portal/dashboard': typeof MemberPortalDashboardRoute
   '/member/_portal/fd': typeof MemberPortalFdRoute
   '/member/_portal/fund-transfer': typeof MemberPortalFundTransferRoute
+  '/member/_portal/id-card': typeof MemberPortalIdCardRoute
   '/member/_portal/loan': typeof MemberPortalLoanRoute
   '/member/_portal/payment-history': typeof MemberPortalPaymentHistoryRoute
   '/member/_portal/profile': typeof MemberPortalProfileRoute
   '/member/_portal/rd': typeof MemberPortalRdRoute
   '/member/_portal/savings': typeof MemberPortalSavingsRoute
   '/member/_portal/settings': typeof MemberPortalSettingsRoute
+  '/verify/member/$token': typeof VerifyMemberTokenRoute
   '/_authenticated/accounting/': typeof AuthenticatedAccountingIndexRoute
   '/_authenticated/collections/': typeof AuthenticatedCollectionsIndexRoute
   '/_authenticated/deposits/': typeof AuthenticatedDepositsIndexRoute
@@ -586,12 +604,14 @@ export interface FileRouteTypes {
     | '/member/dashboard'
     | '/member/fd'
     | '/member/fund-transfer'
+    | '/member/id-card'
     | '/member/loan'
     | '/member/payment-history'
     | '/member/profile'
     | '/member/rd'
     | '/member/savings'
     | '/member/settings'
+    | '/verify/member/$token'
     | '/accounting/'
     | '/collections/'
     | '/deposits/'
@@ -643,12 +663,14 @@ export interface FileRouteTypes {
     | '/member/dashboard'
     | '/member/fd'
     | '/member/fund-transfer'
+    | '/member/id-card'
     | '/member/loan'
     | '/member/payment-history'
     | '/member/profile'
     | '/member/rd'
     | '/member/savings'
     | '/member/settings'
+    | '/verify/member/$token'
     | '/accounting'
     | '/collections'
     | '/deposits'
@@ -701,12 +723,14 @@ export interface FileRouteTypes {
     | '/member/_portal/dashboard'
     | '/member/_portal/fd'
     | '/member/_portal/fund-transfer'
+    | '/member/_portal/id-card'
     | '/member/_portal/loan'
     | '/member/_portal/payment-history'
     | '/member/_portal/profile'
     | '/member/_portal/rd'
     | '/member/_portal/savings'
     | '/member/_portal/settings'
+    | '/verify/member/$token'
     | '/_authenticated/accounting/'
     | '/_authenticated/collections/'
     | '/_authenticated/deposits/'
@@ -726,6 +750,7 @@ export interface RootRouteChildren {
   MemberPortalRoute: typeof MemberPortalRouteWithChildren
   MemberForgotPasswordRoute: typeof MemberForgotPasswordRoute
   MemberLoginRoute: typeof MemberLoginRoute
+  VerifyMemberTokenRoute: typeof VerifyMemberTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1080,6 +1105,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MemberPortalFundTransferRouteImport
       parentRoute: typeof MemberPortalRoute
     }
+    '/member/_portal/id-card': {
+      id: '/member/_portal/id-card'
+      path: '/id-card'
+      fullPath: '/member/id-card'
+      preLoaderRoute: typeof MemberPortalIdCardRouteImport
+      parentRoute: typeof MemberPortalRoute
+    }
     '/member/_portal/loan': {
       id: '/member/_portal/loan'
       path: '/loan'
@@ -1121,6 +1153,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/member/settings'
       preLoaderRoute: typeof MemberPortalSettingsRouteImport
       parentRoute: typeof MemberPortalRoute
+    }
+    '/verify/member/$token': {
+      id: '/verify/member/$token'
+      path: '/verify/member/$token'
+      fullPath: '/verify/member/$token'
+      preLoaderRoute: typeof VerifyMemberTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -1216,6 +1255,7 @@ interface MemberPortalRouteChildren {
   MemberPortalDashboardRoute: typeof MemberPortalDashboardRoute
   MemberPortalFdRoute: typeof MemberPortalFdRoute
   MemberPortalFundTransferRoute: typeof MemberPortalFundTransferRoute
+  MemberPortalIdCardRoute: typeof MemberPortalIdCardRoute
   MemberPortalLoanRoute: typeof MemberPortalLoanRoute
   MemberPortalPaymentHistoryRoute: typeof MemberPortalPaymentHistoryRoute
   MemberPortalProfileRoute: typeof MemberPortalProfileRoute
@@ -1228,6 +1268,7 @@ const MemberPortalRouteChildren: MemberPortalRouteChildren = {
   MemberPortalDashboardRoute: MemberPortalDashboardRoute,
   MemberPortalFdRoute: MemberPortalFdRoute,
   MemberPortalFundTransferRoute: MemberPortalFundTransferRoute,
+  MemberPortalIdCardRoute: MemberPortalIdCardRoute,
   MemberPortalLoanRoute: MemberPortalLoanRoute,
   MemberPortalPaymentHistoryRoute: MemberPortalPaymentHistoryRoute,
   MemberPortalProfileRoute: MemberPortalProfileRoute,
@@ -1250,6 +1291,7 @@ const rootRouteChildren: RootRouteChildren = {
   MemberPortalRoute: MemberPortalRouteWithChildren,
   MemberForgotPasswordRoute: MemberForgotPasswordRoute,
   MemberLoginRoute: MemberLoginRoute,
+  VerifyMemberTokenRoute: VerifyMemberTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

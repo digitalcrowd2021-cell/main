@@ -34,6 +34,7 @@ import notificationsRoutes from './routes/notifications.routes.js';
 import complianceRoutes, { memberConsentRouter } from './routes/compliance.routes.js';
 import caAuditRoutes from './routes/ca-audit.routes.js';
 import savingsReportsRoutes from './routes/savings-reports.routes.js';
+import verifyRoutes from './routes/verify.routes.js';
 // import maintenanceRoutes from './routes/maintenance.routes.js';
 import { migrateExpenses } from './services/migrate-expenses.js';
 // import { migrateMaintenance } from './services/migrate-maintenance.js';
@@ -43,6 +44,7 @@ import { migrateFundTransfers } from './services/migrate-fund-transfers.js';
 import { migrateProductionModules } from './services/migrate-production-modules.js';
 import { migrateCaUpgrade } from './services/migrate-ca-upgrade.js';
 import { migrateSavingsVerification } from './services/migrate-savings-verification.js';
+import { migrateIdCards } from './services/migrate-id-cards.js';
 import { startNotificationWorker } from './services/notifications.js';
 import { initializeBackupScheduler } from './services/backup.service.js';
 
@@ -93,6 +95,9 @@ app.use('/api/member', memberPortalRoutes);
 app.use('/api/member', memberConsentRouter);
 app.use('/api/member', memberTransferRoutes);
 
+// Public + optional-auth QR member verification (rate-limited inside router).
+app.use('/api/verify', verifyRoutes);
+
 // Server maintenance status (public) and configuration (admin)
 // app.use('/api/maintenance', maintenanceRoutes);
 
@@ -139,6 +144,7 @@ async function start() {
     try { await migrateProductionModules(); } catch (e) { console.error('[migrate] production modules error:', e.message); }
     try { await migrateCaUpgrade(); } catch (e) { console.error('[migrate] ca upgrade error:', e.message); }
     try { await migrateSavingsVerification(); } catch (e) { console.error('[migrate] savings verification error:', e.message); }
+    try { await migrateIdCards(); } catch (e) { console.error('[migrate] id cards error:', e.message); }
     try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {

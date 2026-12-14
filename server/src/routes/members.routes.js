@@ -9,6 +9,14 @@ import { resolveSociety } from '../lib/society-scope.js';
 import { readMemberPhoto, readMemberSignature } from '../lib/member-photos.js';
 import { writeAudit } from '../services/core.js';
 import { generateMembershipApplicationPdf, getMemberApplicationData } from '../services/membership-application-pdf.js';
+import {
+  buildIdCardPayload,
+  ensureMemberIdCard,
+  regenerateMemberIdCard,
+  resolvePublicOrigin,
+  revokeMemberQrToken,
+} from '../services/id-cards.js';
+import { generateIdCardPdfBuffer } from '../lib/id-card-pdf.js';
 
 const router = Router();
 router.use(resolveSociety);
@@ -209,7 +217,23 @@ router.post(
     if (data.society_id && data.society_id !== req.user.society_id) throw forbidden('Invalid society');
     data.society_id = req.user.society_id;
     const result = await transaction((tx) => createMemberSvc(tx, req.user, data, clientIp(req)));
-    res.json(result);
+
+    let idCard = null;
+    let idCardError = null;
+    try {
+      await transaction((tx) => ensureMemberIdCard(tx, req.user, result.id, { ip: clientIp(req) }));
+      idCard = await buildIdCardPayload(result.id, { origin: resolvePublicOrigin(req) });
+    } catch (err) {
+      idCardError = err instanceof Error ? err.message : 'Could not automatically generate ID card';
+      console.error('[id-card] auto-generation failed for member', result.id, idCardError);
+    }
+
+    res.json({
+      ...result,
+      id_card_generated: Boolean(idCard?.generated),
+      id_card: idCard?.card ?? null,
+      id_card_error: idCardError,
+    });
   }),
 );
 
@@ -595,6 +619,110 @@ router.get(
 
     const safeMemberNo = String(metadata.member.member_number || 'MEMBER').replace(/[^a-zA-Z0-9._-]+/g, '-');
     const filename = `Membership_Application_${safeMemberNo}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader(
+      'Content-Disposition',
+      mode === 'download' ? `attachment; filename="${filename}"` : `inline; filename="${filename}"`,
+    );
+    res.send(pdfBytes);
+  }),
+);
+
+/* --------------------------------------------------- membership ID cards */
+
+router.get(
+  '/:id/id-card',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    await scopedMember(req, id);
+    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    res.json(payload);
+  }),
+);
+
+router.post(
+  '/:id/id-card/generate',
+  requirePermission('members', 'edit'),
+  wrap(async (req, res) => {
+    const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    await scopedMember(req, id);
+    await transaction((tx) => ensureMemberIdCard(tx, req.user, id, { ip: clientIp(req) }));
+    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    res.json(payload);
+  }),
+);
+
+router.post(
+  '/:id/id-card/regenerate',
+  requirePermission('members', 'edit'),
+  wrap(async (req, res) => {
+    const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    await scopedMember(req, id);
+    const { rotate_qr, reason } = parse(
+      z.object({
+        rotate_qr: z.boolean().optional().default(false),
+        reason: z.string().trim().max(300).optional(),
+      }),
+      req.body ?? {},
+    );
+    await transaction((tx) =>
+      regenerateMemberIdCard(tx, req.user, id, {
+        rotateQr: rotate_qr,
+        reason: reason || '',
+        ip: clientIp(req),
+      }),
+    );
+    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    res.json(payload);
+  }),
+);
+
+router.post(
+  '/:id/id-card/revoke-qr',
+  requirePermission('members', 'edit'),
+  wrap(async (req, res) => {
+    const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    await scopedMember(req, id);
+    const { reason } = parse(
+      z.object({ reason: z.string().trim().min(3, 'Please provide a reason for revoking the QR code').max(300) }),
+      req.body ?? {},
+    );
+    await transaction((tx) => revokeMemberQrToken(tx, req.user, id, reason, clientIp(req)));
+    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    res.json(payload);
+  }),
+);
+
+router.get(
+  '/:id/id-card/pdf',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    await scopedMember(req, id);
+    const { mode } = parse(
+      z.object({ mode: z.enum(['preview', 'download', 'print']).default('download') }),
+      req.query ?? {},
+    );
+    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    if (!payload.generated) {
+      throw notFound('Membership ID Card has not been generated for this member yet');
+    }
+    const pdfBytes = await generateIdCardPdfBuffer(payload);
+
+    await transaction((tx) =>
+      writeAudit(tx, req.user, {
+        action: `id_card_${mode}`,
+        module: 'members',
+        recordId: id,
+        description: `Membership ID Card (${mode}) for ${payload.member.member_number}`,
+        ip: clientIp(req),
+      }),
+    );
+
+    const safeMemberNo = String(payload.member.member_number || 'MEMBER').replace(/[^a-zA-Z0-9._-]+/g, '-');
+    const filename = `Unity_ID_Card_${safeMemberNo}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader(

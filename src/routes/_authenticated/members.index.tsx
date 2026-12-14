@@ -2,8 +2,9 @@ import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Eye, FileText, MoreHorizontal, Printer, Plus } from "lucide-react";
+import { Download, Eye, FileText, MoreHorizontal, Printer, Plus, QrCode } from "lucide-react";
 import { toast } from "sonner";
+import { QrScannerDialog } from "@/components/id-card/qr-scanner-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,6 +77,7 @@ function MembersPage() {
   const { session, can } = useSession();
   const navigate = useNavigate();
   const [previewMember, setPreviewMember] = useState<{ id: string; number: string; name: string } | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [kyc, setKyc] = useState("all");
@@ -134,6 +136,9 @@ function MembersPage() {
               }
             >
               <Printer className="mr-1.5 size-4" /> Print / PDF
+            </Button>
+            <Button variant="outline" onClick={() => setScannerOpen(true)}>
+              <QrCode className="mr-1.5 size-4" /> Scan Member QR
             </Button>
             <Button asChild>
               <Link to="/members/new">
@@ -327,6 +332,7 @@ function MembersPage() {
         canEdit={can("members", "edit")}
         onEditMember={(memberId) => navigate({ to: "/members/$id", params: { id: memberId } })}
       />
+      <QrScannerDialog open={scannerOpen} onOpenChange={setScannerOpen} />
     </>
   );
 }
