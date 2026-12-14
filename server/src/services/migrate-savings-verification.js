@@ -26,17 +26,19 @@ async function indexExists(tableName, indexName) {
  * - savings_withdrawal_verifications audit table
  * - savings_transactions.idempotency_key
  */
-export async function migrateSavingsVerification() {
+export async function migrateSavingsVerification({ writeSchemaSnapshot = false } = {}) {
   console.log('[migrate] checking savings verification & signature schema...');
 
-  const ddl = [];
-  for (const name of ['members', 'savings_transactions', 'savings_withdrawal_verifications']) {
-    const [table] = await query('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', [name]);
-    if (table) ddl.push((await query('SHOW CREATE TABLE ' + name))[0]['Create Table']);
+  if (writeSchemaSnapshot) {
+    const ddl = [];
+    for (const name of ['members', 'savings_transactions', 'savings_withdrawal_verifications']) {
+      const [table] = await query('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', [name]);
+      if (table) ddl.push((await query('SHOW CREATE TABLE ' + name))[0]['Create Table']);
+    }
+    const backup = 'savings-schema-' + Date.now() + '.sql';
+    await fs.writeFile(backup, ddl.join(';\n') + ';\n', { flag: 'wx', mode: 0o600 });
+    console.log('Schema saved to', backup);
   }
-  const backup = 'savings-schema-' + Date.now() + '.sql';
-  await fs.writeFile(backup, ddl.join(';\n') + ';\n', { flag: 'wx', mode: 0o600 });
-  console.log('Schema saved to', backup);
   const memberCols = [
     ['photo_version', 'INT NOT NULL DEFAULT 0'],
     ['photo_updated_at', 'DATETIME(6) NULL'],
@@ -89,5 +91,5 @@ export async function migrateSavingsVerification() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { await migrateSavingsVerification(); } finally { await pool.end(); }
+  try { await migrateSavingsVerification({ writeSchemaSnapshot: true }); } finally { await pool.end(); }
 }

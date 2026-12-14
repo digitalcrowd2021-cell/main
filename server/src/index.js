@@ -42,6 +42,7 @@ import { migrateMembershipFees } from './services/migrate-membership-fees.js';
 import { migrateFundTransfers } from './services/migrate-fund-transfers.js';
 import { migrateProductionModules } from './services/migrate-production-modules.js';
 import { migrateCaUpgrade } from './services/migrate-ca-upgrade.js';
+import { migrateSavingsVerification } from './services/migrate-savings-verification.js';
 import { startNotificationWorker } from './services/notifications.js';
 import { initializeBackupScheduler } from './services/backup.service.js';
 
@@ -137,6 +138,7 @@ async function start() {
     try { await migrateFundTransfers(); } catch (e) { console.error('[migrate] fund transfers error:', e.message); }
     try { await migrateProductionModules(); } catch (e) { console.error('[migrate] production modules error:', e.message); }
     try { await migrateCaUpgrade(); } catch (e) { console.error('[migrate] ca upgrade error:', e.message); }
+    try { await migrateSavingsVerification(); } catch (e) { console.error('[migrate] savings verification error:', e.message); }
     try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {
