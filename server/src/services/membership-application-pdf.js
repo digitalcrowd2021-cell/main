@@ -251,7 +251,7 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
   const pdfDoc = await PDFDocument.load(templateBytes);
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  const ink = rgb(0.08, 0.11, 0.2);
+  const ink = rgb(0.07, 0.12, 0.28); // crisp dark navy
 
   const pages = pdfDoc.getPages();
   const page1 = pages[0];
@@ -259,12 +259,12 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
 
   const drawSingle = (page, text, x, y, maxW, size = 9.5, useBold = false) => {
     const f = useBold ? fontBold : font;
-    const fitted = fitText(f, text, maxW, size, 7);
+    const fitted = fitText(f, text, maxW, size, 6.8);
     if (!fitted.text) return;
     page.drawText(fitted.text, { x, y, size: fitted.size, font: f, color: ink });
   };
 
-  const drawWrapped = (page, text, x, yTop, maxW, lineHeight = 10.5, size = 9, maxLines = 2) => {
+  const drawWrapped = (page, text, x, yTop, maxW, lineHeight = 10, size = 9, maxLines = 2) => {
     const lines = wrapText(font, text, size, maxW, maxLines);
     lines.forEach((line, idx) => {
       page.drawText(line, { x, y: yTop - idx * lineHeight, size, font, color: ink });
@@ -274,7 +274,7 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
   const m = appData.member;
 
   // --- PAGE 1 ---
-  // Passport photograph in top-right box (preserving aspect ratio)
+  // Passport photograph in top-right box (cover placeholder text + preserve aspect ratio)
   if (cleanText(m.photo_url)) {
     const photo = await readMemberPhotoBuffer(m.photo_url);
     if (photo && (photo.ext === 'jpg' || photo.ext === 'jpeg' || photo.ext === 'png')) {
@@ -287,6 +287,14 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
         const boxY = 669;
         const boxW = 84;
         const boxH = 70;
+        // Cover "PASSPORT SIZE PHOTO" placeholder text cleanly inside box border
+        page1.drawRectangle({
+          x: boxX - 2,
+          y: boxY - 2,
+          width: boxW + 4,
+          height: boxH + 4,
+          color: rgb(1, 1, 1),
+        });
         const dims = img.scaleToFit(boxW, boxH);
         const drawX = boxX + (boxW - dims.width) / 2;
         const drawY = boxY + (boxH - dims.height) / 2;
@@ -298,56 +306,56 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
   }
 
   // Application No & Date
-  drawSingle(page1, appData.applicationNumber, 122, 688, 120, 9.5, true);
-  drawSingle(page1, formatDateDMY(appData.applicationDate), 336, 688, 108, 9.5);
+  drawSingle(page1, appData.applicationNumber, 122, 687, 120, 9.5, true);
+  drawSingle(page1, formatDateDMY(appData.applicationDate), 336, 687, 108, 9.5);
 
   // Row 1: Full name & Date of birth
-  drawWrapped(page1, m.full_name, 134, 636, 190, 10, 9, 2);
+  drawWrapped(page1, m.full_name, 132, 643, 190, 9.5, 9.5, 2);
   const dobDmy = formatDateDMY(m.date_of_birth);
   if (dobDmy) {
     const [dd, mm, yyyy] = dobDmy.split('/');
-    drawSingle(page1, dd, 395, 631, 20, 9);
-    drawSingle(page1, mm, 424, 631, 20, 9);
-    drawSingle(page1, yyyy, 453, 631, 34, 9);
+    drawSingle(page1, dd, 394, 633, 20, 9);
+    drawSingle(page1, mm, 423, 633, 20, 9);
+    drawSingle(page1, yyyy, 452, 633, 34, 9);
   }
 
   // Row 2: Father's / spouse's name & Occupation
-  drawSingle(page1, m.guardian_name, 148, 601, 175, 9);
-  drawSingle(page1, m.occupation, 390, 601, 150, 9);
+  drawSingle(page1, m.guardian_name, 148, 602, 175, 9.5);
+  drawSingle(page1, m.occupation, 389, 602, 150, 9.5);
 
   // Row 3: Residential address & City / District / PIN
-  drawWrapped(page1, m.address, 128, 565, 196, 10, 8.5, 2);
-  drawWrapped(page1, appData.cityDistrictPin, 418, 565, 124, 10, 8.5, 2);
+  drawWrapped(page1, m.address, 128, 563, 196, 9.5, 8.5, 2);
+  drawWrapped(page1, appData.cityDistrictPin, 417, 563, 124, 9.5, 8.5, 2);
 
   // Row 4: Mobile & Mobile 2
-  drawSingle(page1, m.mobile, 108, 520, 180, 9.5);
+  drawSingle(page1, m.mobile, 108, 523, 180, 9.5);
 
   // Row 5: Aadhaar last 4 & PAN
-  drawSingle(page1, appData.kycSummary, 252, 479, 75, 8);
-  drawSingle(page1, appData.panValue, 416, 479, 124, 9);
+  drawSingle(page1, appData.kycSummary, 265, 482, 62, 8);
+  drawSingle(page1, appData.panValue, 416, 482, 124, 9);
 
   // Row 6: Nominee
   if (appData.nominee) {
-    drawSingle(page1, appData.nominee.fullName, 110, 446, 214, 9);
-    drawSingle(page1, appData.nominee.relationship, 424, 446, 116, 9);
-    drawSingle(page1, appData.nominee.address, 86, 429, 238, 8.5);
-    drawSingle(page1, appData.nominee.age ? `${appData.nominee.age} yrs` : '', 362, 429, 80, 9);
-    drawSingle(page1, appData.nominee.mobile, 114, 412, 180, 9);
+    drawSingle(page1, appData.nominee.fullName, 110, 450, 214, 9.5);
+    drawSingle(page1, appData.nominee.relationship, 426, 450, 114, 9.5);
+    drawWrapped(page1, appData.nominee.address, 86, 433, 238, 9, 8.5, 1);
+    drawSingle(page1, appData.nominee.age ? `${appData.nominee.age} yrs` : '', 362, 433, 80, 9);
+    drawSingle(page1, appData.nominee.mobile, 114, 416, 180, 9);
   }
 
   // Row 7: Share Amount & Number of shares
   if (appData.shareCapital.totalAmount > 0) {
-    drawSingle(page1, `Rs. ${appData.shareCapital.totalAmount.toFixed(2)}`, 110, 376, 180, 9);
+    drawSingle(page1, `Rs. ${appData.shareCapital.totalAmount.toFixed(2)}`, 110, 379, 180, 9);
   }
   if (appData.shareCapital.sharesCount > 0) {
-    drawSingle(page1, String(appData.shareCapital.sharesCount), 460, 376, 80, 9);
+    drawSingle(page1, String(appData.shareCapital.sharesCount), 466, 379, 74, 9);
   }
 
   // Office Use Only
-  drawSingle(page1, formatDateDMY(appData.approvalDate), 106, 136, 135, 9);
-  drawSingle(page1, m.member_number, 340, 142, 180, 9.5, true);
-  drawSingle(page1, appData.shareCapital.certificateNumber, 132, 104, 110, 8.5);
-  drawSingle(page1, m.remarks, 312, 104, 225, 8.5);
+  drawSingle(page1, formatDateDMY(appData.approvalDate), 106, 138, 135, 9);
+  drawSingle(page1, m.member_number, 340, 143, 180, 9.5, true);
+  drawSingle(page1, appData.shareCapital.certificateNumber, 132, 106, 110, 8.5);
+  drawWrapped(page1, m.remarks, 312, 106, 225, 9, 8.5, 1);
 
   // --- PAGE 2 ---
   if (page2) {
