@@ -3,12 +3,16 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   ArrowRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Circle,
   Eye,
   EyeOff,
   Loader2,
   Lock,
+  LockKeyhole,
+  RefreshCw,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -149,6 +153,143 @@ function MemberLogin() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (busy) {
+    return (
+      <div className="min-h-[100dvh] w-full bg-[#FBF8FF] text-[#1B1B20] antialiased">
+        <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col justify-between bg-[#FBF8FF] px-5 py-5">
+          {/* Top Brand Header */}
+          <header className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-white p-1 shadow-sm">
+                <img
+                  src="/Cslogo.webp"
+                  alt="Unity Credit Logo"
+                  width={32}
+                  height={32}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <span className="text-[13px] font-medium leading-tight text-[#1B1B20]">
+                Unity Mutually Aided Thrift &amp; Credit
+              </span>
+            </div>
+
+            <span
+              role="status"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#D6F5E8] px-3 py-1 text-[12px] font-medium leading-4 text-[#064E3B]"
+            >
+              <ShieldCheck className="h-[15px] w-[15px]" aria-hidden="true" />
+              <span>Secure</span>
+            </span>
+          </header>
+
+          {/* Centered Loading Card */}
+          <main className="flex flex-col items-center justify-center py-6">
+            <article
+              aria-live="polite"
+              aria-busy="true"
+              className="flex w-full flex-col items-center gap-6 rounded-[20px] border border-[#C6C5D2]/70 bg-white p-5 text-center shadow-[0_12px_32px_-8px_rgba(0,20,86,0.08)]"
+            >
+              {/* Animated Shield Progress Ring */}
+              <div className="relative flex h-24 w-24 items-center justify-center">
+                <svg
+                  viewBox="0 0 96 96"
+                  className="absolute inset-0 h-24 w-24 text-[#E9E7EE]"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle cx="48" cy="48" r="42" stroke="currentColor" strokeWidth="4" />
+                </svg>
+                <svg
+                  viewBox="0 0 96 96"
+                  className="absolute inset-0 h-24 w-24 animate-spin text-[#001456] [animation-duration:1.1s] motion-reduce:animate-none"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="48"
+                    cy="48"
+                    r="42"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                    strokeDasharray="78 186"
+                  />
+                </svg>
+                <div className="relative z-10 flex h-14 w-14 items-center justify-center rounded-full bg-[#D9DEFF] text-[#001456]">
+                  <Lock className="h-7 w-7" aria-hidden="true" />
+                </div>
+              </div>
+
+              {/* Status Heading & Copy */}
+              <div className="flex max-w-xs flex-col gap-1">
+                <h1 className="text-[24px] font-semibold leading-[30px] tracking-[-0.2px] text-[#1B1B20]">
+                  Signing you in
+                </h1>
+                <p className="text-[14px] leading-[20px] text-[#454650]">
+                  Verifying your member credentials and preparing your account.
+                </p>
+              </div>
+
+              {/* Step-by-step Verification Checklist */}
+              <ul
+                className="flex w-full flex-col gap-3 rounded-[16px] border border-[#C6C5D2]/50 bg-[#F5F2F9] p-4 text-left"
+                aria-label="Sign-in progress"
+              >
+                <li className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <CheckCircle2 className="h-[18px] w-[18px] shrink-0 text-[#0D6E52]" aria-hidden="true" />
+                    <span className="text-[13px] font-medium leading-[18px] text-[#1B1B20]">
+                      Mobile number verified
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] font-medium leading-[18px] text-[#0D6E52] tabular-nums">
+                    Done
+                  </span>
+                </li>
+
+                <li className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <RefreshCw
+                      className="h-[18px] w-[18px] shrink-0 animate-spin text-[#001456] motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[13px] font-medium leading-[18px] text-[#001456]">
+                      Securing member session
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] font-medium leading-[18px] text-[#001456] tabular-nums">
+                    Active
+                  </span>
+                </li>
+
+                <li className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Circle className="h-[18px] w-[18px] shrink-0 text-[#454650]/60" aria-hidden="true" />
+                    <span className="text-[13px] font-medium leading-[18px] text-[#454650]">
+                      Loading account summary
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] font-medium leading-[18px] text-[#454650] tabular-nums">
+                    Next
+                  </span>
+                </li>
+              </ul>
+            </article>
+          </main>
+
+          {/* Trust Footer */}
+          <footer className="flex items-center justify-center gap-1.5 py-2 text-[#454650]">
+            <LockKeyhole className="h-4 w-4 text-[#0D6E52]" aria-hidden="true" />
+            <span className="text-[13px] leading-[18px] text-[#454650]">
+              Protected by 256-bit encrypted connection
+            </span>
+          </footer>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -427,7 +568,144 @@ function MemberLogin() {
             <div className="flex items-center justify-center gap-1 pt-1" role="tablist" aria-label="Scheme slides">
               {MEMBER_ADS.map((_, index) => {
                 const active = currentSlide === index;
-                return (
+                if (busy) {
+    return (
+      <div className="min-h-[100dvh] w-full bg-[#FBF8FF] text-[#1B1B20] antialiased">
+        <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col justify-between bg-[#FBF8FF] px-5 py-5">
+          {/* Top Brand Header */}
+          <header className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-white p-1 shadow-sm">
+                <img
+                  src="/Cslogo.webp"
+                  alt="Unity Credit Logo"
+                  width={32}
+                  height={32}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <span className="text-[13px] font-medium leading-tight text-[#1B1B20]">
+                Unity Mutually Aided Thrift &amp; Credit
+              </span>
+            </div>
+
+            <span
+              role="status"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#D6F5E8] px-3 py-1 text-[12px] font-medium leading-4 text-[#064E3B]"
+            >
+              <ShieldCheck className="h-[15px] w-[15px]" aria-hidden="true" />
+              <span>Secure</span>
+            </span>
+          </header>
+
+          {/* Centered Loading Card */}
+          <main className="flex flex-col items-center justify-center py-6">
+            <article
+              aria-live="polite"
+              aria-busy="true"
+              className="flex w-full flex-col items-center gap-6 rounded-[20px] border border-[#C6C5D2]/70 bg-white p-5 text-center shadow-[0_12px_32px_-8px_rgba(0,20,86,0.08)]"
+            >
+              {/* Animated Shield Progress Ring */}
+              <div className="relative flex h-24 w-24 items-center justify-center">
+                <svg
+                  viewBox="0 0 96 96"
+                  className="absolute inset-0 h-24 w-24 text-[#E9E7EE]"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle cx="48" cy="48" r="42" stroke="currentColor" strokeWidth="4" />
+                </svg>
+                <svg
+                  viewBox="0 0 96 96"
+                  className="absolute inset-0 h-24 w-24 animate-spin text-[#001456] [animation-duration:1.1s] motion-reduce:animate-none"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="48"
+                    cy="48"
+                    r="42"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                    strokeDasharray="78 186"
+                  />
+                </svg>
+                <div className="relative z-10 flex h-14 w-14 items-center justify-center rounded-full bg-[#D9DEFF] text-[#001456]">
+                  <Lock className="h-7 w-7" aria-hidden="true" />
+                </div>
+              </div>
+
+              {/* Status Heading & Copy */}
+              <div className="flex max-w-xs flex-col gap-1">
+                <h1 className="text-[24px] font-semibold leading-[30px] tracking-[-0.2px] text-[#1B1B20]">
+                  Signing you in
+                </h1>
+                <p className="text-[14px] leading-[20px] text-[#454650]">
+                  Verifying your member credentials and preparing your account.
+                </p>
+              </div>
+
+              {/* Step-by-step Verification Checklist */}
+              <ul
+                className="flex w-full flex-col gap-3 rounded-[16px] border border-[#C6C5D2]/50 bg-[#F5F2F9] p-4 text-left"
+                aria-label="Sign-in progress"
+              >
+                <li className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <CheckCircle2 className="h-[18px] w-[18px] shrink-0 text-[#0D6E52]" aria-hidden="true" />
+                    <span className="text-[13px] font-medium leading-[18px] text-[#1B1B20]">
+                      Mobile number verified
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] font-medium leading-[18px] text-[#0D6E52] tabular-nums">
+                    Done
+                  </span>
+                </li>
+
+                <li className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <RefreshCw
+                      className="h-[18px] w-[18px] shrink-0 animate-spin text-[#001456] motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[13px] font-medium leading-[18px] text-[#001456]">
+                      Securing member session
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] font-medium leading-[18px] text-[#001456] tabular-nums">
+                    Active
+                  </span>
+                </li>
+
+                <li className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Circle className="h-[18px] w-[18px] shrink-0 text-[#454650]/60" aria-hidden="true" />
+                    <span className="text-[13px] font-medium leading-[18px] text-[#454650]">
+                      Loading account summary
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] font-medium leading-[18px] text-[#454650] tabular-nums">
+                    Next
+                  </span>
+                </li>
+              </ul>
+            </article>
+          </main>
+
+          {/* Trust Footer */}
+          <footer className="flex items-center justify-center gap-1.5 py-2 text-[#454650]">
+            <LockKeyhole className="h-4 w-4 text-[#0D6E52]" aria-hidden="true" />
+            <span className="text-[13px] leading-[18px] text-[#454650]">
+              Protected by 256-bit encrypted connection
+            </span>
+          </footer>
+        </div>
+      </div>
+    );
+  }
+
+  return (
                   <button
                     key={index}
                     type="button"
