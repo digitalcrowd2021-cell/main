@@ -3,8 +3,10 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   ArrowRight,
+  ArrowUpRight,
   Eye,
   EyeOff,
+  Landmark,
   Lock,
   LogIn,
   ShieldCheck,
@@ -146,17 +148,8 @@ function MemberLogin() {
         <div className="mx-auto max-w-md">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="grid size-10 place-items-center rounded-xl bg-white p-1.5 shadow-sm">
-                <img
-                  src="/Cslogo.webp"
-                  alt="Unity Credit Logo"
-                  width={40}
-                  height={40}
-                  loading="eager"
-                  decoding="async"
-                  fetchPriority="high"
-                  className="size-full object-contain"
-                />
+              <div className="grid size-10 place-items-center rounded-xl bg-gradient-to-br from-[#1D4ED8] to-[#6D28D9] text-white shadow-sm">
+                <Landmark className="size-5" />
               </div>
               <p className="text-xs font-medium text-blue-100 sm:text-sm">
                 Unity Mutually Aided Thrift &amp; Credit
@@ -167,7 +160,7 @@ function MemberLogin() {
             </span>
           </div>
 
-          <div className="mt-5 text-center">
+          <div className="mt-5">
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Member Login</h1>
             <p className="mt-1 text-xs leading-relaxed text-blue-100/90 sm:text-sm">
               Sign in with your registered mobile number and password.
@@ -324,9 +317,12 @@ function MemberLogin() {
                     </div>
 
                     <div className="flex items-center justify-between gap-2 bg-white px-3.5 py-2.5">
-                      <h4 className="truncate text-xs font-semibold text-[#0F2357]">
+                      <h4 className="line-clamp-2 text-xs font-semibold text-[#0F2357]">
                         {ad.title}
                       </h4>
+                      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#0F49C8] text-white">
+                        <ArrowUpRight className="size-4" />
+                      </span>
                     </div>
                   </div>
                 </CarouselItem>
