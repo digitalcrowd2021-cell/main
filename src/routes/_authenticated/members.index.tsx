@@ -1,8 +1,20 @@
 import { useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Printer, Plus } from "lucide-react";
+import { Download, Eye, FileText, MoreHorizontal, Printer, Plus } from "lucide-react";
+import { toast } from "sonner";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  MembershipApplicationDialog,
+  downloadMembershipApplicationPdf,
+  printMembershipApplicationPdf,
+} from "@/components/membership-application-dialog";
 import { listMembers } from "@/lib/members.functions";
 import { api } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
@@ -61,7 +73,9 @@ const kycTone: Record<string, string> = {
 };
 
 function MembersPage() {
-  const { session } = useSession();
+  const { session, can } = useSession();
+  const navigate = useNavigate();
+  const [previewMember, setPreviewMember] = useState<{ id: string; number: string; name: string } | null>(null);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [kyc, setKyc] = useState("all");
@@ -194,20 +208,21 @@ function MembersPage() {
                   <th className="px-4 py-3">KYC</th>
                   <th className="px-4 py-3">Nominees</th>
                   <th className="px-4 py-3">Joined</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {isLoading &&
                   Array.from({ length: 6 }).map((_, i) => (
                     <tr key={i} className="border-t">
-                      <td colSpan={8} className="px-4 py-3">
+                      <td colSpan={9} className="px-4 py-3">
                         <Skeleton className="h-5 w-full" />
                       </td>
                     </tr>
                   ))}
                 {!isLoading && rows.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">
                       No members match these filters.
                     </td>
                   </tr>
@@ -239,6 +254,46 @@ function MembersPage() {
                     </td>
                     <td className="tabular px-4 py-3">{m.nominee_count}</td>
                     <td className="px-4 py-3">{formatDate(m.joined_date)}</td>
+                    <td className="px-4 py-3 text-right">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="sm" className="h-8 w-8 p-0" aria-label={`Actions for ${m.full_name}`}>
+                            <MoreHorizontal className="size-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onClick={() => navigate({ to: "/members/$id", params: { id: m.id } })}>
+                            <Eye className="mr-2 size-4" /> View Profile
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setPreviewMember({ id: m.id, number: m.member_number, name: m.full_name })}>
+                            <FileText className="mr-2 size-4" /> Preview Membership Application
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={async () => {
+                              try {
+                                await printMembershipApplicationPdf(m.id);
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Failed to print Membership Application");
+                              }
+                            }}
+                          >
+                            <Printer className="mr-2 size-4" /> Print Membership Application Form
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={async () => {
+                              try {
+                                await downloadMembershipApplicationPdf(m.id, m.member_number);
+                                toast.success("Membership Application PDF downloaded");
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Failed to download Membership Application PDF");
+                              }
+                            }}
+                          >
+                            <Download className="mr-2 size-4" /> Download Membership Application PDF
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -260,6 +315,18 @@ function MembersPage() {
           </Button>
         </div>
       </div>
+
+      <MembershipApplicationDialog
+        open={!!previewMember}
+        onOpenChange={(open) => {
+          if (!open) setPreviewMember(null);
+        }}
+        memberId={previewMember?.id ?? null}
+        memberNumber={previewMember?.number}
+        memberName={previewMember?.name}
+        canEdit={can("members", "edit")}
+        onEditMember={(memberId) => navigate({ to: "/members/$id", params: { id: memberId } })}
+      />
     </>
   );
 }

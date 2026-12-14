@@ -7,6 +7,7 @@ import { clientIp, newId, orNull } from '../lib/util.js';
 import { createMember as createMemberSvc } from '../services/members.js';
 import { deleteMemberPhoto, readMemberPhoto, saveMemberPhoto } from '../lib/member-photos.js';
 import { writeAudit } from '../services/core.js';
+import { generateMembershipApplicationPdf, getMemberApplicationData } from '../services/membership-application-pdf.js';
 
 const router = Router();
 
@@ -557,6 +558,57 @@ router.post(
       });
     });
     res.json({ ok: true });
+  }),
+);
+
+router.get(
+  '/:id/application-meta',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    const appData = await getMemberApplicationData(id, { canRevealPan: hasPermission(req, 'kyc', 'manage') });
+    res.json({
+      memberId: appData.member.id,
+      memberNumber: appData.member.member_number,
+      fullName: appData.member.full_name,
+      applicationNumber: appData.applicationNumber || null,
+      missingFields: appData.missingFields,
+    });
+  }),
+);
+
+router.get(
+  '/:id/application-pdf',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    const { mode } = parse(
+      z.object({ mode: z.enum(['preview', 'download', 'print']).default('preview') }),
+      req.query ?? {},
+    );
+    const { pdfBytes, metadata } = await generateMembershipApplicationPdf(id, {
+      canRevealPan: hasPermission(req, 'kyc', 'manage'),
+    });
+
+    await transaction((tx) =>
+      writeAudit(tx, req.user, {
+        action: `application_${mode}`,
+        module: 'members',
+        recordId: id,
+        description: `Membership application form (${mode}) for ${metadata.member.member_number}`,
+        ip: clientIp(req),
+      }),
+    );
+
+    const safeMemberNo = String(metadata.member.member_number || 'MEMBER').replace(/[^a-zA-Z0-9._-]+/g, '-');
+    const filename = `Membership_Application_${safeMemberNo}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader(
+      'Content-Disposition',
+      mode === 'download' ? `attachment; filename="${filename}"` : `inline; filename="${filename}"`,
+    );
+    res.send(pdfBytes);
   }),
 );
 

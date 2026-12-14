@@ -3,7 +3,19 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { ArrowLeft, Banknote, Printer, Receipt } from "lucide-react";
+import { ArrowLeft, Banknote, ChevronDown, Download, FileText, Printer, Receipt } from "lucide-react";
+import { useSession } from "@/hooks/use-session";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  MembershipApplicationDialog,
+  downloadMembershipApplicationPdf,
+  printMembershipApplicationPdf,
+} from "@/components/membership-application-dialog";
 import {
   getMember,
   updateMember,
@@ -78,6 +90,9 @@ function MemberDetail() {
   const [feeRemarks, setFeeRemarks] = useState("");
   const [receipt, setReceipt] = useState<MembershipFeeReceiptPayload | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [appPreviewOpen, setAppPreviewOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState("overview");
+  const { can } = useSession();
 
   const { data, isLoading } = useQuery({
     queryKey: ["member", id],
@@ -189,6 +204,41 @@ function MemberDetail() {
             <Button variant="outline" onClick={() => window.print()}>
               <Printer className="mr-1.5 size-4" /> Print profile
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline">
+                  <FileText className="mr-1.5 size-4" /> Membership Application <ChevronDown className="ml-1.5 size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => setAppPreviewOpen(true)}>
+                  <FileText className="mr-2 size-4" /> Preview Membership Application
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={async () => {
+                    try {
+                      await printMembershipApplicationPdf(member.id);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Failed to print Membership Application");
+                    }
+                  }}
+                >
+                  <Printer className="mr-2 size-4" /> Print Membership Application Form
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={async () => {
+                    try {
+                      await downloadMembershipApplicationPdf(member.id, member.member_number);
+                      toast.success("Membership Application PDF downloaded");
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Failed to download Membership Application PDF");
+                    }
+                  }}
+                >
+                  <Download className="mr-2 size-4" /> Download Membership Application PDF
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <EditDateButton
               variant="outline"
               label="Edit Joined Date"
@@ -207,7 +257,7 @@ function MemberDetail() {
         }
       />
 
-      <Tabs defaultValue="overview">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="no-print">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="kyc">KYC &amp; nominees</TabsTrigger>
@@ -531,6 +581,16 @@ function MemberDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <MembershipApplicationDialog
+        open={appPreviewOpen}
+        onOpenChange={setAppPreviewOpen}
+        memberId={member.id}
+        memberNumber={member.member_number}
+        memberName={member.full_name}
+        canEdit={can("members", "edit")}
+        onEditMember={() => setActiveTab("edit")}
+      />
     </>
   );
 }
