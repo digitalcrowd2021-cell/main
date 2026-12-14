@@ -43,19 +43,18 @@ function PaymentHistory() {
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-semibold sm:text-2xl">Payment history</h1>
-
-      <Card>
+      <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">Filter by date</CardTitle>
-          <CardDescription>Leave blank to see all payments.</CardDescription>
+          <CardTitle className="text-base font-bold text-[#0F2357]">Filter by date</CardTitle>
+          <CardDescription className="text-xs text-[#64748B]">Leave blank to see all payments.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
           <div className="space-y-1.5">
-            <Label htmlFor="from">From</Label>
+            <Label htmlFor="from" className="text-xs font-semibold text-[#0F2357]">From</Label>
             <Input
               id="from"
               type="date"
+              className="h-10 rounded-xl border-[#DCE4F2] bg-[#F8FAFF]"
               value={from}
               onChange={(e) => {
                 setPage(1);
@@ -64,10 +63,11 @@ function PaymentHistory() {
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="to">To</Label>
+            <Label htmlFor="to" className="text-xs font-semibold text-[#0F2357]">To</Label>
             <Input
               id="to"
               type="date"
+              className="h-10 rounded-xl border-[#DCE4F2] bg-[#F8FAFF]"
               value={to}
               onChange={(e) => {
                 setPage(1);
@@ -77,6 +77,7 @@ function PaymentHistory() {
           </div>
           <Button
             variant="outline"
+            className="h-10 rounded-xl border-[#DCE4F2]"
             onClick={() => {
               setFrom("");
               setTo("");
@@ -89,27 +90,29 @@ function PaymentHistory() {
       </Card>
 
       {query.isLoading ? (
-        <Skeleton className="h-64 w-full" />
+        <Skeleton className="h-64 w-full rounded-2xl" />
       ) : payments.length === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+        <Card className="rounded-2xl border border-[#E5ECF6] bg-white">
+          <CardContent className="py-10 text-center text-sm text-[#64748B]">
             No loan payments found for this period.
           </CardContent>
         </Card>
       ) : (
         <>
           {/* Card list on phones, table from small screens up. */}
-          <div className="space-y-3 sm:hidden">
+          <div className="space-y-2.5 sm:hidden">
             {payments.map((p: any) => (
-              <Card key={p.id}>
+              <Card key={p.id} className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
                 <CardContent className="flex items-center justify-between gap-3 p-4">
                   <div className="min-w-0">
-                    <p className="truncate font-medium">{p.receipt_number}</p>
-                    <p className="text-xs text-muted-foreground">{formatDate(p.txn_date)}</p>
+                    <p className="truncate text-sm font-bold text-[#0F2357]">{p.receipt_number}</p>
+                    <p className="text-xs text-[#64748B]">
+                      {formatDate(p.txn_date)} · {p.loan_account_number}
+                    </p>
                   </div>
                   <div className="text-right">
-                    <p className="font-semibold">{formatCurrency(p.amount)}</p>
-                    <Badge variant={p.status === "reversed" ? "destructive" : "secondary"} className="capitalize">
+                    <p className="text-sm font-bold text-[#0F2357] tabular-nums">{formatCurrency(p.amount)}</p>
+                    <Badge variant={p.status === "reversed" ? "destructive" : "secondary"} className="mt-0.5 capitalize">
                       {p.status}
                     </Badge>
                   </div>
@@ -118,25 +121,25 @@ function PaymentHistory() {
             ))}
           </div>
 
-          <div className="hidden overflow-x-auto rounded-lg border sm:block">
+          <div className="hidden overflow-x-auto rounded-2xl border border-[#E5ECF6] bg-white shadow-xs sm:block">
             <table className="w-full min-w-[34rem] text-sm">
-              <thead className="bg-muted/50 text-left">
+              <thead className="bg-[#F8FAFF] text-left text-xs uppercase tracking-wide text-[#64748B]">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Date</th>
-                  <th className="px-4 py-2.5 font-medium">Receipt no.</th>
-                  <th className="px-4 py-2.5 font-medium">Loan</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Installment</th>
-                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-3 font-semibold">Date</th>
+                  <th className="px-4 py-3 font-semibold">Receipt no.</th>
+                  <th className="px-4 py-3 font-semibold">Loan</th>
+                  <th className="px-4 py-3 text-right font-semibold">Installment</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody className="divide-y divide-[#F1F5F9]">
                 {payments.map((p: any) => (
-                  <tr key={p.id}>
-                    <td className="px-4 py-2.5">{formatDate(p.txn_date)}</td>
-                    <td className="px-4 py-2.5">{p.receipt_number}</td>
-                    <td className="px-4 py-2.5">{p.loan_account_number}</td>
-                    <td className="px-4 py-2.5 text-right font-medium">{formatCurrency(p.amount)}</td>
-                    <td className="px-4 py-2.5">
+                  <tr key={p.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 text-[#0F2357]">{formatDate(p.txn_date)}</td>
+                    <td className="px-4 py-3 font-medium text-[#0F2357]">{p.receipt_number}</td>
+                    <td className="px-4 py-3 text-[#475569]">{p.loan_account_number}</td>
+                    <td className="px-4 py-3 text-right font-bold text-[#0F2357] tabular-nums">{formatCurrency(p.amount)}</td>
+                    <td className="px-4 py-3">
                       <Badge variant={p.status === "reversed" ? "destructive" : "secondary"} className="capitalize">
                         {p.status}
                       </Badge>
@@ -148,14 +151,14 @@ function PaymentHistory() {
           </div>
 
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-muted-foreground">
+            <p className="text-xs font-medium text-[#64748B]">
               Page {page} of {pages} · {total} payments
             </p>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+              <Button variant="outline" size="sm" className="rounded-xl" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
                 Previous
               </Button>
-              <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
+              <Button variant="outline" size="sm" className="rounded-xl" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
                 Next
               </Button>
             </div>

@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
+import { Repeat } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
@@ -27,12 +26,11 @@ function MemberDeposits() {
   const deposits = useMemberDeposits();
   const accounts = deposits.data?.accounts ?? [];
 
-  if (deposits.isLoading) return <Skeleton className="h-80 w-full" />;
+  if (deposits.isLoading) return <Skeleton className="h-80 w-full rounded-2xl" />;
 
   if (deposits.isError) {
     return (
       <div className="space-y-5">
-        <h1 className="text-xl font-semibold sm:text-2xl">RD &amp; deposits</h1>
         <QueryErrorBanner
           title="Could not load deposit accounts"
           message={deposits.error instanceof Error ? deposits.error.message : undefined}
@@ -45,11 +43,9 @@ function MemberDeposits() {
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-semibold sm:text-2xl">RD &amp; deposits</h1>
-
       {accounts.length === 0 && (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+        <Card className="rounded-2xl border border-[#E5ECF6] bg-white">
+          <CardContent className="py-10 text-center text-sm text-[#64748B]">
             No recurring or fixed deposit accounts yet.
           </CardContent>
         </Card>
@@ -59,65 +55,107 @@ function MemberDeposits() {
         const total = Number(a.installments_total ?? a.tenure_months ?? 0);
         const paid = Number(a.installments_paid ?? 0);
         const percent = total ? Math.min(Math.round((paid / total) * 100), 100) : 0;
+        const pending = Math.max(total - paid, 0);
+
         return (
-          <FadeIn key={a.id}>
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <CardTitle className="text-base">{a.account_number}</CardTitle>
-                  <Badge variant="secondary" className="uppercase">
-                    {a.deposit_type}
-                  </Badge>
-                  <Badge variant="outline" className="capitalize">
-                    {a.status}
-                  </Badge>
+          <div key={a.id} className="space-y-4">
+            <FadeIn>
+              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0D5C5C] via-[#0E4878] to-[#0B3B8C] p-5 text-white shadow-[0_12px_30px_-10px_rgba(14,72,120,0.4)]">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="grid size-10 place-items-center rounded-xl bg-white/15">
+                      <Repeat className="size-5" />
+                    </span>
+                    <div>
+                      <p className="text-xs text-teal-100">
+                        {a.deposit_type === "recurring" ? "Recurring Deposit" : "Fixed Deposit"}
+                      </p>
+                      <p className="text-sm font-semibold">#{a.account_number}</p>
+                    </div>
+                  </div>
+                  {a.interest_rate ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
+                      <span className="size-1.5 rounded-full bg-emerald-600" />
+                      {a.interest_rate}% p.a.
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-emerald-900">
+                      {a.status}
+                    </span>
+                  )}
                 </div>
-                <CardDescription>
-                  {a.product_name} · Opened {formatDate(a.opened_date)}
-                  {a.maturity_date ? ` · Matures ${formatDate(a.maturity_date)}` : ""}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Metric label="Balance" value={formatCurrency(a.balance)} />
-                  {a.installment_amount ? (
-                    <Metric label="Installment" value={formatCurrency(a.installment_amount)} />
-                  ) : null}
-                  {a.deposit_type === "recurring" ? (
-                    <>
-                      <Metric label="Paid" value={String(paid)} />
-                      <Metric label="Pending" value={String(Math.max(total - paid, 0))} />
-                    </>
-                  ) : null}
-                  {a.next_installment_date ? (
-                    <Metric label="Next installment" value={formatDate(a.next_installment_date)} />
-                  ) : null}
-                  {a.maturity_amount ? (
-                    <Metric label="Maturity value" value={formatCurrency(a.maturity_amount)} />
-                  ) : null}
+
+                <div className="mt-5">
+                  <p className="text-xs text-teal-100">Total Deposited</p>
+                  <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
+                    {formatCurrency(a.balance)}
+                  </p>
                 </div>
+
                 {a.deposit_type === "recurring" && total > 0 && (
-                  <div>
-                    <Progress value={percent} className="h-3" />
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {paid} paid / {total} total · {percent}% completed
-                    </p>
+                  <div className="mt-4 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-teal-100">
+                      <span>{paid} of {total} installments paid</span>
+                      <span className="font-semibold text-white">{percent}%</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
+                      <div className="h-full rounded-full bg-white transition-all" style={{ width: `${percent}%` }} />
+                    </div>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          </FadeIn>
+              </div>
+            </FadeIn>
+
+            <section className="space-y-2">
+              <h2 className="text-sm font-bold text-[#0F2357]">Installment &amp; Maturity</h2>
+              <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
+                <CardContent className="grid grid-cols-2 gap-4 p-4 text-sm">
+                  {a.installment_amount ? (
+                    <div>
+                      <p className="text-xs text-[#64748B]">Monthly Installment</p>
+                      <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums">
+                        {formatCurrency(a.installment_amount)}
+                      </p>
+                    </div>
+                  ) : null}
+                  {a.maturity_amount ? (
+                    <div>
+                      <p className="text-xs text-[#64748B]">Expected Maturity</p>
+                      <p className="mt-0.5 text-base font-bold text-emerald-600 tabular-nums">
+                        {formatCurrency(a.maturity_amount)}
+                      </p>
+                    </div>
+                  ) : null}
+                  <div>
+                    <p className="text-xs text-[#64748B]">Next Due Date</p>
+                    <p className="mt-0.5 font-semibold text-[#0F2357]">
+                      {a.next_installment_date ? formatDate(a.next_installment_date) : "—"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[#64748B]">Maturity Date</p>
+                    <p className="mt-0.5 font-semibold text-[#0F2357]">
+                      {a.maturity_date ? formatDate(a.maturity_date) : "—"}
+                    </p>
+                  </div>
+                  {a.deposit_type === "recurring" && (
+                    <>
+                      <div>
+                        <p className="text-xs text-[#64748B]">Paid Installments</p>
+                        <p className="mt-0.5 font-semibold text-[#0F2357]">{paid}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-[#64748B]">Pending Installments</p>
+                        <p className="mt-0.5 font-semibold text-[#0F2357]">{pending}</p>
+                      </div>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            </section>
+          </div>
         );
       })}
-    </div>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-0.5 font-semibold">{value}</p>
     </div>
   );
 }

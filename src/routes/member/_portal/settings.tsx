@@ -73,28 +73,27 @@ function MemberSettings() {
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-semibold sm:text-2xl">Settings</h1>
-
-      <Card>
+      <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">Change password</CardTitle>
-          <CardDescription>Choose a password of at least 8 characters.</CardDescription>
+          <CardTitle className="text-base font-bold text-[#0F2357]">Change password</CardTitle>
+          <CardDescription className="text-xs text-[#64748B]">Choose a password of at least 8 characters.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="max-w-sm space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="cur">Current password</Label>
+              <Label htmlFor="cur" className="text-xs font-semibold text-[#0F2357]">Current password</Label>
               <Input
                 id="cur"
                 type={show ? "text" : "password"}
                 autoComplete="current-password"
+                className="h-10 rounded-xl border-[#DCE4F2] bg-[#F8FAFF]"
                 value={current}
                 onChange={(e) => setCurrent(e.target.value)}
                 required
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="new">New password</Label>
+              <Label htmlFor="new" className="text-xs font-semibold text-[#0F2357]">New password</Label>
               <div className="relative">
                 <Input
                   id="new"
@@ -104,44 +103,48 @@ function MemberSettings() {
                   value={next}
                   onChange={(e) => setNext(e.target.value)}
                   required
-                  className="pr-10"
+                  className="h-10 rounded-xl border-[#DCE4F2] bg-[#F8FAFF] pr-10"
                 />
                 <button
                   type="button"
                   onClick={() => setShow((s) => !s)}
                   aria-label={show ? "Hide password" : "Show password"}
-                  className="absolute inset-y-0 right-0 grid w-10 place-items-center text-muted-foreground"
+                  className="absolute inset-y-0 right-0 grid w-10 place-items-center text-[#64748B]"
                 >
                   {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </button>
               </div>
             </div>
-            <Button type="submit" disabled={busy || next.length < 8}>
+            <Button
+              type="submit"
+              className="h-10 rounded-xl bg-gradient-to-r from-[#0F49C8] to-[#5B21B6] font-semibold text-white"
+              disabled={busy || next.length < 8}
+            >
               {busy ? "Saving…" : "Update password"}
             </Button>
           </form>
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">Fund Transfer 6-Digit MPIN</CardTitle>
-          <CardDescription>
+          <CardTitle className="text-base font-bold text-[#0F2357]">Fund Transfer 6-Digit MPIN</CardTitle>
+          <CardDescription className="text-xs text-[#64748B]">
             Independent 6-digit MPIN used to authorize member-to-member fund transfers.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           {mpinStatus.data?.is_set ? (
             <>
-              <Button variant="outline" onClick={() => { setMpinMode("change"); setMpinOpen(true); }}>
+              <Button variant="outline" className="rounded-xl" onClick={() => { setMpinMode("change"); setMpinOpen(true); }}>
                 <KeyRound className="mr-1.5 size-4" /> Change MPIN
               </Button>
-              <Button variant="ghost" onClick={() => { setMpinMode("reset"); setMpinOpen(true); }}>
+              <Button variant="ghost" className="rounded-xl" onClick={() => { setMpinMode("reset"); setMpinOpen(true); }}>
                 Forgot / Reset MPIN
               </Button>
             </>
           ) : (
-            <Button onClick={() => { setMpinMode("setup"); setMpinOpen(true); }}>
+            <Button className="rounded-xl bg-gradient-to-r from-[#0F49C8] to-[#5B21B6] text-white" onClick={() => { setMpinMode("setup"); setMpinOpen(true); }}>
               <KeyRound className="mr-1.5 size-4" /> Set Up 6-Digit MPIN
             </Button>
           )}

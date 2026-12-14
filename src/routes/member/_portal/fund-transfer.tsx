@@ -269,120 +269,108 @@ function MemberFundTransferPage() {
     }
   }
 
+  const currentStep = transferResult ? 3 : preview ? 2 : 1;
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold sm:text-2xl">Fund Transfer</h1>
-          <p className="text-sm text-muted-foreground">
-            Instant member-to-member transfers secured by your 6-digit MPIN.
-          </p>
+    <div className="space-y-4">
+      {/* Hero From Account Card */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0B2D8A] via-[#2738D6] to-[#5B21B6] p-4 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)] sm:p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-xl bg-white/15">
+              <ArrowLeftRight className="size-5" />
+            </span>
+            <div>
+              <p className="text-[11px] text-blue-100">From Regular Savings</p>
+              <p className="text-sm font-semibold">
+                {activeSavings?.account_number ? `•••• ${String(activeSavings.account_number).slice(-4)}` : "No active account"}
+              </p>
+            </div>
+          </div>
+          <div className="text-right">
+            <p className="text-[11px] text-blue-100">Available</p>
+            <p className="text-lg font-bold tabular-nums sm:text-xl">{formatCurrency(availableTransferableBalance)}</p>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {mpinStatus?.is_set ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => { setMpinMode("change"); setMpinDialogOpen(true); }}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-2.5 text-[11px] text-blue-100">
+          <span>
+            Balance: <strong className="text-white tabular-nums">{formatCurrency(availableBalance)}</strong>
+            {minLockEnabled ? ` · Locked: ${formatCurrency(minLockAmount)}` : ""}
+          </span>
+          <div className="flex items-center gap-2">
+            {mpinStatus?.is_set ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => { setMpinMode("change"); setMpinDialogOpen(true); }}
+                  className="rounded-full bg-white/15 px-2.5 py-0.5 font-semibold text-white hover:bg-white/25"
+                >
+                  Change MPIN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMpinMode("reset"); setMpinDialogOpen(true); }}
+                  className="underline hover:text-white"
+                >
+                  Forgot MPIN?
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => { setMpinMode("setup"); setMpinDialogOpen(true); }}
+                className="rounded-full bg-amber-400/90 px-2.5 py-0.5 font-semibold text-slate-950"
               >
-                <KeyRound className="mr-1.5 size-4" /> Change MPIN
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => { setMpinMode("reset"); setMpinDialogOpen(true); }}
-              >
-                Forgot MPIN?
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              onClick={() => { setMpinMode("setup"); setMpinDialogOpen(true); }}
-            >
-              <KeyRound className="mr-1.5 size-4" /> Set Up 6-Digit MPIN
-            </Button>
-          )}
+                Set Up 6-Digit MPIN
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Balance & Security Banner */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardContent className="space-y-2 p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs uppercase text-muted-foreground">Account Balance</p>
-                <p className="tabular text-2xl font-bold">{formatCurrency(availableBalance)}</p>
-                <p className="text-xs text-muted-foreground">
-                  Account: {activeSavings?.account_number || "No active savings account"}
-                </p>
-              </div>
-              <ArrowLeftRight className="size-8 text-primary/70" />
-            </div>
-            {minLockEnabled && (
-              <div className="space-y-1 border-t pt-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Minimum Locked Balance</span>
-                  <span className="tabular font-medium">{formatCurrency(minLockAmount)}</span>
-                </div>
-                <div className="flex justify-between font-semibold text-primary">
-                  <span>Available to Transfer</span>
-                  <span className="tabular">{formatCurrency(availableTransferableBalance)}</span>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="flex items-center justify-between p-4">
-            <div>
-              <p className="text-xs uppercase text-muted-foreground">MPIN Security Status</p>
-              {mpinStatus?.is_transfer_suspended ? (
-                <p className="font-semibold text-destructive">Transfers Suspended</p>
-              ) : mpinStatus?.is_locked ? (
-                <p className="font-semibold text-destructive">MPIN Temporarily Locked</p>
-              ) : mpinStatus?.is_set ? (
-                <p className="font-semibold text-success">6-Digit MPIN Active</p>
-              ) : (
-                <p className="font-semibold text-warning">MPIN Setup Required</p>
-              )}
-              <p className="text-xs text-muted-foreground">
-                Independent of portal password · Max 5 failed attempts
-              </p>
-            </div>
-            {mpinStatus?.is_set && !mpinStatus.is_locked && !mpinStatus.is_transfer_suspended ? (
-              <CheckCircle2 className="size-8 text-success" />
-            ) : (
-              <ShieldAlert className="size-8 text-warning" />
-            )}
-          </CardContent>
-        </Card>
+      {/* 3-Step Indicator Pills */}
+      <div className="grid grid-cols-3 gap-2">
+        {[
+          { step: 1, label: "1. Details" },
+          { step: 2, label: "2. MPIN" },
+          { step: 3, label: "3. Status" },
+        ].map((s) => (
+          <div
+            key={s.step}
+            className={`flex items-center justify-center rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+              currentStep === s.step
+                ? "bg-[#1D4ED8] text-white shadow-xs"
+                : currentStep > s.step
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "border border-[#E2E8F0] bg-white text-[#64748B]"
+            }`}
+          >
+            {s.label}
+          </div>
+        ))}
       </div>
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
         {!consentQuery.isLoading && !hasConsent && (
-          <Card className="border-warning/40 bg-warning/5">
+          <Card className="rounded-2xl border-amber-300 bg-amber-50/70">
             <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
-                <p className="text-sm font-semibold">Consent Required: Fund Transfer Terms &amp; Privacy Notice (v{consentQuery.data?.version || "1.0"})</p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm font-semibold text-[#0F2357]">Consent Required: Fund Transfer Terms &amp; Privacy Notice (v{consentQuery.data?.version || "1.0"})</p>
+                <p className="text-xs text-[#64748B]">
                   By accepting, you acknowledge member-to-member transfer limits, MPIN security responsibilities, and transaction alert notifications.
                 </p>
               </div>
-              <Button size="sm" onClick={handleAcceptConsent} disabled={busy}>
+              <Button size="sm" onClick={handleAcceptConsent} disabled={busy} className="rounded-xl bg-[#1D4ED8] text-white">
                 Accept Terms &amp; Privacy Notice
               </Button>
             </CardContent>
           </Card>
         )}
-        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:inline-flex sm:w-auto sm:flex-wrap">
-          <TabsTrigger value="transfer" className="text-xs sm:text-sm">Transfer Money</TabsTrigger>
-          <TabsTrigger value="beneficiaries" className="text-xs sm:text-sm">Beneficiaries ({beneficiaries.length})</TabsTrigger>
-          <TabsTrigger value="history" className="text-xs sm:text-sm">History ({historyRows.length})</TabsTrigger>
-          <TabsTrigger value="notifications" className="text-xs sm:text-sm">
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-2xl bg-white p-1 border border-[#E5ECF6] sm:inline-flex sm:w-auto sm:flex-wrap">
+          <TabsTrigger value="transfer" className="rounded-xl text-xs sm:text-sm">Transfer Money</TabsTrigger>
+          <TabsTrigger value="beneficiaries" className="rounded-xl text-xs sm:text-sm">Beneficiaries ({beneficiaries.length})</TabsTrigger>
+          <TabsTrigger value="history" className="rounded-xl text-xs sm:text-sm">History ({historyRows.length})</TabsTrigger>
+          <TabsTrigger value="notifications" className="rounded-xl text-xs sm:text-sm">
             Alerts {unreadCount > 0 && <Badge className="ml-1.5 h-5 px-1.5">{unreadCount}</Badge>}
           </TabsTrigger>
         </TabsList>

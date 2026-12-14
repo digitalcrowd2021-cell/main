@@ -46,58 +46,81 @@ function ForgotPassword() {
   }
 
   return (
-    <main className="grid min-h-screen place-items-center bg-muted/40 p-6">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>
-            <h1 className="text-inherit font-inherit">Forgot password</h1>
-          </CardTitle>
-          <CardDescription>
-            Passwords are reset by society staff after they verify your identity — no OTP is sent.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {sent ? (
-            <div className="space-y-4">
-              <p className="rounded-md bg-muted p-4 text-sm">{sent}</p>
-              <Button asChild className="w-full">
-                <Link to="/member/login">Back to sign in</Link>
-              </Button>
+    <main className="min-h-[100dvh] w-full bg-[#F4F7FC] pb-10">
+      <div className="bg-gradient-to-br from-[#0B1C4D] via-[#13296B] to-[#1E3A8A] px-4 pb-20 pt-8 text-white">
+        <div className="mx-auto max-w-md">
+          <div className="flex items-center gap-2.5">
+            <div className="grid size-10 place-items-center rounded-xl bg-white p-1.5 shadow-sm">
+              <img src="/Cslogo.webp" alt="Unity Credit Logo" className="size-full object-contain" />
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="mobile">Registered mobile number</Label>
-                <Input
-                  id="mobile"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={mobile}
-                  onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
-                  required
-                />
+            <p className="text-xs font-medium text-blue-100">Unity Mutually Aided Thrift &amp; Credit</p>
+          </div>
+          <h1 className="mt-4 text-2xl font-bold tracking-tight">Forgot password</h1>
+          <p className="mt-1 text-xs text-blue-100/90">
+            Passwords are reset by society staff after verifying your identity — no OTP is sent.
+          </p>
+        </div>
+      </div>
+
+      <div className="mx-auto -mt-12 w-full max-w-md px-4">
+        <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-[0_10px_30px_-10px_rgba(15,35,95,0.14)]">
+          <CardHeader className="p-5 pb-3">
+            <CardTitle className="text-base font-bold text-[#0F2357]">Request password reset</CardTitle>
+            <CardDescription className="text-xs text-[#64748B]">
+              Enter your registered mobile number and member number.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-5 pt-2">
+            {sent ? (
+              <div className="space-y-4">
+                <p className="rounded-xl bg-[#EEF3FF] p-4 text-sm text-[#0F2357]">{sent}</p>
+                <Button asChild className="h-11 w-full rounded-xl bg-gradient-to-r from-[#0F49C8] to-[#5B21B6] font-semibold text-white">
+                  <Link to="/member/login">Back to sign in</Link>
+                </Button>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="memberNumber">Member number</Label>
-                <Input
-                  id="memberNumber"
-                  value={memberNumber}
-                  onChange={(e) => setMemberNumber(e.target.value)}
-                  required
-                />
-              </div>
-              <Button type="submit" className="w-full" disabled={busy}>
-                {busy ? "Sending…" : "Send reset request"}
-              </Button>
-              <p className="text-center text-sm">
-                <Link to="/member/login" className="text-muted-foreground hover:underline">
-                  Back to sign in
-                </Link>
-              </p>
-            </form>
-          )}
-        </CardContent>
-      </Card>
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="mobile" className="text-xs font-semibold text-[#0F2357]">Registered mobile number</Label>
+                  <Input
+                    id="mobile"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="10-digit mobile number"
+                    className="h-11 rounded-xl border-[#DCE4F2] bg-[#F8FAFF]"
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="memberNumber" className="text-xs font-semibold text-[#0F2357]">Member number</Label>
+                  <Input
+                    id="memberNumber"
+                    placeholder="e.g. MEM-000001"
+                    className="h-11 rounded-xl border-[#DCE4F2] bg-[#F8FAFF]"
+                    value={memberNumber}
+                    onChange={(e) => setMemberNumber(e.target.value)}
+                    required
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  className="h-11 w-full rounded-xl bg-gradient-to-r from-[#0F49C8] to-[#5B21B6] font-semibold text-white"
+                  disabled={busy}
+                >
+                  {busy ? "Sending…" : "Send reset request"}
+                </Button>
+                <p className="text-center text-xs">
+                  <Link to="/member/login" className="font-medium text-[#1D4ED8] hover:underline">
+                    Back to sign in
+                  </Link>
+                </p>
+              </form>
+            )}
+          </CardContent>
+        </Card>
+      </div>
     </main>
   );
 }

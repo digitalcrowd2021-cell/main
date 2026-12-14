@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Banknote, CheckCircle2, ChevronRight } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { QueryErrorBanner } from "@/components/ui/loading";
@@ -28,17 +28,11 @@ function MemberLoan() {
   const loans = useMemberLoans();
   const list = loans.data?.loans ?? [];
 
-  if (loans.isLoading) return <Skeleton className="h-80 w-full" />;
+  if (loans.isLoading) return <Skeleton className="h-80 w-full rounded-2xl" />;
 
   if (loans.isError) {
     return (
       <div className="space-y-5">
-        <div>
-          <h1 className="text-xl font-semibold sm:text-2xl">Loan details</h1>
-          <p className="text-sm text-muted-foreground">
-            Requested, approved, actual disbursed amounts, disbursement history, and repayment progress.
-          </p>
-        </div>
         <QueryErrorBanner
           title="Could not load loan details"
           message={loans.error instanceof Error ? loans.error.message : undefined}
@@ -51,113 +45,163 @@ function MemberLoan() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold sm:text-2xl">Loan details</h1>
-        <p className="text-sm text-muted-foreground">
-          Requested, approved, actual disbursed amounts, disbursement history, and repayment progress.
-        </p>
-      </div>
-
       {list.length === 0 && (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+        <Card className="rounded-2xl border border-[#E5ECF6] bg-white">
+          <CardContent className="py-10 text-center text-sm text-[#64748B]">
             You have no active loan accounts.
           </CardContent>
         </Card>
       )}
 
-      {list.map((loan: any) => (
-        <FadeIn key={loan.id}>
-          <Card>
-            <CardHeader className="pb-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="text-base">{loan.loan_account_number}</CardTitle>
-                <Badge variant="secondary" className="capitalize">
-                  {String(loan.status).replace(/_/g, " ")}
-                </Badge>
-              </div>
-              <CardDescription>
-                {loan.loan_type} · Started {formatDate(loan.start_date)} · {loan.frequency} installments
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Metric label="Requested loan" value={formatCurrency(loan.requested_amount ?? 0)} />
-                <Metric label="Approved loan" value={formatCurrency(loan.approved_amount ?? 0)} />
-                <Metric label="Disbursed loan (received)" value={formatCurrency(loan.disbursed_amount ?? 0)} />
-                <Metric
-                  label="Remaining disbursement"
-                  value={formatCurrency(loan.remaining_disbursement_amount ?? 0)}
-                />
-                <Metric
-                  label="Installment amount"
-                  value={loan.installment_amount != null ? formatCurrency(loan.installment_amount) : "—"}
-                />
-                <Metric label="Installments paid" value={String(loan.installments_paid)} />
-                <Metric label="Installments pending" value={String(loan.installments_pending)} />
-                <Metric label="Total amount paid" value={formatCurrency(loan.total_amount_paid)} />
-                <Metric
-                  label="Pending loan balance"
-                  value={formatCurrency(loan.pending_loan_balance ?? 0)}
-                />
-                <Metric
-                  label="Last payment"
-                  value={loan.last_payment_date ? formatDate(loan.last_payment_date) : "—"}
-                />
-                <Metric
-                  label="Next payment"
-                  value={loan.next_payment_date ? formatDate(loan.next_payment_date) : "—"}
-                />
-              </div>
+      {list.map((loan: any) => {
+        const percent = Math.min(Math.max(Number(loan.progress_percent ?? 0), 0), 100);
+        const sanctioned = Number(loan.approved_amount ?? loan.requested_amount ?? 0);
+        return (
+          <div key={loan.id} className="space-y-4">
+            <FadeIn>
+              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F3CC9] via-[#2A33D8] to-[#4C1D95] p-5 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)]">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="grid size-10 place-items-center rounded-xl bg-white/15">
+                      <Banknote className="size-5" />
+                    </span>
+                    <div>
+                      <p className="text-xs text-blue-100">{loan.loan_type || "Member Loan"}</p>
+                      <p className="text-sm font-semibold">#{loan.loan_account_number}</p>
+                    </div>
+                  </div>
+                  {loan.next_payment_date ? (
+                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                      EMI Due {formatDate(loan.next_payment_date)}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-white">
+                      {String(loan.status).replace(/_/g, " ")}
+                    </span>
+                  )}
+                </div>
 
-              {Array.isArray(loan.disbursements) && loan.disbursements.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-sm font-medium">Disbursement history</p>
-                  <div className="divide-y rounded-md border text-xs">
-                    {loan.disbursements.map((d: any) => (
-                      <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                        <div>
-                          <span className="font-medium">{d.disbursement_number}</span>
-                          <span className="ml-2 text-muted-foreground">
-                            {formatDate(d.txn_date)} · {d.payment_mode}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Badge variant={d.status === "completed" ? "default" : d.status === "failed" ? "destructive" : "secondary"} className="capitalize">
-                            {d.status}
-                          </Badge>
-                          <span className="font-semibold tabular-nums">{formatCurrency(d.amount)}</span>
-                        </div>
-                      </div>
-                    ))}
+                <div className="mt-5">
+                  <p className="text-xs text-blue-100">Outstanding Principal</p>
+                  <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
+                    {formatCurrency(loan.pending_loan_balance ?? 0)}
+                  </p>
+                </div>
+
+                <div className="mt-4 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-blue-100">
+                    <span>
+                      Repaid {formatCurrency(loan.total_amount_paid ?? 0)} of {formatCurrency(sanctioned)}
+                    </span>
+                    <span className="font-semibold text-white">{percent}%</span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
+                    <div className="h-full rounded-full bg-white transition-all" style={{ width: `${percent}%` }} />
                   </div>
                 </div>
-              )}
-
-              <div>
-                <p className="mb-2 text-sm font-medium">Loan repayment progress</p>
-                <Progress value={loan.progress_percent} className="h-3" />
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {loan.installments_paid} paid / {loan.total_installments} total · {loan.progress_percent}% completed
-                </p>
               </div>
+            </FadeIn>
 
-              <Button asChild variant="outline" size="sm">
-                <Link to="/member/payment-history">View payment history</Link>
-              </Button>
-            </CardContent>
-          </Card>
-        </FadeIn>
-      ))}
-    </div>
-  );
-}
+            <section className="space-y-2">
+              <h2 className="text-sm font-bold text-[#0F2357]">Loan &amp; Repayment Details</h2>
+              <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
+                <CardContent className="space-y-4 p-4">
+                  <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div>
+                      <p className="text-xs text-[#64748B]">Sanctioned Amount</p>
+                      <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums">
+                        {formatCurrency(sanctioned)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#64748B]">Installment Amount</p>
+                      <p className="mt-0.5 text-base font-bold text-[#1D4ED8] tabular-nums">
+                        {loan.installment_amount != null ? formatCurrency(loan.installment_amount) : "—"}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#64748B]">Disbursed Amount</p>
+                      <p className="mt-0.5 font-semibold text-[#0F2357] tabular-nums">
+                        {formatCurrency(loan.disbursed_amount ?? 0)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#64748B]">Remaining Disbursement</p>
+                      <p className="mt-0.5 font-semibold text-[#0F2357] tabular-nums">
+                        {formatCurrency(loan.remaining_disbursement_amount ?? 0)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#64748B]">Installments Paid / Total</p>
+                      <p className="mt-0.5 font-semibold text-[#0F2357]">
+                        {loan.installments_paid} of {loan.total_installments} ({loan.frequency})
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#64748B]">Loan Status</p>
+                      <span className="mt-0.5 inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold capitalize text-emerald-700">
+                        {String(loan.status).replace(/_/g, " ")}
+                      </span>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#64748B]">Next EMI Date</p>
+                      <p className="mt-0.5 font-semibold text-[#0F2357]">
+                        {loan.next_payment_date ? formatDate(loan.next_payment_date) : "—"}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#64748B]">Last Payment</p>
+                      <p className="mt-0.5 font-semibold text-[#0F2357]">
+                        {loan.last_payment_date ? formatDate(loan.last_payment_date) : "—"}
+                      </p>
+                    </div>
+                  </div>
 
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-0.5 font-semibold">{value}</p>
+                  {Array.isArray(loan.disbursements) && loan.disbursements.length > 0 && (
+                    <div className="border-t border-[#F1F5F9] pt-3">
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#64748B]">
+                        Disbursement History
+                      </p>
+                      <div className="divide-y divide-[#F1F5F9] rounded-xl border border-[#E5ECF6] text-xs">
+                        {loan.disbursements.map((d: any) => (
+                          <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                            <div>
+                              <span className="font-semibold text-[#0F2357]">{d.disbursement_number}</span>
+                              <span className="ml-2 text-[#64748B]">
+                                {formatDate(d.txn_date)} · {d.payment_mode}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Badge
+                                variant={d.status === "completed" ? "default" : d.status === "failed" ? "destructive" : "secondary"}
+                                className="capitalize"
+                              >
+                                {d.status}
+                              </Badge>
+                              <span className="font-semibold tabular-nums text-[#0F2357]">
+                                {formatCurrency(d.amount)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <Button
+                    asChild
+                    className="h-11 w-full rounded-xl bg-gradient-to-r from-[#0F49C8] to-[#5B21B6] font-semibold text-white shadow-sm"
+                  >
+                    <Link to="/member/payment-history" className="inline-flex items-center justify-center gap-1.5">
+                      <CheckCircle2 className="size-4" /> View Repayment History <ChevronRight className="size-4" />
+                    </Link>
+                  </Button>
+                </CardContent>
+              </Card>
+            </section>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -32,27 +32,26 @@ function MemberProfile() {
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-semibold sm:text-2xl">My profile</h1>
-
       <FadeIn>
-        <Card>
-          <CardContent className="flex flex-col items-center gap-4 p-6 text-center sm:flex-row sm:text-left">
-            <MemberAvatar name={member?.full_name} photo={member?.photo_data_url} className="size-20 text-lg" />
+        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F3CC9] via-[#2738D6] to-[#5B21B6] p-5 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)]">
+          <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
+            <MemberAvatar name={member?.full_name} photo={member?.photo_data_url} className="size-20 border-2 border-white/80 text-lg shadow-md" />
             <div>
-              <p className="text-lg font-semibold">{member?.full_name}</p>
-              <p className="text-sm text-muted-foreground">Member No: {member?.member_number}</p>
-              <Badge variant="secondary" className="mt-2 capitalize">
+              <p className="text-xl font-bold">{member?.full_name}</p>
+              <p className="text-xs text-blue-100">Member No: {member?.member_number}</p>
+              <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-emerald-900">
+                <span className="size-1.5 rounded-full bg-emerald-600" />
                 {member?.status}
-              </Badge>
+              </span>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </FadeIn>
 
-      <Card>
+      <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">Personal information</CardTitle>
-          <CardDescription>Contact the society office to update these details.</CardDescription>
+          <CardTitle className="text-base font-bold text-[#0F2357]">Personal information</CardTitle>
+          <CardDescription className="text-xs text-[#64748B]">Contact the society office to update these details.</CardDescription>
         </CardHeader>
         <CardContent>
           <Row label="Mobile (login ID)" value={member?.mobile} />
@@ -68,10 +67,10 @@ function MemberProfile() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">KYC information</CardTitle>
-          <CardDescription>Identity numbers are masked for your safety.</CardDescription>
+          <CardTitle className="text-base font-bold text-[#0F2357]">KYC information</CardTitle>
+          <CardDescription className="text-xs text-[#64748B]">Identity numbers are masked for your safety.</CardDescription>
         </CardHeader>
         <CardContent>
           <Row label="Aadhaar" value={kyc?.aadhaar_number} />
@@ -80,12 +79,12 @@ function MemberProfile() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">Nominees</CardTitle>
+          <CardTitle className="text-base font-bold text-[#0F2357]">Nominees</CardTitle>
         </CardHeader>
         <CardContent>
-          {nominees.length === 0 && <p className="py-2 text-sm text-muted-foreground">No nominees registered.</p>}
+          {nominees.length === 0 && <p className="py-2 text-sm text-[#64748B]">No nominees registered.</p>}
           {nominees.map((n: any, i: number) => (
             <Row key={i} label={`${n.full_name} (${n.relationship})`} value={`${n.share_percent ?? 0}%`} />
           ))}

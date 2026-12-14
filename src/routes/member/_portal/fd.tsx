@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Award, CheckCircle2 } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
@@ -25,13 +25,15 @@ export const Route = createFileRoute("/member/_portal/fd")({
 function MemberFixedDeposits() {
   const deposits = useMemberDeposits();
   const accounts = (deposits.data?.accounts ?? []).filter((a: any) => a.deposit_type === "fixed");
+  const totalPrincipal = accounts.reduce((s: number, a: any) => s + Number(a.balance ?? 0), 0);
+  const totalMaturity = accounts.reduce((s: number, a: any) => s + Number(a.maturity_amount ?? a.balance ?? 0), 0);
+  const primary = accounts[0];
 
-  if (deposits.isLoading) return <Skeleton className="h-80 w-full" />;
+  if (deposits.isLoading) return <Skeleton className="h-80 w-full rounded-2xl" />;
 
   if (deposits.isError) {
     return (
       <div className="space-y-5">
-        <h1 className="text-xl font-semibold sm:text-2xl">Fixed deposits</h1>
         <QueryErrorBanner
           title="Could not load fixed deposit accounts"
           message={deposits.error instanceof Error ? deposits.error.message : undefined}
@@ -44,59 +46,121 @@ function MemberFixedDeposits() {
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-semibold sm:text-2xl">Fixed deposits</h1>
-
-      {accounts.length === 0 && (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+      {accounts.length === 0 ? (
+        <Card className="rounded-2xl border border-[#E5ECF6] bg-white">
+          <CardContent className="py-10 text-center text-sm text-[#64748B]">
             No fixed deposit accounts yet.
           </CardContent>
         </Card>
+      ) : (
+        <>
+          <FadeIn>
+            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#4F26D4] via-[#3138D4] to-[#0F4AC9] p-5 text-white shadow-[0_12px_30px_-10px_rgba(79,38,212,0.45)]">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-10 place-items-center rounded-xl bg-white/15">
+                    <Award className="size-5" />
+                  </span>
+                  <div>
+                    <p className="text-xs text-indigo-100">Total Fixed Deposits</p>
+                    <p className="text-sm font-semibold">
+                      {accounts.length} {accounts.length === 1 ? "Active Deposit" : "Deposits"}
+                    </p>
+                  </div>
+                </div>
+                {primary?.interest_rate ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
+                    <span className="size-1.5 rounded-full bg-emerald-600" />
+                    {primary.interest_rate}% p.a.
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="mt-5">
+                <p className="text-xs text-indigo-100">Principal Deposited</p>
+                <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
+                  {formatCurrency(totalPrincipal)}
+                </p>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-xs text-indigo-100">
+                <div>
+                  <p className="text-[11px] text-indigo-200">Maturity Value</p>
+                  <p className="font-semibold text-white tabular-nums">{formatCurrency(totalMaturity)}</p>
+                </div>
+                {primary?.maturity_date && (
+                  <div className="text-right">
+                    <p className="text-[11px] text-indigo-200">Maturity Date</p>
+                    <p className="font-semibold text-white">{formatDate(primary.maturity_date)}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </FadeIn>
+
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-[#0F2357]">Deposit Details</h2>
+              {primary && <span className="text-xs font-medium text-[#64748B]">#{primary.account_number}</span>}
+            </div>
+
+            {accounts.map((a: any) => (
+              <FadeIn key={a.id}>
+                <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
+                  <CardContent className="space-y-4 p-4">
+                    <div className="flex items-start justify-between gap-3 border-b border-[#F1F5F9] pb-3">
+                      <div className="flex items-center gap-3">
+                        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet-50 text-violet-600">
+                          <CheckCircle2 className="size-5" />
+                        </span>
+                        <div>
+                          <p className="text-sm font-bold text-[#0F2357]">
+                            {a.product_name || "Term Deposit"}
+                            {a.tenure_months ? ` · ${a.tenure_months} Months` : ""}
+                          </p>
+                          <p className="text-xs text-[#64748B]">
+                            #{a.account_number} · Started {formatDate(a.opened_date)}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-emerald-700">
+                        {a.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4 text-sm">
+                      <div>
+                        <p className="text-xs text-[#64748B]">Deposit Amount</p>
+                        <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums">
+                          {formatCurrency(a.balance)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-[#64748B]">Maturity Value</p>
+                        <p className="mt-0.5 text-base font-bold text-emerald-600 tabular-nums">
+                          {a.maturity_amount ? formatCurrency(a.maturity_amount) : "—"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-[#64748B]">Interest Rate</p>
+                        <p className="mt-0.5 font-semibold text-[#0F2357]">
+                          {a.interest_rate ? `${a.interest_rate}% p.a.` : "—"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-[#64748B]">Maturity Date</p>
+                        <p className="mt-0.5 font-semibold text-[#0F2357]">
+                          {a.maturity_date ? formatDate(a.maturity_date) : "—"}
+                        </p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              </FadeIn>
+            ))}
+          </section>
+        </>
       )}
-
-      {accounts.map((a: any) => (
-        <FadeIn key={a.id}>
-          <Card>
-            <CardHeader className="pb-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="text-base">{a.account_number}</CardTitle>
-                <Badge variant="secondary" className="uppercase">
-                  {a.deposit_type}
-                </Badge>
-                <Badge variant="outline" className="capitalize">
-                  {a.status}
-                </Badge>
-              </div>
-              <CardDescription>
-                {a.product_name} · Opened {formatDate(a.opened_date)}
-                {a.maturity_date ? ` · Matures ${formatDate(a.maturity_date)}` : ""}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Metric label="Deposit amount" value={formatCurrency(a.balance)} />
-                {a.interest_rate ? <Metric label="Interest rate" value={`${a.interest_rate}% p.a.`} /> : null}
-                {a.tenure_months ? <Metric label="Tenure" value={`${a.tenure_months} months`} /> : null}
-                {a.maturity_amount ? (
-                  <Metric label="Maturity value" value={formatCurrency(a.maturity_amount)} />
-                ) : null}
-                {a.maturity_date ? (
-                  <Metric label="Maturity date" value={formatDate(a.maturity_date)} />
-                ) : null}
-              </div>
-            </CardContent>
-          </Card>
-        </FadeIn>
-      ))}
-    </div>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-0.5 font-semibold">{value}</p>
     </div>
   );
 }
