@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bluetooth, Check, Printer, Usb } from "lucide-react";
 import { toast } from "sonner";
 import type { PrintSociety } from "@/lib/print";
@@ -30,6 +30,7 @@ export function ThermalReceiptDialog({
   society: PrintSociety | null | undefined;
   receipt: ThermalReceiptData | null;
 }) {
+  const paper = useRef<HTMLDivElement>(null);
   const [copyLabel, setCopyLabel] = useState<"MEMBER COPY" | "OFFICE COPY">("MEMBER COPY");
   const [btPrinters, setBtPrinters] = useState<PairedBluetoothPrinter[]>([]);
   const [selectedMac, setSelectedMac] = useState<string>("");
@@ -61,6 +62,29 @@ export function ThermalReceiptDialog({
 
   const formatAmt = (n: number) =>
     `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  async function downloadReceipt() {
+    if (!paper.current) return;
+    try {
+      const [{ jsPDF }, { default: capture }] = await Promise.all([import("jspdf"), import("html2canvas")]);
+      const image = await capture(paper.current, {
+        scale: 3,
+        onclone(doc, element) {
+          // The canvas renderer cannot parse Tailwind's OKLCH palette.
+          const css = doc.createElement("style");
+          css.textContent = "*{color:#111!important;background-color:white!important;border-color:#333!important;box-shadow:none!important}";
+          doc.head.appendChild(css);
+          element.style.width = "244px";
+        },
+      });
+      const height = (image.height * 58) / image.width;
+      const pdf = new jsPDF({ unit: "mm", format: [58, height] });
+      pdf.addImage(image, "PNG", 0, 0, 58, height);
+      pdf.save("Receipt-" + activeReceipt.receiptNumber.replace(/[^a-z0-9_-]/gi, "-") + ".pdf");
+    } catch {
+      toast.error("Could not prepare receipt PDF");
+    }
+  }
 
   const handleUsbPrint = () => {
     setBusyMode("usb");
@@ -132,6 +156,7 @@ export function ThermalReceiptDialog({
         <div className="flex justify-center rounded-lg bg-muted/50 p-4 border">
           <div
             className="w-[244px] bg-[#fffefb] text-slate-900 px-3 py-3.5 shadow-md border border-slate-200 font-mono text-[11px] leading-snug"
+            ref={paper}
             aria-label="58mm Thermal Receipt Preview"
           >
             <div className="flex justify-center mb-1.5">
@@ -247,6 +272,17 @@ export function ThermalReceiptDialog({
           </div>
         )}
 
+        <Button variant="outline" onClick={downloadReceipt}>Download Receipt PDF</Button>
+        <details className="text-sm">
+          <summary className="cursor-pointer font-medium">View Transaction Details</summary>
+          <div className="mt-2 break-words rounded-md border p-3">
+            <p>{receipt.txnNumber} ? {formatDate(receipt.txnDate)} ? {receipt.paymentMode}</p>
+            <p>{receipt.memberName} ? {receipt.memberNumber} ? {receipt.accountNumber}</p>
+            <p>{heading.title} ? {formatAmt(receipt.amount)}</p>
+            <p>Closing balance {formatAmt(receipt.newBalance)}</p>
+            <p>{receipt.narration}</p>
+          </div>
+        </details>
         {/* Print Transport Actions (USB + Bluetooth) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
           <Button type="button" onClick={handleUsbPrint} disabled={busyMode !== null}>

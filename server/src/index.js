@@ -66,6 +66,7 @@ app.use('/api/backup/restore', express.json({ limit: '50mb' }));
 app.use('/api/backups/restore', express.json({ limit: '50mb' }));
 app.use('/api/backup/restore', express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
 app.use('/api/backups/restore', express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
+app.use(['/api/members/create', '/api/members/photo/upload', '/api/members/signature/upload'], express.json({ limit: '6mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.text({ limit: '2mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
 app.use('/api', (req, res, next) => {

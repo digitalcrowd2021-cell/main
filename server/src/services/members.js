@@ -3,6 +3,7 @@ import { hashPassword } from '../lib/auth.js';
 import { newId, orNull, today } from '../lib/util.js';
 import { defaultSocietyId, nextSeriesNumber, writeAudit } from './core.js';
 import { createPendingMembershipFee } from './membership-fees.js';
+import { saveMemberPhoto, saveMemberSignature, deleteMemberPhoto, deleteMemberSignature } from '../lib/member-photos.js';
 
 /** create_member(): member + KYC + nominees in one transaction. */
 export async function createMember(tx, actor, payload, ip) {
@@ -91,6 +92,11 @@ export async function createMember(tx, actor, payload, ip) {
     throw badRequest(`Nominee share percentages must total 100 (got ${total})`);
   }
 
+  const { photo_data_url, signature_data_url, password, ...auditFields } = payload;
+  const member = { id: memberId, member_number: memberNumber };
+  if (photo_data_url) await changeMedia(tx, actor, member, 'photo', photo_data_url, '', ip);
+  if (signature_data_url) await changeMedia(tx, actor, member, 'signature', signature_data_url, '', ip);
+
   const membershipFee = await createPendingMembershipFee(
     tx,
     actor,
@@ -103,7 +109,7 @@ export async function createMember(tx, actor, payload, ip) {
     module: 'members',
     recordId: memberId,
     description: `Registered member ${memberNumber}`,
-    newValue: payload,
+    newValue: auditFields,
     ip,
   });
 
@@ -114,4 +120,36 @@ export async function getMemberOrFail(tx, memberId) {
   const member = await tx.queryOne('SELECT * FROM members WHERE id = ?', [memberId]);
   if (!member) throw notFound('Member not found');
   return member;
+}
+
+export async function changeMedia(tx, actor, member, kind, data, reason, ip) {
+  if (reason && /data:|base64,|https?:|(?:members|signatures)[/]/i.test(reason)) {
+    throw badRequest('Use a plain-text reason without links or image data');
+  }
+  const signature = kind === 'signature';
+  const field = signature ? 'signature' : 'photo';
+  const previous = member[field + '_url'];
+  if (previous && (!reason || reason.trim().length < 3)) throw badRequest('Provide a reason for this change');
+  if (!previous && !data) throw badRequest('No image to remove');
+  const save = signature ? saveMemberSignature : saveMemberPhoto;
+  const remove = signature ? deleteMemberSignature : deleteMemberPhoto;
+  const stored = data ? await save(member.id, data) : null;
+  if (stored) tx.onRollback(() => remove(stored));
+  if (previous) tx.onCommit(() => remove(previous));
+  const firstUpload = signature && stored
+    ? 'signature_uploaded_at = COALESCE(signature_uploaded_at, NOW(6)), signature_uploaded_by = COALESCE(signature_uploaded_by, ?),'
+    : '';
+  await tx.execute(
+    `UPDATE members SET ${firstUpload} ${field}_url = ?, ${field}_version = ${field}_version + 1,
+       ${field}_updated_at = NOW(6), ${field}_updated_by = ? WHERE id = ?`,
+    [...(firstUpload ? [actor.id] : []), stored, actor.id, member.id],
+  );
+  // The first upload_photo audit event retains the original uploader and date.
+  const action = (!stored ? 'remove_' : previous ? 'replace_' : 'upload_') + field;
+  await writeAudit(tx, actor, {
+    action, module: 'members', recordId: member.id, ip,
+    description: action + ' for ' + member.member_number + (reason ? ' - ' + reason : ''),
+    newValue: { version: Number(member[field + '_version'] || 0) + 1 },
+  });
+  return stored;
 }

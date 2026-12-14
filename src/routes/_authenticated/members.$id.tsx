@@ -31,7 +31,7 @@ import {
 } from "@/lib/membership-fees.functions";
 import { MembershipFeeReceiptDialog } from "@/components/membership-fee-receipt-dialog";
 import { MemberForm } from "@/components/member-form";
-import { MemberPhotoPanel } from "@/components/member-photo-panel";
+import { MemberIdentityMediaPanels, MemberIdentityOverviewCard } from "@/components/member-photo-panel";
 import { EditDateButton } from "@/components/edit-date-dialog";
 
 import { PageHeader, PermissionGate } from "@/components/app-shell";
@@ -91,7 +91,13 @@ function MemberDetail() {
   const [receipt, setReceipt] = useState<MembershipFeeReceiptPayload | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [appPreviewOpen, setAppPreviewOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState(() => {
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "edit" || tab === "kyc" || tab === "overview") return tab;
+    }
+    return "overview";
+  });
   const { can } = useSession();
 
   const { data, isLoading } = useQuery({
@@ -257,11 +263,11 @@ function MemberDetail() {
         }
       />
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
+      <Tabs value={activeTab === "edit" && !can("members", "edit") ? "overview" : activeTab} onValueChange={setActiveTab}>
         <TabsList className="no-print">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="kyc">KYC &amp; nominees</TabsTrigger>
-          <TabsTrigger value="edit">Edit</TabsTrigger>
+          {can("members", "edit") && <TabsTrigger value="edit">Edit Member</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview" className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -441,6 +447,8 @@ function MemberDetail() {
               </PermissionGate>
             </CardContent>
           </Card>
+
+          <MemberIdentityOverviewCard memberId={id} memberName={member.full_name} />
         </TabsContent>
 
         <TabsContent value="kyc" className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -506,11 +514,16 @@ function MemberDetail() {
             </CardContent>
           </Card>
 
-          <MemberPhotoPanel memberId={id} memberName={member.full_name} />
+
         </TabsContent>
 
 
-        <TabsContent value="edit" className="mt-4">
+        <TabsContent value="edit" className="mt-4 space-y-6">
+          <MemberIdentityMediaPanels key={id}
+            memberId={id}
+            memberName={member.full_name}
+            canEdit={can("members", "edit")}
+          />
           <MemberForm
             mode="edit"
             initial={formValues}

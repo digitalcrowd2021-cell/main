@@ -42,3 +42,7 @@ server/.env.*
 # Backups
 backups/
 server/backups/
+
+# Private member documents and schema snapshots
+uploads/
+savings-schema-*.sql

@@ -58,6 +58,8 @@ export const memberSchema = z.object({
     })
     .default({ kyc_status: "pending", aadhaar_number: "" }),
   nominees: z.array(nomineeSchema).default([]),
+  photo_data_url: z.string().optional().nullable(),
+  signature_data_url: z.string().optional().nullable(),
 });
 
 export type MemberFormValues = z.input<typeof memberSchema>;

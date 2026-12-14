@@ -204,11 +204,6 @@ export function printThermalReceiptUsb(
     <div>* Computer Generated Receipt *</div>
   </div>
 
-  <script>
-    window.onload = function () {
-      setTimeout(function () { window.print(); }, 180);
-    };
-  </script>
 </body>
 </html>`;
 
@@ -218,6 +213,13 @@ export function printThermalReceiptUsb(
   }
   w.document.write(html);
   w.document.close();
+  // Start printing from the opener even when inline scripts are blocked.
+  const logo = w.document.images[0];
+  const print = () => {
+    if (!w.closed) w.print();
+  };
+  const ready = logo?.decode().catch(() => {}) ?? Promise.resolve();
+  void Promise.race([ready, new Promise(resolve => setTimeout(resolve, 1500))]).then(print);
 }
 
 /** Converts the society logo image into a 1-bit ESC/POS GS v 0 raster command for LD0801 (96x96 monochrome). */

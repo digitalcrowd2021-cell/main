@@ -1,9 +1,11 @@
+import { toast } from "sonner";
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowLeft, ArrowLeftRight, BookOpen, Download, Printer } from "lucide-react";
 import { getSavingsStatement } from "@/lib/savings.functions";
+import { SavingsActions } from "@/components/savings-actions";
 import { TransactionDialog, type SavingsAccountRow } from "./savings.index";
 import { useSession } from "@/hooks/use-session";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
@@ -152,13 +154,14 @@ function StatementPage() {
             >
               <Printer className="mr-1.5 size-4" /> Print Passbook
             </Button>
-            {account && (
+            {account && <SavingsActions fixed={account.id} />}
+            {account && can("savings", "create") && (
               <TransactionDialog
                 accounts={[account]}
                 fixedAccountId={account.id}
                 trigger={
                   <Button>
-                    <ArrowLeftRight className="mr-1.5 size-4" /> New transaction
+                    <ArrowLeftRight className="mr-1.5 size-4" /> Other transactions
                   </Button>
                 }
               />

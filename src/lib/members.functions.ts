@@ -103,13 +103,13 @@ export const getMemberPhoto = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
   .validator((input: unknown) => z.object({ id: z.string().min(1) }).parse(input))
   .handler(async ({ data, context }) => {
-    return context.api.post<{ data_url: string | null }>("/members/photo/get", data);
+    return context.api.post<{ data_url: string | null; registered: boolean }>("/members/photo/get", data);
   });
 
 export const uploadMemberPhoto = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
   .validator((input: unknown) =>
-    z.object({ id: z.string().min(1), data_url: z.string().min(20) }).parse(input),
+    z.object({ id: z.string().min(1), data_url: z.string().min(20), reason: z.string().max(300).optional() }).parse(input),
   )
   .handler(async ({ data, context }) => {
     return context.api.post<{ ok: boolean; data_url: string | null }>("/members/photo/upload", data);
@@ -117,7 +117,33 @@ export const uploadMemberPhoto = createServerFn({ method: "POST" })
 
 export const removeMemberPhoto = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
-  .validator((input: unknown) => z.object({ id: z.string().min(1) }).parse(input))
+  .validator((input: unknown) => z.object({ id: z.string().min(1), reason: z.string().max(300).optional() }).parse(input))
   .handler(async ({ data, context }) => {
     return context.api.post<{ ok: boolean }>("/members/photo/remove", data);
+  });
+
+export const getMemberSignature = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) => z.object({ id: z.string().min(1) }).parse(input))
+  .handler(async ({ data, context }) => {
+    return context.api.post<{
+      data_url: string | null;
+      registered: boolean;
+    }>("/members/signature/get", data);
+  });
+
+export const uploadMemberSignature = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) =>
+    z.object({ id: z.string().min(1), data_url: z.string().min(20), reason: z.string().max(300).optional() }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    return context.api.post<{ ok: boolean; data_url: string | null }>("/members/signature/upload", data);
+  });
+
+export const removeMemberSignature = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) => z.object({ id: z.string().min(1), reason: z.string().max(300).optional() }).parse(input))
+  .handler(async ({ data, context }) => {
+    return context.api.post<{ ok: boolean }>("/members/signature/remove", data);
   });

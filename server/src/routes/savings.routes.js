@@ -1,12 +1,17 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
-import { wrap, parse, notFound } from '../lib/http.js';
+import { wrap, parse, notFound, badRequest } from '../lib/http.js';
 import { requirePermission } from '../lib/auth.js';
+import { writeAudit } from '../services/core.js';
+import { resolveSociety } from '../lib/society-scope.js';
+import { issueVerification, verifyRequest } from '../services/withdrawal-verification.js';
 import { clientIp } from '../lib/util.js';
+import { readMemberPhoto, readMemberSignature } from '../lib/member-photos.js';
 import { openSavingsAccount, postSavingsTransaction, reverseSavingsTransaction } from '../services/savings.js';
 
 const router = Router();
+router.use(resolveSociety);
 
 /** Transaction types that increase the savings balance (reversal contras included). */
 export const CREDIT_TYPES = ['deposit', 'interest', 'transfer_in', 'reversal_credit'];
@@ -26,11 +31,20 @@ const openSavingsSchema = z.object({
 const savingsTxnSchema = z.object({
   savings_account_id: z.string().uuid(),
   txn_type: z.enum(['deposit', 'withdrawal', 'transfer_out', 'interest', 'charge']),
-  amount: z.coerce.number().min(0.01),
+  amount: z.coerce.number().finite().min(0.01).refine(
+    n => Number.isSafeInteger(Math.round(n * 100)) && Math.round(n * 100) / 100 === n,
+    'Enter a valid amount with up to two decimal places',
+  ),
   payment_mode: z.enum(['cash', 'bank', 'transfer', 'adjustment']).default('cash'),
   counterparty_account_id: z.string().uuid().optional().or(z.literal('')),
   txn_date: z.string().optional().or(z.literal('')),
   narration: z.string().optional().or(z.literal('')),
+  idempotency_key: z.string().max(120).optional().or(z.literal('')),
+  photo_verified: z.boolean().optional(),
+  signature_verified: z.boolean().optional(),
+  override_approved: z.boolean().optional(),
+  verification_token: z.string().max(2048).optional(),
+  override_reason: z.string().max(500).optional().or(z.literal('')),
 });
 
 const reversalSchema = z.object({
@@ -53,8 +67,15 @@ router.post(
       req.body ?? {},
     );
 
-    const where = member_id ? 'WHERE sa.member_id = ?' : '';
-    const params = member_id ? [member_id] : [];
+    const conditions = ['m.society_id = ?', 'm.deleted_at IS NULL'];
+    const params = [req.user.society_id];
+    if (member_id) { conditions.push('sa.member_id = ?'); params.push(member_id); }
+    if (status && status !== 'all') { conditions.push('sa.status = ?'); params.push(status); }
+    if (search?.trim()) {
+      conditions.push('(m.full_name LIKE ? OR m.member_number LIKE ? OR m.mobile LIKE ? OR sa.account_number LIKE ?)');
+      params.push(...Array(4).fill('%' + search.trim() + '%'));
+    }
+    const where = 'WHERE ' + conditions.join(' AND ');
     const rows = await query(
       `SELECT sa.*,
               JSON_OBJECT('id', m.id, 'member_number', m.member_number, 'full_name', m.full_name,
@@ -67,21 +88,7 @@ router.post(
       params,
     );
 
-    const term = search?.trim().toLowerCase();
-    const items = rows
-      .map((r) => ({ ...r, members: typeof r.members === 'string' ? JSON.parse(r.members) : r.members }))
-      .filter((r) => {
-        const m = r.members;
-        const matches =
-          !term ||
-          m.full_name.toLowerCase().includes(term) ||
-          m.member_number.toLowerCase().includes(term) ||
-          String(m.mobile || '').toLowerCase().includes(term) ||
-          r.account_number.toLowerCase().includes(term);
-        const statusOk = !status || status === 'all' || r.status === status;
-        return matches && statusOk;
-      });
-
+    const items = rows.map(r => ({ ...r, members: typeof r.members === 'string' ? JSON.parse(r.members) : r.members }));
     const totalBalance = items.reduce((sum, r) => sum + Number(r.balance ?? 0), 0);
     res.json({ items, totalBalance });
   }),
@@ -104,8 +111,8 @@ router.post(
                           'city', m.city, 'state', m.state, 'pincode', m.pincode) AS members
          FROM savings_accounts sa
          JOIN members m ON m.id = sa.member_id
-        WHERE sa.id = ?`,
-      [accountId],
+        WHERE sa.id = ? AND m.society_id = ?`,
+      [accountId, req.user.society_id],
     );
     if (!accountRow) throw notFound('Savings account not found');
     const account = { ...accountRow, members: typeof accountRow.members === 'string' ? JSON.parse(accountRow.members) : accountRow.members };
@@ -149,13 +156,85 @@ router.post(
   }),
 );
 
+/** withdrawalContext: latest balance + private member photo & specimen signature for manual verification */
+router.post(
+  '/withdrawal-context',
+  requirePermission('savings', 'create'),
+  wrap(async (req, res) => {
+    const { savings_account_id, purpose } = parse(z.object({
+      savings_account_id: z.string().uuid(),
+      purpose: z.enum(['withdrawal', 'deposit']).default('withdrawal'),
+    }), req.body);
+    const row = await queryOne(
+      `SELECT sa.id, sa.account_number, sa.balance, sa.interest_rate, sa.status, sa.opened_date,
+              m.id AS member_id, m.member_number, m.full_name, m.mobile, m.status AS member_status,
+              m.photo_url, m.signature_url, m.photo_version, m.signature_version
+         FROM savings_accounts sa
+         JOIN members m ON m.id = sa.member_id
+        WHERE sa.id = ? AND m.deleted_at IS NULL AND m.society_id = ?
+        LIMIT 1`,
+      [savings_account_id, req.user.society_id],
+    );
+    if (!row) throw notFound('Savings account not found');
+
+    const [photoDataUrl, signatureDataUrl] = purpose === 'deposit' ? [null, null] : await Promise.all([
+      readMemberPhoto(row.photo_url),
+      readMemberSignature(row.signature_url),
+    ]);
+
+    if (photoDataUrl || signatureDataUrl) await transaction(tx => writeAudit(tx, req.user, {
+      action: 'view_withdrawal_identity', module: 'savings', recordId: row.id, ip: clientIp(req),
+      description: 'Requested withdrawal verification for ' + row.account_number,
+    }));
+    const currentBalance = Number(row.balance ?? 0);
+    const minimumBalance = 0; // Cash/savings withdrawals do not apply the ₹500 fund-transfer lock
+    const availableBalance = Math.max(0, currentBalance - minimumBalance);
+
+    res.json({
+      account: {
+        id: row.id,
+        account_number: row.account_number,
+        balance: currentBalance,
+        interest_rate: Number(row.interest_rate ?? 0),
+        status: row.status,
+        opened_date: row.opened_date,
+        minimum_balance: minimumBalance,
+        available_withdrawal_balance: availableBalance,
+      },
+      member: {
+        id: row.member_id,
+        member_number: row.member_number,
+        full_name: row.full_name,
+        mobile: row.mobile,
+        status: row.member_status,
+        photo_version: Number(row.photo_version ?? 0),
+        signature_version: Number(row.signature_version ?? 0),
+      },
+      photo_data_url: photoDataUrl,
+      signature_data_url: signatureDataUrl,
+      ...(photoDataUrl && signatureDataUrl ? issueVerification(req, row, photoDataUrl, signatureDataUrl) : {}),
+    });
+  }),
+);
+
 /** postSavingsTransaction */
 router.post(
   '/transaction',
   requirePermission('savings', 'create'),
   wrap(async (req, res) => {
     const payload = parse(savingsTxnSchema, req.body);
-    const result = await transaction((tx) => postSavingsTransaction(tx, req.user, payload, clientIp(req)));
+    if (['withdrawal', 'deposit'].includes(payload.txn_type) && payload.payment_mode === 'transfer') {
+      throw badRequest('Choose cash, bank or adjustment');
+    }
+    const verification = payload.txn_type === 'withdrawal' ? verifyRequest(req, payload) : null;
+    const result = await transaction((tx) =>
+      postSavingsTransaction(
+        tx,
+        req.user,
+        { ...payload, verification },
+        clientIp(req),
+      ),
+    );
     res.json(result);
   }),
 );

@@ -1,10 +1,11 @@
+import { checkLockedIdentity } from './withdrawal-verification.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, writeAudit } from './core.js';
 
 /** open_savings_account() */
 export async function openSavingsAccount(tx, actor, payload, ip) {
-  const member = await tx.queryOne('SELECT society_id FROM members WHERE id = ?', [payload.member_id]);
+  const member = await tx.queryOne('SELECT society_id FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL', [payload.member_id, actor.society_id]);
   if (!member) throw notFound('Member not found');
   const societyId = member.society_id;
   const accountNumber = await nextSeriesNumber(tx, societyId, 'savings');
@@ -41,7 +42,8 @@ export async function openSavingsAccount(tx, actor, payload, ip) {
 }
 
 /** post_savings_transaction() */
-export async function postSavingsTransaction(tx, actor, payload) {
+export async function postSavingsTransaction(tx, actor, payload, ip = null) {
+  const idem = orNull(String(payload.idempotency_key || '').trim());
   const type = payload.txn_type;
   const amount = money(payload.amount);
   let mode = payload.payment_mode || 'cash';
@@ -55,8 +57,29 @@ export async function postSavingsTransaction(tx, actor, payload) {
   if (!account) throw notFound('Savings account not found');
   if (account.status !== 'active') throw badRequest('Savings account is not active');
 
-  const member = await tx.queryOne('SELECT society_id FROM members WHERE id = ?', [account.member_id]);
-  const societyId = member?.society_id;
+  const member = await tx.queryOne(
+    `SELECT id, society_id, photo_url, signature_url, photo_version, signature_version
+       FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL FOR UPDATE`,
+    [account.member_id, actor.society_id],
+  );
+  if (!member) throw notFound('Member not found');
+  const societyId = member.society_id;
+
+  if (idem) {
+    const existing = await tx.queryOne(
+      'SELECT * FROM savings_transactions WHERE idempotency_key = ? LIMIT 1', [idem],
+    );
+    if (existing) {
+      if (existing.created_by !== actor.id || existing.savings_account_id !== account.id ||
+          existing.txn_type !== type || Number(existing.amount) !== amount || existing.payment_mode !== mode ||
+          existing.txn_date !== date || existing.narration !== orNull(payload.narration)) {
+        throw badRequest('This request has already been used');
+      }
+      return { id: existing.id, txn_number: existing.txn_number, receipt_number: existing.receipt_number,
+        balance: money(existing.balance_after), idempotent: true };
+    }
+  }
+  if (type === 'withdrawal') await checkLockedIdentity(member, account, payload.verification);
 
   const txnNumber = await nextSeriesNumber(tx, societyId, 'savings_txn');
   const receiptNumber = await nextSeriesNumber(tx, societyId, 'receipt');
@@ -163,8 +186,8 @@ export async function postSavingsTransaction(tx, actor, payload) {
   const txnId = newId();
   await tx.execute(
     `INSERT INTO savings_transactions (id, society_id, savings_account_id, member_id, txn_number, receipt_number,
-        txn_type, amount, balance_after, payment_mode, counterparty_account_id, txn_date, narration, journal_entry_id, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        txn_type, amount, balance_after, payment_mode, counterparty_account_id, txn_date, narration, journal_entry_id, created_by, idempotency_key)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       txnId,
       societyId,
@@ -181,8 +204,27 @@ export async function postSavingsTransaction(tx, actor, payload) {
       orNull(payload.narration),
       journalId,
       actor.id,
+      idem,
     ],
   );
+
+  if (type === 'withdrawal') {
+    await tx.execute(
+      `INSERT INTO savings_withdrawal_verifications
+        (id, society_id, savings_transaction_id, member_id, savings_account_id,
+         photo_verified, signature_verified, verified_by, verified_at, photo_version, signature_version)
+       VALUES (?, ?, ?, ?, ?, 1, 1, ?, NOW(6), ?, ?)`,
+      [newId(), societyId, txnId, member.id, account.id, actor.id, member.photo_version, member.signature_version],
+    );
+  }
+  if (type === 'deposit' || type === 'withdrawal') {
+    await writeAudit(tx, actor, {
+      action: type === 'deposit' ? 'deposit' : 'withdrawal_verified',
+      module: 'savings', recordId: txnId, ip,
+      description: 'Savings ' + type + ' ' + txnNumber + ' (' + account.account_number + ')',
+      newValue: { amount, balance, receiptNumber },
+    });
+  }
 
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber, balance };
 }
@@ -196,7 +238,7 @@ export async function reverseSavingsTransaction(tx, actor, payload, ip) {
   const src = await tx.queryOne('SELECT * FROM savings_transactions WHERE id = ? FOR UPDATE', [
     payload.transaction_id,
   ]);
-  if (!src) throw notFound('Transaction not found');
+  if (!src || src.society_id !== actor.society_id) throw notFound('Transaction not found');
   if (src.is_reversed) throw badRequest(`Transaction ${src.txn_number} is already reversed`);
   if (src.reversal_of) throw badRequest('A reversal entry cannot itself be reversed');
 

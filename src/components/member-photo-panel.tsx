@@ -1,99 +1,244 @@
-import { useRef, useState } from "react";
+import { useSession } from "@/hooks/use-session";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Trash2, Upload } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { MemberAvatar } from "@/components/member/member-avatar";
-import { getMemberPhoto, removeMemberPhoto, uploadMemberPhoto } from "@/lib/members.functions";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ImageCropUpload } from "@/components/image-crop-upload";
+import {
+  getMemberPhoto,
+  getMemberSignature,
+  removeMemberPhoto,
+  removeMemberSignature,
+  uploadMemberPhoto,
+  uploadMemberSignature,
+} from "@/lib/members.functions";
 
-const MAX_BYTES = 2 * 1024 * 1024;
+type PendingMediaAction = {
+  kind: "photo" | "signature";
+  dataUrl: string | null;
+};
 
-/** Staff-side profile photo management for a single member. */
-export function MemberPhotoPanel({ memberId, memberName }: { memberId: string; memberName: string }) {
+/** Staff-side Photograph & Specimen Signature management for an existing member. */
+export function MemberIdentityMediaPanels({
+  memberId,
+  memberName,
+  canEdit = false,
+}: {
+  memberId: string;
+  memberName: string;
+  canEdit?: boolean;
+}) {
   const fetchPhoto = useServerFn(getMemberPhoto);
-  const upload = useServerFn(uploadMemberPhoto);
-  const remove = useServerFn(removeMemberPhoto);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const uploadPhoto = useServerFn(uploadMemberPhoto);
+  const removePhoto = useServerFn(removeMemberPhoto);
+  const fetchSig = useServerFn(getMemberSignature);
+  const uploadSig = useServerFn(uploadMemberSignature);
+  const removeSig = useServerFn(removeMemberSignature);
+
   const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingMediaAction | null>(null);
+  const [reason, setReason] = useState("");
 
   const photo = useQuery({
+    gcTime: 0,
     queryKey: ["member-photo", memberId],
     queryFn: () => fetchPhoto({ data: { id: memberId } }),
   });
+  const signature = useQuery({
+    gcTime: 0,
+    queryKey: ["member-signature", memberId],
+    queryFn: () => fetchSig({ data: { id: memberId } }),
+  });
 
-  async function handleFile(file: File) {
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please choose an image file");
-      return;
-    }
-    if (file.size > MAX_BYTES) {
-      toast.error("Image must be 2 MB or smaller");
-      return;
-    }
+  const executeMediaChange = async (
+    kind: "photo" | "signature",
+    dataUrl: string | null,
+    changeReason?: string,
+  ) => {
     setBusy(true);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error("Could not read the file"));
-        reader.readAsDataURL(file);
-      });
-      await upload({ data: { id: memberId, data_url: dataUrl } });
-      await photo.refetch();
-      toast.success("Profile photo updated");
+      if (kind === "photo") {
+        if (dataUrl) {
+          await uploadPhoto({ data: { id: memberId, data_url: dataUrl, reason: changeReason } });
+          toast.success("Member photograph saved");
+        } else {
+          await removePhoto({ data: { id: memberId, reason: changeReason } });
+          toast.success("Member photograph removed");
+        }
+        await photo.refetch();
+      } else {
+        if (dataUrl) {
+          await uploadSig({ data: { id: memberId, data_url: dataUrl, reason: changeReason } });
+          toast.success("Specimen signature saved");
+        } else {
+          await removeSig({ data: { id: memberId, reason: changeReason } });
+          toast.success("Specimen signature removed");
+        }
+        await signature.refetch();
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed");
+      toast.error(err instanceof Error ? err.message : "Could not update member media");
     } finally {
       setBusy(false);
-      if (inputRef.current) inputRef.current.value = "";
     }
-  }
+  };
+
+  const handleRequestChange = async (kind: "photo" | "signature", dataUrl: string | null) => {
+    const existing = kind === "photo" ? photo.data?.registered : signature.data?.registered;
+    if (existing) {
+      setReason("");
+      setPendingAction({ kind, dataUrl });
+      return;
+    }
+    await executeMediaChange(kind, dataUrl);
+  };
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Profile photo</CardTitle>
-        <CardDescription>Shown to the member throughout the member portal. JPG or PNG, up to 2 MB.</CardDescription>
+        <CardTitle>Photograph &amp; Specimen Signature</CardTitle>
+        <CardDescription>
+          Changes for {memberName} save immediately. Only the photograph appears on the membership application. JPG
+          or PNG up to 2 MB.
+        </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-wrap items-center gap-4">
-        <MemberAvatar name={memberName} photo={photo.data?.data_url ?? null} className="size-20 text-lg" />
-        <div className="flex flex-wrap gap-2">
-          <input
-            ref={inputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleFile(file);
-            }}
-          />
-          <Button variant="outline" disabled={busy} onClick={() => inputRef.current?.click()}>
-            <Upload className="mr-1.5 size-4" />
-            {photo.data?.data_url ? "Replace photo" : "Upload photo"}
-          </Button>
-          {photo.data?.data_url && (
+      <CardContent className="grid gap-4 md:grid-cols-2">
+        <ImageCropUpload
+          label="Member Photograph"
+          description="Passport-size portrait photo (JPG/PNG)"
+          value={photo.data?.data_url ?? null}
+          onChange={(dataUrl) => handleRequestChange("photo", dataUrl)}
+          aspectRatio={3.5 / 4.5}
+          outputWidth={350}
+          preservePng={false}
+          disabled={!canEdit || busy || !photo.data || !signature.data}
+          variant="photo"
+        />
+        <ImageCropUpload
+          label="Member Specimen Signature"
+          description="Clear handwritten signature on white/transparent background"
+          value={signature.data?.data_url ?? null}
+          onChange={(dataUrl) => handleRequestChange("signature", dataUrl)}
+          aspectRatio={3}
+          outputWidth={540}
+          preservePng={true}
+          disabled={!canEdit || busy || !photo.data || !signature.data}
+          variant="signature"
+        />
+      </CardContent>
+
+      <Dialog open={!!pendingAction} onOpenChange={(o) => !o && setPendingAction(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{pendingAction?.dataUrl ? "Confirm Replacement" : "Confirm Removal"}</DialogTitle>
+            <DialogDescription>
+              Provide an audit reason for {pendingAction?.dataUrl ? "replacing" : "removing"} this member&apos;s{" "}
+              {pendingAction?.kind === "photo" ? "photograph" : "specimen signature"}.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="media-reason">Reason for change *</Label>
+            <Input
+              id="media-reason"
+              placeholder="e.g. Clearer passport photo / Updated signature"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPendingAction(null)} disabled={busy}>
+              Cancel
+            </Button>
             <Button
-              variant="ghost"
-              disabled={busy}
+              type="button"
+              disabled={busy || reason.trim().length < 3}
               onClick={async () => {
-                setBusy(true);
-                try {
-                  await remove({ data: { id: memberId } });
-                  await photo.refetch();
-                  toast.success("Profile photo removed");
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "Could not remove the photo");
-                } finally {
-                  setBusy(false);
-                }
+                if (!pendingAction) return;
+                const action = pendingAction;
+                setPendingAction(null);
+                await executeMediaChange(action.kind, action.dataUrl, reason.trim());
               }}
             >
-              <Trash2 className="mr-1.5 size-4" /> Remove
+              {busy ? "Saving…" : "Confirm"}
             </Button>
-          )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  );
+}
+
+/** Read-only display of saved photograph & specimen signature on Member Overview. */
+export function MemberIdentityOverviewCard({ memberId, memberName }: { memberId: string; memberName: string }) {
+  const { can } = useSession();
+  const viewSignature = can("members", "edit") || can("savings", "create");
+  const fetchPhoto = useServerFn(getMemberPhoto);
+  const fetchSig = useServerFn(getMemberSignature);
+
+  const photo = useQuery({
+    gcTime: 0,
+    queryKey: ["member-photo", memberId],
+    queryFn: () => fetchPhoto({ data: { id: memberId } }),
+  });
+  const signature = useQuery({
+    enabled: viewSignature,
+    gcTime: 0,
+    queryKey: ["member-signature", memberId],
+    queryFn: () => fetchSig({ data: { id: memberId } }),
+  });
+
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader>
+        <CardTitle>Photograph &amp; Specimen Signature</CardTitle>
+        <CardDescription>Registered identity verification media for {memberName}</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4 md:grid-cols-2">
+        <div className="rounded-lg border p-3">
+          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Member Photograph
+          </p>
+          <div className="flex h-36 items-center justify-center overflow-hidden rounded border bg-white">
+            {photo.data?.data_url ? (
+              <img
+                src={photo.data.data_url}
+                alt={`${memberName} photo`}
+                className="h-full w-auto object-contain"
+              />
+            ) : (
+              <span className="text-xs text-muted-foreground">Photograph not uploaded</span>
+            )}
+          </div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Specimen Signature
+          </p>
+          <div className="flex h-36 items-center justify-center overflow-hidden rounded border bg-white p-2">
+            {viewSignature && signature.data?.data_url ? (
+              <img
+                src={signature.data.data_url}
+                alt={`${memberName} signature`}
+                className="max-h-full max-w-full object-contain"
+              />
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                {viewSignature ? "Specimen signature not uploaded" : "Access restricted"}
+              </span>
+            )}
+          </div>
         </div>
       </CardContent>
     </Card>

@@ -40,9 +40,13 @@ export async function execute(sql, params = []) {
  */
 export async function transaction(fn) {
   const conn = await pool.getConnection();
+  const rollbackTasks = [];
+  const commitTasks = [];
   try {
     await conn.beginTransaction();
     const tx = {
+      onRollback: (task) => rollbackTasks.push(task),
+      onCommit: (task) => commitTasks.push(task),
       raw: conn,
       async query(sql, params = []) {
         const [rows] = await conn.query(sql, params);
@@ -59,6 +63,7 @@ export async function transaction(fn) {
     };
     const result = await fn(tx);
     await conn.commit();
+    await Promise.allSettled(commitTasks.map(task => Promise.resolve().then(task)));
     return result;
   } catch (error) {
     try {
@@ -66,6 +71,7 @@ export async function transaction(fn) {
     } catch {
       /* ignore */
     }
+    await Promise.allSettled(rollbackTasks.map(task => Promise.resolve().then(task)));
     throw error;
   } finally {
     conn.release();

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { listSavingsAccounts, openSavingsAccount, postSavingsTransaction } from "@/lib/savings.functions";
 import { useSession } from "@/hooks/use-session";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
+import { SavingsActions } from "@/components/savings-actions";
 import { MemberPicker } from "@/components/member-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,7 +52,7 @@ export type SavingsAccountRow = {
 };
 
 function SavingsPage() {
-  const { session } = useSession();
+  const { session, can } = useSession();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
 
@@ -98,8 +99,8 @@ function SavingsPage() {
             >
               <Printer className="mr-1.5 size-4" /> Print / PDF
             </Button>
-            <TransactionDialog accounts={rows} />
-            <OpenAccountDialog />
+            <SavingsActions />
+            {can("savings", "create") && <OpenAccountDialog />}
           </>
         }
       />
@@ -118,6 +119,7 @@ function SavingsPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {can("savings", "create") && <TransactionDialog accounts={rows} />}
           <Select value={status} onValueChange={setStatus}>
             <SelectTrigger className="w-40">
               <SelectValue />
@@ -240,7 +242,7 @@ function OpenAccountDialog() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button>
-          <Plus className="mr-1.5 size-4" /> Open account
+          <Plus className="mr-1.5 size-4" /> Open Account
         </Button>
       </DialogTrigger>
       <DialogContent>
@@ -309,7 +311,7 @@ export function TransactionDialog({
   const [selectedMemberId, setSelectedMemberId] = useState("");
   const [accountId, setAccountId] = useState(fixedAccountId ?? "");
   const [counterparty, setCounterparty] = useState("");
-  const [txnType, setTxnType] = useState("deposit");
+  const [txnType, setTxnType] = useState("transfer_out");
   const [amount, setAmount] = useState("1000");
   const [mode, setMode] = useState("cash");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
@@ -346,7 +348,7 @@ export function TransactionDialog({
       post({
         data: {
           savings_account_id: accountId,
-          txn_type: txnType as "deposit",
+          txn_type: txnType as "transfer_out" | "charge" | "interest",
           amount: Number(amount),
           payment_mode: (txnType === "transfer_out" ? "transfer" : mode) as "cash",
           counterparty_account_id: counterparty,
@@ -388,7 +390,7 @@ export function TransactionDialog({
       <DialogTrigger asChild>
         {trigger ?? (
           <Button variant="outline">
-            <ArrowLeftRight className="mr-1.5 size-4" /> Deposit / Withdraw
+            <ArrowLeftRight className="mr-1.5 size-4" /> Other transactions
           </Button>
         )}
       </DialogTrigger>
@@ -472,8 +474,6 @@ export function TransactionDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="deposit">Deposit</SelectItem>
-                  <SelectItem value="withdrawal">Withdrawal</SelectItem>
                   <SelectItem value="transfer_out">Transfer to account</SelectItem>
                   <SelectItem value="interest">Interest credit</SelectItem>
                   <SelectItem value="charge">Service charge</SelectItem>

@@ -11,6 +11,11 @@ export default defineConfig({
       host: "0.0.0.0",
       port: 8080,
       strictPort: true,
+      fs: {
+        // Preserve Vite's default exclusions and keep private API storage out of the dev server.
+        deny: [".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**",
+          "**/uploads/**", "**/backups/**", "**/savings-schema-*.sql"],
+      },
       allowedHosts: [
         "unitycredit.in",
         "www.unitycredit.in",

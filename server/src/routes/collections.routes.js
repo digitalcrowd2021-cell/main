@@ -59,7 +59,7 @@ router.post(
                     st.created_at, m.member_number, m.full_name
                FROM savings_transactions st
                JOIN members m ON m.id = st.member_id
-               ${whereSql(["st.txn_type IN ('deposit','interest')", "st.payment_mode <> 'transfer'"])
+               ${whereSql(["st.txn_type IN ('deposit','interest')", "payment_mode <> 'transfer'"])
                  .replaceAll('txn_date', 'st.txn_date')
                  .replaceAll('payment_mode', 'st.payment_mode')}
               ORDER BY st.txn_date DESC

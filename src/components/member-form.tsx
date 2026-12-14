@@ -10,6 +10,7 @@ import { useSession } from "@/hooks/use-session";
 import { formatDate } from "@/lib/format";
 import { GENDERS, INDIAN_STATES, KYC_STATUSES, MEMBER_STATUSES, RELATIONSHIPS } from "@/lib/constants";
 import { memberSchema, type MemberFormValues } from "@/lib/schemas";
+import { ImageCropUpload } from "@/components/image-crop-upload";
 import { toast } from "sonner";
 
 export const emptyMember: MemberFormValues = {
@@ -209,6 +210,36 @@ export function MemberForm({
           </Field>
         </CardContent>
       </Card>
+
+      {mode === "create" && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Photograph &amp; Specimen Signature</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-4 md:grid-cols-2">
+            <ImageCropUpload
+              label="Member Photograph"
+              description="Passport-size photo (JPG, JPEG, PNG — max 2 MB)"
+              value={values.photo_data_url ?? null}
+              onChange={(dataUrl) => set({ photo_data_url: dataUrl })}
+              aspectRatio={3.5 / 4.5}
+              outputWidth={350}
+              preservePng={false}
+              variant="photo"
+            />
+            <ImageCropUpload
+              label="Member Specimen Signature"
+              description="Handwritten signature on white/transparent background (JPG/PNG)"
+              value={values.signature_data_url ?? null}
+              onChange={(dataUrl) => set({ signature_data_url: dataUrl })}
+              aspectRatio={3}
+              outputWidth={540}
+              preservePng={true}
+              variant="signature"
+            />
+          </CardContent>
+        </Card>
+      )}
 
       {mode === "create" && (
         <Card>

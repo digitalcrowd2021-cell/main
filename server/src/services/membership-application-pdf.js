@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import sharp from 'sharp';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { query, queryOne } from '../db.js';
 import { notFound } from '../lib/http.js';
@@ -27,11 +28,9 @@ async function getTemplateBytes() {
 async function readMemberPhotoBuffer(photoPath) {
   if (!photoPath) return null;
   const fileName = path.basename(String(photoPath));
-  const ext = path.extname(fileName).slice(1).toLowerCase();
   for (const dir of [UPLOAD_DIR, UPLOAD_DIR_ALT]) {
     try {
-      const buf = await fs.readFile(path.join(dir, fileName));
-      return { buffer: buf, ext };
+      return await fs.readFile(path.join(dir, fileName));
     } catch {
       // try next dir
     }
@@ -81,31 +80,25 @@ function lastFourDigits(val) {
 }
 
 function wrapText(font, text, fontSize, maxWidth, maxLines = 2) {
-  const clean = cleanText(text);
-  if (!clean) return [];
-  const words = clean.split(' ');
+  let remaining = cleanText(text);
   const lines = [];
-  let current = '';
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      current = word;
-      if (lines.length >= maxLines) break;
+  while (remaining && lines.length < maxLines) {
+    let end = 0;
+    while (end < remaining.length &&
+      font.widthOfTextAtSize(remaining.slice(0, end + 1), fontSize) <= maxWidth) end++;
+    if (end < remaining.length) {
+      const space = remaining.lastIndexOf(' ', end);
+      if (space > 0) end = space;
     }
+    lines.push(remaining.slice(0, end));
+    remaining = remaining.slice(end).trimStart();
   }
-  if (current && lines.length < maxLines) {
-    lines.push(current);
-  } else if (current && lines.length === maxLines) {
-    let last = lines[maxLines - 1];
-    while (last.length > 3 && font.widthOfTextAtSize(`${last}...`, fontSize) > maxWidth) {
-      last = last.slice(0, -1);
-    }
-    lines[maxLines - 1] = `${last}...`;
+  if (remaining) {
+    if (fontSize > 7) return wrapText(font, text, fontSize - 0.5, maxWidth, maxLines);
+    const last = lines.pop();
+    lines.push(fitText(font, last + ' ' + remaining, maxWidth, fontSize, fontSize).text);
   }
-  return lines;
+  return { lines, fontSize };
 }
 
 function fitText(font, text, maxWidth, startSize = 9.5, minSize = 7) {
@@ -113,13 +106,14 @@ function fitText(font, text, maxWidth, startSize = 9.5, minSize = 7) {
   if (!clean) return { text: '', size: startSize };
   let size = startSize;
   while (size > minSize && font.widthOfTextAtSize(clean, size) > maxWidth) {
-    size -= 0.5;
+    size = Math.max(minSize, size - 0.5);
   }
+  if (font.widthOfTextAtSize(clean, size) <= maxWidth) return { text: clean, size };
   let out = clean;
-  while (out.length > 3 && font.widthOfTextAtSize(out, size) > maxWidth) {
+  while (out.length && font.widthOfTextAtSize(out + '...', size) > maxWidth) {
     out = out.slice(0, -1);
   }
-  return { text: out, size };
+  return { text: out.trimEnd() + '...', size };
 }
 
 /** Fetch read-only member application payload + missing field diagnostics (never mutates data). */
@@ -154,7 +148,10 @@ export async function getMemberApplicationData(memberId, { canRevealPan = false 
       [memberId],
     ),
     query(
-      `SELECT account_number, shares_count, share_value, total_amount
+      `SELECT shares_count, total_amount,
+              (SELECT certificate_number FROM share_certificates c
+                WHERE c.share_account_id = share_accounts.id AND c.member_id = share_accounts.member_id
+                  AND c.status = 'active' ORDER BY issued_date, created_at, id LIMIT 1) AS certificate_number
          FROM share_accounts
         WHERE member_id = ? AND status = 'active'
         ORDER BY opened_date ASC, created_at ASC`,
@@ -165,7 +162,7 @@ export async function getMemberApplicationData(memberId, { canRevealPan = false 
   const applicationDate = toIsoDateOnly(member.joined_date) || toIsoDateOnly(member.created_at);
   const totalShares = (shareAccounts || []).reduce((s, a) => s + Number(a.shares_count ?? 0), 0);
   const totalShareAmount = (shareAccounts || []).reduce((s, a) => s + Number(a.total_amount ?? 0), 0);
-  const shareCertNo = cleanText(shareAccounts?.[0]?.account_number);
+  const shareCertNo = cleanText(shareAccounts.find(a => a.certificate_number)?.certificate_number);
 
   let kycSummary = '';
   if (cleanText(kyc?.aadhaar_number)) {
@@ -248,6 +245,10 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
     getMemberApplicationData(memberId, { canRevealPan }),
   ]);
 
+  return renderMembershipApplicationPdf(templateBytes, appData);
+}
+
+export async function renderMembershipApplicationPdf(templateBytes, appData) {
   const pdfDoc = await PDFDocument.load(templateBytes);
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
@@ -265,9 +266,9 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
   };
 
   const drawWrapped = (page, text, x, yTop, maxW, lineHeight = 10, size = 9, maxLines = 2) => {
-    const lines = wrapText(font, text, size, maxW, maxLines);
+    const { lines, fontSize } = wrapText(font, text, size, maxW, maxLines);
     lines.forEach((line, idx) => {
-      page.drawText(line, { x, y: yTop - idx * lineHeight, size, font, color: ink });
+      page.drawText(line, { x, y: yTop - idx * lineHeight, size: fontSize, font, color: ink });
     });
   };
 
@@ -277,12 +278,14 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
   // Passport photograph in top-right box (cover placeholder text + preserve aspect ratio)
   if (cleanText(m.photo_url)) {
     const photo = await readMemberPhotoBuffer(m.photo_url);
-    if (photo && (photo.ext === 'jpg' || photo.ext === 'jpeg' || photo.ext === 'png')) {
+    if (photo) {
       try {
-        const img =
-          photo.ext === 'png'
-            ? await pdfDoc.embedPng(photo.buffer)
-            : await pdfDoc.embedJpg(photo.buffer);
+        const png = await sharp(photo, { limitInputPixels: 64000000 })
+          .rotate()
+          .resize(350, 292, { fit: 'inside', withoutEnlargement: true })
+          .png()
+          .toBuffer();
+        const img = await pdfDoc.embedPng(png);
         const boxX = 471;
         const boxY = 669;
         const boxW = 84;
@@ -341,6 +344,12 @@ export async function generateMembershipApplicationPdf(memberId, { canRevealPan 
     drawWrapped(page1, appData.nominee.address, 86, 433, 238, 9, 8.5, 1);
     drawSingle(page1, appData.nominee.age ? `${appData.nominee.age} yrs` : '', 362, 433, 80, 9);
     drawSingle(page1, appData.nominee.mobile, 114, 416, 180, 9);
+  }
+
+  // The master has a blank fee slot. Never infer payment from the form.
+  if (appData.membershipFee) {
+    const amount = appData.membershipFee.amount;
+    drawSingle(page1, 'Rs. ' + amount.toFixed(2), 420.91, 408.72, 118, 8.75, true);
   }
 
   // Row 7: Share Amount & Number of shares

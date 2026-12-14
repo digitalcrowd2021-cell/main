@@ -27,9 +27,12 @@ export function parse(schema, value) {
 }
 
 export function errorHandler(err, req, res, _next) {
+  if (err.type === 'entity.too.large' || err.type === 'entity.parse.failed') {
+    return res.status(err.status).json({ error: 'Invalid or oversized request body' });
+  }
   const status = err instanceof ApiError ? err.status : 500;
   if (status >= 500) {
-    console.error(`[api] ${req.method} ${req.originalUrl} ->`, err);
+    console.error(`[api] ${req.method} ${req.originalUrl} ->`, err.code || err.name);
   }
   const message =
     status >= 500 && process.env.NODE_ENV === 'production'

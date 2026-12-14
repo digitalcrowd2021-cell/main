@@ -1,15 +1,26 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
-import { parse, wrap, notFound } from '../lib/http.js';
+import { parse, wrap, notFound, forbidden } from '../lib/http.js';
 import { requirePermission, hasPermission, hashPassword } from '../lib/auth.js';
 import { clientIp, newId, orNull } from '../lib/util.js';
-import { createMember as createMemberSvc } from '../services/members.js';
-import { deleteMemberPhoto, readMemberPhoto, saveMemberPhoto } from '../lib/member-photos.js';
+import { changeMedia, createMember as createMemberSvc } from '../services/members.js';
+import { resolveSociety } from '../lib/society-scope.js';
+import { readMemberPhoto, readMemberSignature } from '../lib/member-photos.js';
 import { writeAudit } from '../services/core.js';
 import { generateMembershipApplicationPdf, getMemberApplicationData } from '../services/membership-application-pdf.js';
 
 const router = Router();
+router.use(resolveSociety);
+
+async function scopedMember(req, id, tx) {
+  const sql = 'SELECT * FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL';
+  const args = [id, req.user.society_id];
+  const row = tx ? await tx.queryOne(sql + ' FOR UPDATE', args) : await queryOne(sql, args);
+  if (!row) throw notFound('Member not found');
+  return row;
+}
+
 
 const SORT_COLUMNS = new Set([
   'created_at',
@@ -72,6 +83,8 @@ const memberSchema = z.object({
       }),
     )
     .optional(),
+  photo_data_url: z.string().optional().nullable(),
+  signature_data_url: z.string().optional().nullable(),
 });
 
 router.post(
@@ -82,8 +95,8 @@ router.post(
     const sortBy = SORT_COLUMNS.has(data.sortBy) ? data.sortBy : 'created_at';
     const sortDir = data.sortDir === 'asc' ? 'ASC' : 'DESC';
 
-    const where = ['m.deleted_at IS NULL'];
-    const params = [];
+    const where = ['m.deleted_at IS NULL', 'm.society_id = ?'];
+    const params = [req.user.society_id];
     if (data.search) {
       const term = `%${data.search.trim()}%`;
       where.push(`(
@@ -150,9 +163,9 @@ router.post(
   requirePermission('members', 'view'),
   wrap(async (req, res) => {
     const data = parse(z.object({ id: z.string().min(1) }), req.body);
-    const row = await queryOne('SELECT * FROM members WHERE id = ?', [data.id]);
+    const row = await scopedMember(req, data.id);
     if (!row) throw notFound('Member not found');
-    const { password_hash, ...member } = row;
+    const { password_hash, signature_url, photo_url, ...member } = row;
     member.has_portal_password = !!password_hash;
 
     const [kyc, nominees, documents] = await Promise.all([
@@ -193,6 +206,8 @@ router.post(
   requirePermission('members', 'create'),
   wrap(async (req, res) => {
     const data = parse(memberSchema, req.body);
+    if (data.society_id && data.society_id !== req.user.society_id) throw forbidden('Invalid society');
+    data.society_id = req.user.society_id;
     const result = await transaction((tx) => createMemberSvc(tx, req.user, data, clientIp(req)));
     res.json(result);
   }),
@@ -206,7 +221,7 @@ router.post(
     const { kyc, nominees, ...member } = data.values;
 
     await transaction(async (tx) => {
-      const before = await tx.queryOne('SELECT * FROM members WHERE id = ?', [data.id]);
+      const before = await scopedMember(req, data.id, tx);
       if (!before) throw notFound('Member not found');
 
       const { badRequest } = await import('../lib/http.js');
@@ -314,8 +329,8 @@ router.post(
         module: 'members',
         recordId: data.id,
         description: `Updated member ${before.member_number}`,
-        oldValue: before,
-        newValue: data.values,
+        oldValue: { ...before, password_hash: undefined, photo_url: undefined, signature_url: undefined },
+        newValue: { ...data.values, password: undefined, photo_data_url: undefined, signature_data_url: undefined },
         ip: clientIp(req),
       });
     });
@@ -416,9 +431,9 @@ router.post(
     const term = `%${data.term.trim()}%`;
     const members = await query(
       `SELECT id, member_number, full_name, mobile, status FROM members
-        WHERE deleted_at IS NULL AND (full_name LIKE ? OR member_number LIKE ? OR mobile LIKE ?)
+        WHERE society_id = ? AND deleted_at IS NULL AND (full_name LIKE ? OR member_number LIKE ? OR mobile LIKE ?)
         LIMIT 8`,
-      [term, term, term],
+      [req.user.society_id, term, term, term],
     );
     res.json({ members: members ?? [] });
   }),
@@ -505,67 +520,44 @@ router.post(
 
 /* --------------------------------------------------- member profile photo */
 
-router.post(
-  '/photo/get',
-  requirePermission('members', 'view'),
-  wrap(async (req, res) => {
-    const data = parse(z.object({ id: z.string().min(1) }), req.body);
-    const row = await queryOne('SELECT photo_url FROM members WHERE id = ?', [data.id]);
-    if (!row) throw notFound('Member not found');
-    res.json({ data_url: await readMemberPhoto(row.photo_url) });
-  }),
-);
+for (const kind of ['photo', 'signature']) {
+  const read = kind === 'photo' ? readMemberPhoto : readMemberSignature;
+  router.post('/' + kind + '/get', requirePermission('members', 'view'), wrap(async (req, res) => {
+    if (kind === 'signature' && !hasPermission(req, 'members', 'edit') && !hasPermission(req, 'savings', 'create')) {
+      throw forbidden('Specimen signature access denied');
+    }
+    const { id } = parse(z.object({ id: z.string().uuid() }), req.body);
+    const member = await scopedMember(req, id);
+    const stored = member[kind + '_url'];
+    if (stored) await transaction(tx => writeAudit(tx, req.user, {
+      action: 'view_' + kind, module: 'members', recordId: id, ip: clientIp(req),
+      description: 'Requested registered ' + kind + ' for ' + member.member_number,
+    }));
+    res.json({ data_url: await read(stored), registered: !!stored });
+  }));
 
-router.post(
-  '/photo/upload',
-  requirePermission('members', 'edit'),
-  wrap(async (req, res) => {
-    const data = parse(z.object({ id: z.string().min(1), data_url: z.string().min(20) }), req.body);
-    const member = await queryOne('SELECT id, member_number, photo_url FROM members WHERE id = ?', [data.id]);
-    if (!member) throw notFound('Member not found');
-
-    const stored = await saveMemberPhoto(member.id, data.data_url);
-    await transaction(async (tx) => {
-      await tx.execute('UPDATE members SET photo_url = ? WHERE id = ?', [stored, member.id]);
-      await writeAudit(tx, req.user, {
-        action: 'update',
-        module: 'members',
-        recordId: member.id,
-        description: `Updated profile photo for member ${member.member_number}`,
-        ip: clientIp(req),
+  for (const action of ['upload', 'remove']) {
+    router.post('/' + kind + '/' + action, requirePermission('members', 'edit'), wrap(async (req, res) => {
+      const { id, data_url, reason } = parse(z.object({
+        id: z.string().uuid(),
+        data_url: action === 'upload' ? z.string().min(20) : z.undefined(),
+        reason: z.string().trim().max(300).optional(),
+      }), req.body);
+      const stored = await transaction(async tx => {
+        const member = await scopedMember(req, id, tx);
+        return changeMedia(tx, req.user, member, kind, data_url, reason, clientIp(req));
       });
-    });
-    res.json({ ok: true, data_url: await readMemberPhoto(stored) });
-  }),
-);
-
-router.post(
-  '/photo/remove',
-  requirePermission('members', 'edit'),
-  wrap(async (req, res) => {
-    const data = parse(z.object({ id: z.string().min(1) }), req.body);
-    const member = await queryOne('SELECT id, member_number, photo_url FROM members WHERE id = ?', [data.id]);
-    if (!member) throw notFound('Member not found');
-    await deleteMemberPhoto(member.photo_url);
-    await transaction(async (tx) => {
-      await tx.execute('UPDATE members SET photo_url = NULL WHERE id = ?', [member.id]);
-      await writeAudit(tx, req.user, {
-        action: 'update',
-        module: 'members',
-        recordId: member.id,
-        description: `Removed profile photo for member ${member.member_number}`,
-        ip: clientIp(req),
-      });
-    });
-    res.json({ ok: true });
-  }),
-);
+      res.json({ ok: true, data_url: await read(stored) });
+    }));
+  }
+}
 
 router.get(
   '/:id/application-meta',
   requirePermission('members', 'view'),
   wrap(async (req, res) => {
     const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    await scopedMember(req, id);
     const appData = await getMemberApplicationData(id, { canRevealPan: hasPermission(req, 'kyc', 'manage') });
     res.json({
       memberId: appData.member.id,
@@ -582,6 +574,7 @@ router.get(
   requirePermission('members', 'view'),
   wrap(async (req, res) => {
     const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
+    await scopedMember(req, id);
     const { mode } = parse(
       z.object({ mode: z.enum(['preview', 'download', 'print']).default('preview') }),
       req.query ?? {},
