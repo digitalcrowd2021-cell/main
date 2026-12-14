@@ -57,21 +57,23 @@ function MemberLoan() {
         const percent = Math.min(Math.max(Number(loan.progress_percent ?? 0), 0), 100);
         const sanctioned = Number(loan.approved_amount ?? loan.requested_amount ?? 0);
         return (
-          <div key={loan.id} className="space-y-4">
-            <FadeIn>
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F3CC9] via-[#2A33D8] to-[#4C1D95] p-5 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)]">
+          <div key={loan.id} className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch lg:gap-6">
+            <FadeIn className="lg:col-span-5">
+              <div className="relative flex h-full flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br from-[#0039A8] via-[#0B4ED9] to-[#3C28B8] p-5 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)] lg:p-7">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="grid size-10 place-items-center rounded-xl bg-white/15">
+                    <span className="grid size-10 place-items-center rounded-xl bg-white/15 lg:size-11">
                       <Banknote className="size-5" />
                     </span>
                     <div>
-                      <p className="text-xs text-blue-100">{loan.loan_type || "Member Loan"}</p>
-                      <p className="text-sm font-semibold">#{loan.loan_account_number}</p>
+                      <p className="text-xs text-blue-100 lg:text-[15px] lg:font-semibold lg:text-white">
+                        {loan.loan_type || "Member Loan"}
+                      </p>
+                      <p className="font-mono text-sm font-semibold tabular-nums">#{loan.loan_account_number}</p>
                     </div>
                   </div>
                   {loan.next_payment_date ? (
-                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                    <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-semibold text-[#78350F] lg:px-3 lg:py-1 lg:text-[12px]">
                       EMI Due {formatDate(loan.next_payment_date)}
                     </span>
                   ) : (
@@ -95,18 +97,21 @@ function MemberLoan() {
                     </span>
                     <span className="font-semibold text-white">{percent}%</span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/20">
                     <div className="h-full rounded-full bg-white transition-all" style={{ width: `${percent}%` }} />
                   </div>
                 </div>
               </div>
             </FadeIn>
 
-            <section className="space-y-2">
-              <h2 className="text-sm font-bold text-[#0F2357]">Loan &amp; Repayment Details</h2>
-              <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
-                <CardContent className="space-y-4 p-4">
-                  <div className="grid grid-cols-2 gap-4 text-sm">
+            <section className="flex flex-col gap-2 lg:col-span-7">
+              <h2 className="text-sm font-bold text-[#0F2357] lg:hidden">Loan &amp; Repayment Details</h2>
+              <Card className="h-full rounded-2xl border border-[#E5ECF6] bg-white shadow-xs lg:border-[#D5DCE8]">
+                <CardContent className="space-y-4 p-4 lg:p-6">
+                  <h2 className="hidden text-[18px] font-semibold text-[#191B23] lg:block">
+                    Loan &amp; Repayment Details
+                  </h2>
+                  <div className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3 lg:gap-6">
                     <div>
                       <p className="text-xs text-[#64748B]">Sanctioned Amount</p>
                       <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums">

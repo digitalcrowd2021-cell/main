@@ -53,55 +53,59 @@ function MemberFixedDeposits() {
           </CardContent>
         </Card>
       ) : (
-        <>
-          <FadeIn>
-            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#4F26D4] via-[#3138D4] to-[#0F4AC9] p-5 text-white shadow-[0_12px_30px_-10px_rgba(79,38,212,0.45)]">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start lg:gap-8">
+          <FadeIn className="lg:col-span-5">
+            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#3C28B8] via-[#5B3DF5] to-[#0B4ED9] p-5 text-white shadow-[0_12px_30px_-10px_rgba(79,38,212,0.45)] lg:p-7">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <span className="grid size-10 place-items-center rounded-xl bg-white/15">
+                  <span className="grid size-10 place-items-center rounded-xl bg-white/15 lg:size-11">
                     <Award className="size-5" />
                   </span>
                   <div>
-                    <p className="text-xs text-indigo-100">Total Fixed Deposits</p>
-                    <p className="text-sm font-semibold">
+                    <p className="text-xs text-indigo-100 lg:text-[15px] lg:font-semibold lg:text-white">
+                      Total Fixed Deposits
+                    </p>
+                    <p className="text-sm font-semibold text-indigo-100">
                       {accounts.length} {accounts.length === 1 ? "Active Deposit" : "Deposits"}
                     </p>
                   </div>
                 </div>
                 {primary?.interest_rate ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
-                    <span className="size-1.5 rounded-full bg-emerald-600" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D1FAE5] px-3 py-1 text-[11px] font-semibold text-[#065F46] lg:text-[12px]">
+                    <span className="size-1.5 rounded-full bg-[#047857]" />
                     {primary.interest_rate}% p.a.
                   </span>
                 ) : null}
               </div>
 
-              <div className="mt-5">
+              <div className="mt-5 lg:mt-8">
                 <p className="text-xs text-indigo-100">Principal Deposited</p>
                 <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
                   {formatCurrency(totalPrincipal)}
                 </p>
               </div>
 
-              <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-xs text-indigo-100">
+              <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-xs text-indigo-100 lg:mt-8 lg:pt-4">
                 <div>
                   <p className="text-[11px] text-indigo-200">Maturity Value</p>
-                  <p className="font-semibold text-white tabular-nums">{formatCurrency(totalMaturity)}</p>
+                  <p className="text-sm font-semibold text-white tabular-nums lg:text-base">{formatCurrency(totalMaturity)}</p>
                 </div>
                 {primary?.maturity_date && (
                   <div className="text-right">
                     <p className="text-[11px] text-indigo-200">Maturity Date</p>
-                    <p className="font-semibold text-white">{formatDate(primary.maturity_date)}</p>
+                    <p className="text-sm font-semibold text-white lg:text-base">{formatDate(primary.maturity_date)}</p>
                   </div>
                 )}
               </div>
             </div>
           </FadeIn>
 
-          <section className="space-y-3">
+          <section className="space-y-3 lg:col-span-7 lg:space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[#0F2357]">Deposit Details</h2>
-              {primary && <span className="text-xs font-medium text-[#64748B]">#{primary.account_number}</span>}
+              <h2 className="text-sm font-bold text-[#0F2357] lg:text-[18px] lg:font-semibold lg:text-[#191B23]">
+                Deposit Details
+              </h2>
+              {primary && <span className="font-mono text-xs font-medium text-[#64748B] lg:text-[13px] lg:text-[#434655]">#{primary.account_number}</span>}
             </div>
 
             {accounts.map((a: any) => (
@@ -159,7 +163,7 @@ function MemberFixedDeposits() {
               </FadeIn>
             ))}
           </section>
-        </>
+        </div>
       )}
     </div>
   );

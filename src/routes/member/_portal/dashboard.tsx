@@ -121,161 +121,193 @@ function MemberDashboard() {
         </div>
       )}
 
-      {/* Hero Savings Balance Card */}
-      <FadeIn>
-        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F3CC9] via-[#2738D6] to-[#5B21B6] p-5 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)]">
-          <div className="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-white/10" />
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="grid size-10 place-items-center rounded-xl bg-white/15 backdrop-blur-xs">
-                <Landmark className="size-5 text-white" />
+      {/* Top Row: Savings Hero Card + Quick Actions */}
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch lg:gap-6">
+        <FadeIn className="lg:col-span-7">
+          <div className="relative flex h-full flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F1E4A] via-[#0039A8] to-[#3C28B8] p-5 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)] lg:p-7">
+            <div className="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-white/10" />
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="grid size-10 place-items-center rounded-xl bg-white/15 backdrop-blur-xs lg:size-11">
+                  <Landmark className="size-5 text-white" />
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-blue-100 lg:text-[15px] lg:font-semibold lg:text-white">
+                    Savings Account
+                  </p>
+                  <p className="font-mono text-sm font-semibold tracking-wide text-[#B5C4FF] tabular-nums">
+                    {maskedAcc}
+                  </p>
+                </div>
               </div>
+              {primarySavings && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D1FAE5] px-3 py-1 text-[11px] font-semibold text-[#065F46] lg:text-[12px]">
+                  <span className="size-1.5 rounded-full bg-[#047857]" />
+                  <span className="capitalize">{primarySavings.status}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="mt-5 flex items-end justify-between gap-3">
               <div>
-                <p className="text-xs font-medium text-blue-100">Savings Account</p>
-                <p className="text-sm font-semibold tracking-wide">{maskedAcc}</p>
+                <p className="text-xs font-medium text-[#B5C4FF]">Available Balance</p>
+                <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
+                  {savings.isLoading
+                    ? "—"
+                    : savings.isError
+                      ? "Unavailable"
+                      : hideBalance
+                        ? "₹ ••••••"
+                        : formatCurrency(savingsBalance)}
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setHideBalance((v) => !v)}
+                aria-label={hideBalance ? "Show balance" : "Hide balance"}
+                className="grid size-9 place-items-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25 lg:size-11"
+              >
+                {hideBalance ? <EyeOff className="size-4.5" /> : <Eye className="size-4.5" />}
+              </button>
             </div>
-            {primarySavings && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
-                <span className="size-1.5 rounded-full bg-emerald-600" />
-                <span className="capitalize">{primarySavings.status}</span>
-              </span>
-            )}
-          </div>
 
-          <div className="mt-5 flex items-end justify-between gap-3">
-            <div>
-              <p className="text-xs font-medium text-blue-100">Available Balance</p>
-              <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
-                {savings.isLoading
-                  ? "—"
-                  : savings.isError
-                    ? "Unavailable"
-                    : hideBalance
-                      ? "₹ ••••••"
-                      : formatCurrency(savingsBalance)}
-              </p>
+            <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-xs text-[#B5C4FF] lg:text-[14px]">
+              <span>Member ID: {member?.member_number ?? "—"}</span>
+              {primarySavings?.interest_rate ? (
+                <span className="font-semibold text-white tabular-nums">{primarySavings.interest_rate}% p.a.</span>
+              ) : null}
             </div>
-            <button
-              type="button"
-              onClick={() => setHideBalance((v) => !v)}
-              aria-label={hideBalance ? "Show balance" : "Hide balance"}
-              className="grid size-9 place-items-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
-            >
-              {hideBalance ? <EyeOff className="size-4.5" /> : <Eye className="size-4.5" />}
-            </button>
           </div>
+        </FadeIn>
 
-          <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-xs text-blue-100">
-            <span>Member ID: {member?.member_number ?? "—"}</span>
-            {primarySavings?.interest_rate ? <span>{primarySavings.interest_rate}% p.a.</span> : null}
+        {/* Quick Actions */}
+        <section className="flex flex-col justify-between gap-3 lg:col-span-5 lg:rounded-2xl lg:border lg:border-[#D5DCE8] lg:bg-white lg:p-6 lg:shadow-xs">
+          <h2 className="text-sm font-bold text-[#0F2357] lg:text-[18px] lg:font-semibold lg:text-[#191B23]">
+            Quick Actions
+          </h2>
+          <div className="grid grid-cols-4 gap-2.5 sm:gap-3 lg:flex-1 lg:grid-cols-2 lg:gap-3.5">
+            <QuickAction to="/member/fund-transfer" icon={ArrowLeftRight} label="Fund Transfer" tone="bg-[#DCE1FF] text-[#0039A8]" />
+            <QuickAction to="/member/savings" icon={WalletMinimal} label="Savings" tone="bg-[#D1FAE5] text-[#065F46]" />
+            <QuickAction to="/member/payment-history" icon={ReceiptText} label="Payments" tone="bg-[#FEF3C7] text-[#78350F]" />
+            <QuickAction to="/member/fd" icon={Wallet} label="Fixed Deposit" tone="bg-[#EDEDF9] text-[#3C28B8]" />
           </div>
-        </div>
-      </FadeIn>
-
-      {/* Quick Actions */}
-      <section className="space-y-2.5">
-        <h2 className="text-sm font-bold text-[#0F2357]">Quick Actions</h2>
-        <div className="grid grid-cols-4 gap-2.5 sm:gap-3">
-          <QuickAction to="/member/fund-transfer" icon={ArrowLeftRight} label="Fund Transfer" tone="bg-[#EEF3FF] text-[#1D4ED8]" />
-          <QuickAction to="/member/savings" icon={WalletMinimal} label="Savings" tone="bg-emerald-50 text-emerald-600" />
-          <QuickAction to="/member/payment-history" icon={ReceiptText} label="Payments" tone="bg-amber-50 text-amber-600" />
-          <QuickAction to="/member/fd" icon={Wallet} label="Fixed Deposit" tone="bg-violet-50 text-violet-600" />
-        </div>
+        </section>
       </section>
 
       {/* Your Accounts */}
-      <section className="space-y-2.5">
+      <section className="space-y-2.5 lg:space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-[#0F2357]">Your Accounts</h2>
-          <span className="text-xs font-medium text-[#64748B]">
+          <h2 className="text-sm font-bold text-[#0F2357] lg:text-[18px] lg:font-semibold lg:text-[#191B23]">
+            Your Accounts
+          </h2>
+          <span className="text-xs font-medium text-[#64748B] lg:text-[14px] lg:text-[#434655] tabular-nums">
             {activeAccountCount} active {activeAccountCount === 1 ? "account" : "accounts"}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-6 lg:items-stretch">
           <Link to="/member/fd" className="block">
-            <Card className="h-full rounded-2xl border border-[#E5ECF6] bg-white shadow-xs transition-shadow hover:shadow-md">
-              <CardContent className="p-4">
+            <Card className="h-full rounded-2xl border border-[#E5ECF6] bg-white shadow-xs transition-all hover:border-[#0039A8] hover:shadow-md">
+              <CardContent className="flex h-full flex-col justify-between gap-4 p-4 lg:p-6">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="grid size-9 place-items-center rounded-xl bg-violet-50 text-violet-600">
+                  <span className="grid size-9 place-items-center rounded-xl bg-[#EDEDF9] text-[#3C28B8] lg:size-10">
                     <Wallet className="size-4.5" />
                   </span>
                   {primaryFd?.interest_rate ? (
-                    <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700">
+                    <span className="rounded-full bg-[#EDEDF9] px-2.5 py-1 text-[11px] font-semibold text-[#3C28B8] lg:text-[12px] tabular-nums">
                       {primaryFd.interest_rate}%
                     </span>
                   ) : null}
                 </div>
-                <p className="mt-3 text-xs font-medium text-[#64748B]">Fixed Deposit</p>
-                <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums sm:text-lg">
-                  {deposits.isLoading ? "—" : deposits.isError ? "Unavailable" : formatCurrency(fdBalance)}
-                </p>
-                <p className="mt-1 truncate text-[11px] text-[#64748B]">
-                  {primaryFd?.maturity_date ? `Matures ${formatDate(primaryFd.maturity_date)}` : `${fdAccounts.length} account(s)`}
-                </p>
+                <div>
+                  <p className="text-xs font-medium text-[#64748B] lg:text-[14px] lg:text-[#434655]">Fixed Deposit</p>
+                  <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums sm:text-lg lg:text-[22px] lg:text-[#191B23]">
+                    {deposits.isLoading ? "—" : deposits.isError ? "Unavailable" : formatCurrency(fdBalance)}
+                  </p>
+                  <p className="mt-1 truncate text-[11px] text-[#64748B] lg:text-[12px] lg:text-[#434655]">
+                    {primaryFd?.maturity_date ? `Matures ${formatDate(primaryFd.maturity_date)}` : `${fdAccounts.length} account(s)`}
+                  </p>
+                </div>
               </CardContent>
             </Card>
           </Link>
 
           <Link to="/member/rd" className="block">
-            <Card className="h-full rounded-2xl border border-[#E5ECF6] bg-white shadow-xs transition-shadow hover:shadow-md">
-              <CardContent className="p-4">
+            <Card className="h-full rounded-2xl border border-[#E5ECF6] bg-white shadow-xs transition-all hover:border-[#0039A8] hover:shadow-md">
+              <CardContent className="flex h-full flex-col justify-between gap-4 p-4 lg:p-6">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="grid size-9 place-items-center rounded-xl bg-emerald-50 text-emerald-600">
+                  <span className="grid size-9 place-items-center rounded-xl bg-[#D1FAE5] text-[#065F46] lg:size-10">
                     <Repeat className="size-4.5" />
                   </span>
                   {primaryRd && (primaryRd.installments_total || primaryRd.tenure_months) ? (
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                    <span className="rounded-full bg-[#D1FAE5] px-2.5 py-1 text-[11px] font-semibold text-[#065F46] lg:text-[12px] tabular-nums">
                       {primaryRd.installments_paid ?? 0}/{primaryRd.installments_total ?? primaryRd.tenure_months} Paid
                     </span>
                   ) : null}
                 </div>
-                <p className="mt-3 text-xs font-medium text-[#64748B]">RD Account</p>
-                <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums sm:text-lg">
-                  {deposits.isLoading ? "—" : deposits.isError ? "Unavailable" : formatCurrency(rdBalance)}
-                </p>
-                <p className="mt-1 truncate text-[11px] text-[#64748B]">
-                  {primaryRd?.installment_amount
-                    ? `${formatCurrency(primaryRd.installment_amount)} / month`
-                    : `${rdAccounts.length} account(s)`}
-                </p>
+                <div>
+                  <p className="text-xs font-medium text-[#64748B] lg:text-[14px] lg:text-[#434655]">RD Account</p>
+                  <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums sm:text-lg lg:text-[22px] lg:text-[#191B23]">
+                    {deposits.isLoading ? "—" : deposits.isError ? "Unavailable" : formatCurrency(rdBalance)}
+                  </p>
+                  <p className="mt-1 truncate text-[11px] text-[#64748B] lg:text-[12px] lg:text-[#434655]">
+                    {primaryRd?.installment_amount
+                      ? `${formatCurrency(primaryRd.installment_amount)} / month`
+                      : `${rdAccounts.length} account(s)`}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+
+          <Link to="/member/loan" className="col-span-2 block lg:col-span-1">
+            <Card className="h-full rounded-2xl border border-[#E5ECF6] bg-white shadow-xs transition-all hover:border-[#0039A8] hover:shadow-md">
+              <CardContent className="flex h-full items-center justify-between gap-3 p-4 lg:flex-col lg:items-stretch lg:justify-between lg:gap-4 lg:p-6">
+                <div className="flex min-w-0 items-center gap-3 lg:items-center lg:justify-between">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#DCE1FF] text-[#0039A8]">
+                    <Banknote className="size-5" />
+                  </span>
+                  {loan?.next_payment_date && (
+                    <span className="hidden rounded-full bg-[#FEF3C7] px-2.5 py-1 text-[12px] font-semibold text-[#78350F] lg:inline-flex">
+                      EMI Due {formatDate(loan.next_payment_date)}
+                    </span>
+                  )}
+                  <div className="min-w-0 lg:hidden">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-[#0F2357]">Loan Account</p>
+                      {loan?.next_payment_date && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          EMI Due {formatDate(loan.next_payment_date)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-[#64748B]">
+                      {loans.isLoading
+                        ? "Loading…"
+                        : loans.isError
+                          ? "Unavailable"
+                          : loan
+                            ? `Outstanding ${formatCurrency(pendingLoanAmount)}${loan.interest_rate ? ` · ${loan.interest_rate}% p.a.` : ""}`
+                            : "No active loan"}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="size-4 shrink-0 text-[#64748B] lg:hidden" />
+                <div className="hidden lg:block">
+                  <p className="text-[14px] font-medium text-[#434655]">Loan Account</p>
+                  <p className="mt-0.5 text-[22px] font-bold text-[#191B23] tabular-nums">
+                    {loans.isLoading ? "—" : loans.isError ? "Unavailable" : formatCurrency(pendingLoanAmount)}
+                  </p>
+                  <p className="mt-1 truncate text-[12px] text-[#434655]">
+                    {loan
+                      ? `${loan.interest_rate ? `${loan.interest_rate}% p.a.` : "Active loan"}`
+                      : "No active loan"}
+                  </p>
+                </div>
               </CardContent>
             </Card>
           </Link>
         </div>
-
-        <Link to="/member/loan" className="block">
-          <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs transition-shadow hover:shadow-md">
-            <CardContent className="flex items-center justify-between gap-3 p-4">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#EEF3FF] text-[#1D4ED8]">
-                  <Banknote className="size-5" />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-bold text-[#0F2357]">Loan Account</p>
-                    {loan?.next_payment_date && (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                        EMI Due {formatDate(loan.next_payment_date)}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 truncate text-xs text-[#64748B]">
-                    {loans.isLoading
-                      ? "Loading…"
-                      : loans.isError
-                        ? "Unavailable"
-                        : loan
-                          ? `Outstanding ${formatCurrency(pendingLoanAmount)}${loan.interest_rate ? ` · ${loan.interest_rate}% p.a.` : ""}`
-                          : "No active loan"}
-                  </p>
-                </div>
-              </div>
-              <ChevronRight className="size-4 shrink-0 text-[#64748B]" />
-            </CardContent>
-          </Card>
-        </Link>
       </section>
 
       {/* Recent Activity */}
@@ -356,12 +388,14 @@ function QuickAction({
   return (
     <Link
       to={to}
-      className="flex flex-col items-center gap-2 rounded-2xl border border-[#E5ECF6] bg-white px-2 py-3 text-center shadow-xs transition-shadow hover:shadow-md"
+      className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#E5ECF6] bg-white px-2 py-3 text-center shadow-xs transition-all hover:border-[#0039A8] hover:shadow-md lg:rounded-xl lg:p-4 lg:shadow-none"
     >
-      <span className={`grid size-10 place-items-center rounded-xl ${tone}`}>
+      <span className={`grid size-10 place-items-center rounded-xl lg:size-11 ${tone}`}>
         <Icon className="size-4.5" />
       </span>
-      <span className="text-[11px] font-semibold leading-tight text-[#0F2357]">{label}</span>
+      <span className="text-[11px] font-semibold leading-tight text-[#0F2357] lg:text-[14px] lg:text-[#191B23]">
+        {label}
+      </span>
     </Link>
   );
 }

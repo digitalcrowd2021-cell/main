@@ -71,28 +71,28 @@ function MemberSavings() {
       {accounts.map((a: any) => {
         const maskedAcc = a.account_number ? `•••• ${String(a.account_number).slice(-4)}` : "—";
         return (
-          <div key={a.id} className="space-y-4">
-            <FadeIn>
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0D5C5C] via-[#0E4878] to-[#0B3B8C] p-5 text-white shadow-[0_12px_30px_-10px_rgba(14,72,120,0.4)]">
+          <div key={a.id} className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch lg:gap-6">
+            <FadeIn className="lg:col-span-6">
+              <div className="relative flex h-full flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br from-[#0E5A64] via-[#0039A8] to-[#3C28B8] p-5 text-white shadow-[0_12px_30px_-10px_rgba(14,72,120,0.4)] lg:p-7">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="grid size-10 place-items-center rounded-xl bg-white/15">
+                    <span className="grid size-10 place-items-center rounded-xl bg-white/15 lg:size-11">
                       <WalletMinimal className="size-5" />
                     </span>
                     <div>
-                      <p className="text-xs text-teal-100">Regular Savings</p>
-                      <p className="text-sm font-semibold">{maskedAcc}</p>
+                      <p className="text-xs text-teal-100 lg:text-[15px] lg:font-semibold lg:text-white">Regular Savings</p>
+                      <p className="font-mono text-sm font-semibold text-[#B5C4FF] tabular-nums">{maskedAcc}</p>
                     </div>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
-                    <span className="size-1.5 rounded-full bg-emerald-600" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D1FAE5] px-3 py-1 text-[11px] font-semibold text-[#065F46] lg:text-[12px]">
+                    <span className="size-1.5 rounded-full bg-[#047857]" />
                     <span className="capitalize">{a.status}</span>
                   </span>
                 </div>
 
                 <div className="mt-5 flex items-end justify-between gap-3">
                   <div>
-                    <p className="text-xs text-teal-100">Available Savings Balance</p>
+                    <p className="text-xs text-[#B5C4FF]">Available Savings Balance</p>
                     <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
                       {hideBalance ? "₹ ••••••" : formatCurrency(a.balance)}
                     </p>
@@ -101,13 +101,13 @@ function MemberSavings() {
                     type="button"
                     onClick={() => setHideBalance((v) => !v)}
                     aria-label={hideBalance ? "Show balance" : "Hide balance"}
-                    className="grid size-9 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                    className="grid size-9 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25 lg:size-11"
                   >
                     {hideBalance ? <EyeOff className="size-4.5" /> : <Eye className="size-4.5" />}
                   </button>
                 </div>
 
-                <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-xs text-teal-100">
+                <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-xs text-[#B5C4FF] lg:text-[14px]">
                   <span>{a.interest_rate ? `Interest Rate: ${a.interest_rate}% p.a.` : "Savings Account"}</span>
                   <span>Opened {formatDate(a.opened_date)}</span>
                 </div>
@@ -115,14 +115,16 @@ function MemberSavings() {
             </FadeIn>
 
             {/* Account Information */}
-            <section className="space-y-2">
-              <h2 className="text-sm font-bold text-[#0F2357]">Account Information</h2>
-              <Card className="rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
-                <CardContent className="space-y-4 p-4">
-                  <div className="flex items-center justify-between gap-3 border-b border-[#F1F5F9] pb-3">
+            <section className="flex flex-col gap-2 lg:col-span-6">
+              <h2 className="text-sm font-bold text-[#0F2357] lg:hidden">Account Information</h2>
+              <Card className="h-full rounded-2xl border border-[#E5ECF6] bg-white shadow-xs lg:border-[#D5DCE8]">
+                <CardContent className="flex h-full flex-col justify-between gap-4 p-4 lg:p-6">
+                  <div className="flex items-center justify-between gap-3 border-b border-[#F1F5F9] pb-3 lg:border-[#D5DCE8] lg:pb-4">
                     <div>
-                      <p className="text-xs text-[#64748B]">Account Number</p>
-                      <p className="mt-0.5 text-sm font-bold text-[#0F2357]">{a.account_number}</p>
+                      <p className="text-xs text-[#64748B] lg:text-[#434655]">Account Number</p>
+                      <p className="mt-0.5 font-mono text-sm font-bold text-[#0F2357] tabular-nums lg:text-[16px] lg:text-[#191B23]">
+                        {a.account_number}
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -130,19 +132,23 @@ function MemberSavings() {
                         void navigator.clipboard?.writeText(a.account_number);
                         toast.success("Account number copied");
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#EEF3FF] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#E0E9FF]"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#DCE1FF] px-3 py-1.5 text-xs font-semibold text-[#1A2D64] hover:bg-[#DFE1F4] lg:px-4 lg:py-2 lg:text-[14px]"
                     >
                       <Copy className="size-3.5" /> Copy
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-3 text-sm">
+                  <div className="grid grid-cols-2 gap-3 text-sm lg:gap-5">
                     <div>
-                      <p className="text-xs text-[#64748B]">Account Holder</p>
-                      <p className="mt-0.5 font-semibold text-[#0F2357]">{member?.full_name ?? "—"}</p>
+                      <p className="text-xs text-[#64748B] lg:text-[#434655]">Account Holder</p>
+                      <p className="mt-0.5 font-semibold text-[#0F2357] lg:text-[16px] lg:text-[#191B23]">
+                        {member?.full_name ?? "—"}
+                      </p>
                     </div>
                     <div>
-                      <p className="text-xs text-[#64748B]">Member Number</p>
-                      <p className="mt-0.5 font-semibold text-[#0F2357]">{member?.member_number ?? "—"}</p>
+                      <p className="text-xs text-[#64748B] lg:text-[#434655]">Member Number</p>
+                      <p className="mt-0.5 font-mono font-semibold text-[#0F2357] tabular-nums lg:text-[16px] lg:text-[#191B23]">
+                        {member?.member_number ?? "—"}
+                      </p>
                     </div>
                   </div>
                 </CardContent>

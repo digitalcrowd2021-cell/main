@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,11 +10,16 @@ import { cn } from "@/lib/utils";
  * Lightweight CSS animation, zero layout shift.
  */
 export function NavigationProgressBar() {
+  const [mounted, setMounted] = useState(false);
   const isNavigating = useRouterState({
     select: (s) => s.isLoading || s.status === "pending",
   });
 
-  if (!isNavigating) return null;
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted || !isNavigating) return null;
 
   return (
     <div

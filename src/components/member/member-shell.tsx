@@ -185,99 +185,126 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#F4F7FC] text-[#0F2357]">
-      {/* Sticky Banking Top Header */}
-      <header className="sticky top-0 z-30 border-b border-[#E5ECF6]/80 bg-[#F4F7FC]/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-3.5 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <Link to="/member/profile" className="relative shrink-0">
-              <MemberAvatar
-                name={member?.full_name}
-                photo={member?.photo_data_url}
-                className="size-10 border-2 border-white shadow-sm"
-              />
-              <span className="absolute -bottom-0.5 -right-0.5 grid size-4 place-items-center rounded-full bg-[#1D4ED8] text-white ring-2 ring-[#F4F7FC]">
-                <BadgeCheck className="size-3" />
-              </span>
-            </Link>
+    <div className="min-h-screen bg-[#F4F7FC] text-[#191B23] md:flex">
+      {/* Persistent Desktop Sidebar */}
+      <aside className="hidden md:flex w-64 shrink-0 bg-white border-r border-[#D5DCE8] p-6 flex-col justify-between sticky top-0 h-screen">
+        <div className="flex flex-col gap-7 overflow-y-auto pr-1">
+          <div className="flex items-center gap-3 px-2">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-gradient-to-br from-[#0B4ED9] to-[#5B3DF5] p-1 shadow-xs">
+              <img src="/Cslogo.webp" alt="Unity Portal" className="h-full w-full rounded-[8px] bg-white object-contain p-0.5" />
+            </div>
             <div className="min-w-0">
-              <p className="truncate text-[11px] font-medium text-[#64748B]">{societyShort}</p>
-              <p className="truncate text-base font-bold tracking-tight text-[#0F2357] sm:text-lg">{pageTitle}</p>
+              <p className="truncate text-[16px] font-semibold leading-[22px] text-[#191B23]">Unity Portal</p>
+              <p className="truncate text-[12px] leading-[16px] text-[#434655]">Member Banking</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <nav aria-label="Main menu">
+            <ul className="flex flex-col gap-1">
+              {NAV.map((item) => (
+                <li key={item.to}>
+                  <NavItem item={item} active={pathname === item.to} />
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
+
+        <div className="pt-4 border-t border-[#D5DCE8] flex items-center justify-between gap-3">
+          <Link to="/member/profile" className="flex items-center gap-3 min-w-0 hover:opacity-90">
+            <MemberAvatar
+              name={member?.full_name}
+              photo={member?.photo_data_url}
+              className="size-10 border border-[#D5DCE8] shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-[14px] font-semibold leading-[20px] text-[#191B23]">
+                {member?.full_name ?? "Member"}
+              </p>
+              <p className="truncate font-mono text-[13px] font-medium leading-[18px] text-[#434655] tabular-nums">
+                {member?.member_number ?? "UCS"}
+              </p>
+            </div>
+          </Link>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            disabled={signingOut}
+            aria-label="Sign out"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#434655] transition-colors hover:bg-[#F3F5FB] hover:text-rose-600 disabled:opacity-50"
+          >
+            {signingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Desktop Header */}
+        <header className="hidden md:flex items-center justify-between gap-6 border-b border-[#D5DCE8] bg-white px-8 py-5">
+          <div className="min-w-0">
+            <p className="text-[12px] leading-[16px] text-[#434655]">{societyShort}</p>
+            <h1 className="truncate text-[22px] font-bold leading-[28px] tracking-[-0.25px] text-[#191B23]">
+              {pageTitle}
+            </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-4">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#D5DCE8] bg-[#F3F5FB] px-3 py-1.5 font-mono text-[13px] font-medium text-[#434655] tabular-nums">
+              Member ID: {member?.member_number ?? "Member"}
+            </span>
             <Link
               to="/member/fund-transfer"
-              aria-label="Notifications"
-              className="relative grid size-10 place-items-center rounded-full border border-[#E2E8F0] bg-white text-[#0F2357] shadow-xs transition-colors hover:bg-slate-50"
+              aria-label={`Notifications (${unreadCount} unread)`}
+              className="relative inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#D5DCE8] bg-white text-[#191B23] transition-colors hover:bg-[#F3F5FB]"
             >
               <Bell className="size-4.5" />
               {unreadCount > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 grid min-w-4.5 place-items-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-4 text-white">
+                <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#BA1A1A] px-1.5 text-[11px] font-medium text-white tabular-nums">
                   {unreadCount > 9 ? "9+" : unreadCount}
                 </span>
               )}
             </Link>
-
-            <div className="hidden md:block">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-white py-1 pl-2 pr-3 text-left shadow-xs transition-colors hover:bg-slate-50">
-                    <span className="max-w-[9rem] truncate text-xs font-semibold text-[#0F2357]">
-                      {member?.member_number ?? "Member"}
-                    </span>
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-52">
-                  <DropdownMenuLabel className="truncate">{member?.full_name ?? "Member"}</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem asChild>
-                    <Link to="/member/profile">My profile</Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link to="/member/settings">Settings</Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem disabled={signingOut} onSelect={() => void handleSignOut()}>
-                    {signingOut ? <Loader2 className="mr-2 size-4 animate-spin" /> : <LogOut className="mr-2 size-4" />}
-                    {signingOut ? "Signing out…" : "Sign out"}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Main Content + Desktop Sidebar */}
-      <div className="mx-auto flex max-w-6xl gap-6 px-3.5 pb-28 pt-4 sm:px-6 md:pb-12">
-        <aside className="hidden w-60 shrink-0 md:block">
-          <div className="sticky top-20 rounded-2xl border border-[#E5ECF6] bg-white p-3 shadow-[0_4px_20px_-6px_rgba(15,35,95,0.08)]">
-            <div className="mb-3 flex items-center gap-2.5 border-b border-[#F1F5F9] px-2 pb-3">
-              <img src="/Cslogo.webp" alt="Unity Credit" className="size-8 object-contain" />
+        {/* Mobile Sticky Banking Top Header */}
+        <header className="sticky top-0 z-30 border-b border-[#E5ECF6]/80 bg-[#F4F7FC]/95 backdrop-blur-md md:hidden">
+          <div className="mx-auto flex items-center justify-between gap-3 px-3.5 py-3 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <Link to="/member/profile" className="relative shrink-0">
+                <MemberAvatar
+                  name={member?.full_name}
+                  photo={member?.photo_data_url}
+                  className="size-10 border-2 border-white shadow-sm"
+                />
+                <span className="absolute -bottom-0.5 -right-0.5 grid size-4 place-items-center rounded-full bg-[#1D4ED8] text-white ring-2 ring-[#F4F7FC]">
+                  <BadgeCheck className="size-3" />
+                </span>
+              </Link>
               <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-[#0F2357]">Unity Credit</p>
-                <p className="truncate text-[11px] text-[#64748B]">Member Banking</p>
+                <p className="truncate text-[11px] font-medium text-[#64748B]">{societyShort}</p>
+                <p className="truncate text-base font-bold tracking-tight text-[#0F2357]">{pageTitle}</p>
               </div>
             </div>
-            <nav className="space-y-1">
-              {NAV.map((item) => (
-                <NavItem key={item.to} item={item} active={pathname === item.to} />
-              ))}
-              <button
-                onClick={handleSignOut}
-                disabled={signingOut}
-                className="mt-2 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-50 disabled:opacity-50"
-              >
-                {signingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
-                {signingOut ? "Signing out…" : "Sign out"}
-              </button>
-            </nav>
-          </div>
-        </aside>
 
-        <main className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <Link
+                to="/member/fund-transfer"
+                aria-label="Notifications"
+                className="relative grid size-10 place-items-center rounded-full border border-[#E2E8F0] bg-white text-[#0F2357] shadow-xs transition-colors hover:bg-slate-50"
+              >
+                <Bell className="size-4.5" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 grid min-w-4.5 place-items-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-4 text-white">
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </span>
+                )}
+              </Link>
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pb-28 pt-4 sm:px-6 md:p-8">
           <PullToRefresh
             onRefresh={() =>
               queryClient.invalidateQueries({
@@ -401,14 +428,15 @@ function NavItem({
     <Link
       to={item.to}
       onClick={onClick}
+      aria-current={active ? "page" : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors",
+        "flex items-center gap-3 rounded-[12px] px-4 py-2.5 text-[14px] leading-[20px] transition-colors duration-150",
         active
-          ? "bg-[#EEF3FF] font-semibold text-[#1D4ED8]"
-          : "font-medium text-[#475569] hover:bg-slate-50 hover:text-[#0F2357]",
+          ? "bg-[#DCE1FF] font-semibold text-[#0039A8]"
+          : "font-medium text-[#434655] hover:bg-[#F3F5FB] hover:text-[#191B23]",
       )}
     >
-      <item.icon className={cn("size-4", active ? "text-[#1D4ED8]" : "text-[#64748B]")} />
+      <item.icon className={cn("size-4.5", active ? "text-[#0039A8]" : "text-[#434655]")} />
       {item.label}
     </Link>
   );
