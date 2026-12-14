@@ -49,11 +49,11 @@ const NAV = [
 const BOTTOM_TABS = [
   { to: "/member/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/member/savings", label: "Savings", icon: WalletMinimal },
+  { to: "/member/loan", label: "Loan", icon: Banknote },
   { to: "/member/fund-transfer", label: "Transfer", icon: ArrowLeftRight },
-  { to: "/member/payment-history", label: "Payments", icon: ReceiptText },
 ] as const;
 
-const MORE_PATHS = ["/member/fd", "/member/rd", "/member/loan", "/member/profile", "/member/settings"];
+const MORE_PATHS = ["/member/payment-history", "/member/fd", "/member/rd", "/member/profile", "/member/settings"];
 
 function getGreeting(): string {
   const hour = new Date().getHours();

@@ -167,7 +167,7 @@ function MemberLogin() {
             </span>
           </div>
 
-          <div className="mt-5">
+          <div className="mt-5 text-center">
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Member Login</h1>
             <p className="mt-1 text-xs leading-relaxed text-blue-100/90 sm:text-sm">
               Sign in with your registered mobile number and password.
