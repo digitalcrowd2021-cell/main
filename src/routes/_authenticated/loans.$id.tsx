@@ -296,18 +296,29 @@ function LoanDetail() {
 
   const dayBasisNum = upfrontDayCount === "actual_360" ? 360 : 365;
   const upfrontDaysNum = Math.max(0, Math.round(Number(upfrontDays || 0)));
+  const effectiveUpfrontEnabled = upfrontEnabled && upfrontPolicy !== "periodic";
   const calcUpfrontForPrincipal = (principal: number, days: number, basis: number) =>
     principal > 0 && days > 0
       ? Math.round(((principal * Number(app.interest_rate) * days) / (100 * basis)) * 100) / 100
       : 0;
 
-  const maxFullUpfrontInterest = upfrontEnabled
+  const tenureMaturityIso = computeLoanMaturityDate(disburseDate || app.applied_date, app.tenure_months, app.tenure_days);
+  const totalTenureDays = (() => {
+    const startIso = (disburseDate || app.applied_date || "").slice(0, 10);
+    if (!startIso || !tenureMaturityIso) return 0;
+    const ms = new Date(`${tenureMaturityIso}T00:00:00Z`).getTime() - new Date(`${startIso}T00:00:00Z`).getTime();
+    return Math.max(1, Math.round(ms / 86_400_000));
+  })();
+  const upfrontPeriodExceedsTenure =
+    effectiveUpfrontEnabled && upfrontPolicy === "upfront_and_periodic" && totalTenureDays > 0 && upfrontDaysNum > totalTenureDays;
+
+  const maxFullUpfrontInterest = effectiveUpfrontEnabled
     ? calcUpfrontForPrincipal(remainingDisbursement, upfrontDaysNum, dayBasisNum)
     : 0;
-  const maxNetDisbursement = upfrontEnabled
+  const maxNetDisbursement = effectiveUpfrontEnabled
     ? Math.max(0, Math.round((remainingDisbursement - maxFullUpfrontInterest) * 100) / 100)
     : remainingDisbursement;
-  const maxInputAmount = upfrontEnabled ? maxNetDisbursement : remainingDisbursement;
+  const maxInputAmount = effectiveUpfrontEnabled ? maxNetDisbursement : remainingDisbursement;
 
   const enteredAmountNum = disburseAmount ? Number(disburseAmount) : maxInputAmount;
   const amountExceedsMax =
@@ -317,7 +328,7 @@ function LoanDetail() {
   let computedUpfrontInterest = 0;
   let computedNetDisbursement = remainingDisbursement;
 
-  if (upfrontEnabled) {
+  if (effectiveUpfrontEnabled) {
     const targetNet = Math.min(maxNetDisbursement, Math.max(0, Number.isFinite(enteredAmountNum) ? enteredAmountNum : maxNetDisbursement));
     if (Math.abs(targetNet - maxNetDisbursement) < 0.005) {
       grossDisburseAmt = remainingDisbursement;
@@ -333,24 +344,46 @@ function LoanDetail() {
       computedNetDisbursement = Math.max(0, Math.round(targetNet * 100) / 100);
     }
   } else {
-    grossDisburseAmt = Number.isFinite(enteredAmountNum) ? enteredAmountNum : remainingDisbursement;
+    grossDisburseAmt = Math.min(remainingDisbursement, Number.isFinite(enteredAmountNum) ? enteredAmountNum : remainingDisbursement);
     computedUpfrontInterest = 0;
     computedNetDisbursement = grossDisburseAmt;
   }
 
+  const estimatedPeriodicDays =
+    !effectiveUpfrontEnabled
+      ? totalTenureDays
+      : upfrontPolicy === "upfront_only"
+        ? 0
+        : Math.max(0, totalTenureDays - upfrontDaysNum);
+  const estimatedPeriodicInterest =
+    estimatedPeriodicDays > 0 ? calcUpfrontForPrincipal(grossDisburseAmt, estimatedPeriodicDays, dayBasisNum) : 0;
+  const estimatedTotalRepayment = Math.round((grossDisburseAmt + estimatedPeriodicInterest) * 100) / 100;
+
   const handleUpfrontToggle = (checked: boolean) => {
     setUpfrontEnabled(checked);
-    if (checked) {
+    if (checked && upfrontPolicy !== "periodic") {
       const nextInt = calcUpfrontForPrincipal(remainingDisbursement, upfrontDaysNum || 30, dayBasisNum);
       const nextMaxNet = Math.max(0, Math.round((remainingDisbursement - nextInt) * 100) / 100);
       setDisburseAmount(String(nextMaxNet));
     } else {
-      setDisburseAmount("");
+      setDisburseAmount(String(remainingDisbursement));
+    }
+  };
+
+  const handleUpfrontPolicyChange = (nextPolicy: "periodic" | "upfront_only" | "upfront_and_periodic") => {
+    setUpfrontPolicy(nextPolicy);
+    if (nextPolicy === "periodic") {
+      setDisburseAmount(String(remainingDisbursement));
+    } else {
+      const nextInt = calcUpfrontForPrincipal(remainingDisbursement, upfrontDaysNum || 30, dayBasisNum);
+      const nextMaxNet = Math.max(0, Math.round((remainingDisbursement - nextInt) * 100) / 100);
+      setDisburseAmount(String(nextMaxNet));
     }
   };
 
   const handleUpfrontDaysChange = (val: string) => {
     setUpfrontDays(val);
+    if (!effectiveUpfrontEnabled) return;
     const nextDays = Math.max(0, Math.round(Number(val || 0)));
     const nextInt = calcUpfrontForPrincipal(remainingDisbursement, nextDays, dayBasisNum);
     const nextMaxNet = Math.max(0, Math.round((remainingDisbursement - nextInt) * 100) / 100);
@@ -361,6 +394,7 @@ function LoanDetail() {
 
   const handleDayCountChange = (val: "actual_365" | "actual_360") => {
     setUpfrontDayCount(val);
+    if (!effectiveUpfrontEnabled) return;
     const nextBasis = val === "actual_360" ? 360 : 365;
     const nextInt = calcUpfrontForPrincipal(remainingDisbursement, upfrontDaysNum, nextBasis);
     const nextMaxNet = Math.max(0, Math.round((remainingDisbursement - nextInt) * 100) / 100);
@@ -377,10 +411,14 @@ function LoanDetail() {
     }
     if (parsedInput > maxInputAmount) {
       toast.error(
-        upfrontEnabled
+        effectiveUpfrontEnabled
           ? `Amount cannot exceed maximum net disbursement (${formatCurrency(maxNetDisbursement)})`
           : `Amount cannot exceed remaining disbursement (${formatCurrency(remainingDisbursement)})`,
       );
+      return;
+    }
+    if (upfrontPeriodExceedsTenure) {
+      toast.error(`Upfront interest period (${upfrontDaysNum} days) cannot exceed total loan tenure (${totalTenureDays} days).`);
       return;
     }
     setDisbursing(true);
@@ -389,7 +427,7 @@ function LoanDetail() {
         data: {
           application_id: app.id,
           amount: grossDisburseAmt,
-          net_amount: upfrontEnabled ? computedNetDisbursement : undefined,
+          net_amount: effectiveUpfrontEnabled ? computedNetDisbursement : undefined,
           payment_mode: disburseMode,
           txn_date: disburseDate,
           status: disburseStatus,
@@ -397,10 +435,10 @@ function LoanDetail() {
           failure_reason: disburseFailureReason,
           remarks: disburseRemarks,
           idempotency_key: disburseKey,
-          upfront_interest_enabled: upfrontEnabled,
-          upfront_interest_days: upfrontEnabled ? upfrontDaysNum : undefined,
-          interest_destination_code: upfrontDestCode,
-          interest_collection_policy: upfrontEnabled ? upfrontPolicy : "periodic",
+          upfront_interest_enabled: effectiveUpfrontEnabled,
+          upfront_interest_days: effectiveUpfrontEnabled ? upfrontDaysNum : undefined,
+          interest_destination_code: effectiveUpfrontEnabled ? upfrontDestCode : "2410",
+          interest_collection_policy: effectiveUpfrontEnabled ? upfrontPolicy : "periodic",
           day_count_convention: upfrontDayCount,
         },
       })) as { status?: string; disbursement_number?: string };
@@ -457,18 +495,24 @@ function LoanDetail() {
             </div>
             <div>
               <span className="text-muted-foreground">Calc. Method:</span>{" "}
-              <strong>{app.interest_method === "reducing_balance" ? "Reducing Balance" : "Flat"}</strong>
+              <strong>{app.interest_method === "reducing" || app.interest_method === "reducing_balance" ? "Reducing Balance" : "Flat"}</strong>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
               <Label className="mb-1 block text-[11px]">Interest Period (Days)</Label>
-              <Input type="number" min={1} value={upfrontDays} onChange={(e) => handleUpfrontDaysChange(e.target.value)} />
+              <Input
+                type="number"
+                min={1}
+                disabled={upfrontPolicy === "periodic"}
+                value={upfrontPolicy === "periodic" ? "0" : upfrontDays}
+                onChange={(e) => handleUpfrontDaysChange(e.target.value)}
+              />
             </div>
             <div>
               <Label className="mb-1 block text-[11px]">Day-Count Convention</Label>
               <select
-                className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+                className="h-9 w-full rounded-md border bg-background px-2 text-xs disabled:opacity-50"
                 value={upfrontDayCount}
                 onChange={(e) => handleDayCountChange(e.target.value as "actual_365" | "actual_360")}
               >
@@ -481,7 +525,8 @@ function LoanDetail() {
             <div>
               <Label className="mb-1 block text-[11px]">Interest Destination</Label>
               <select
-                className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+                className="h-9 w-full rounded-md border bg-background px-2 text-xs disabled:opacity-50"
+                disabled={upfrontPolicy === "periodic"}
                 value={upfrontDestCode}
                 onChange={(e) => setUpfrontDestCode(e.target.value as "2410" | "4000")}
               >
@@ -494,7 +539,7 @@ function LoanDetail() {
               <select
                 className="h-9 w-full rounded-md border bg-background px-2 text-xs"
                 value={upfrontPolicy}
-                onChange={(e) => setUpfrontPolicy(e.target.value as "periodic" | "upfront_only" | "upfront_and_periodic")}
+                onChange={(e) => handleUpfrontPolicyChange(e.target.value as "periodic" | "upfront_only" | "upfront_and_periodic")}
               >
                 <option value="upfront_only">Interest Deducted Upfront Only</option>
                 <option value="upfront_and_periodic">Upfront + Remaining Periodic</option>
@@ -502,6 +547,11 @@ function LoanDetail() {
               </select>
             </div>
           </div>
+          {upfrontPeriodExceedsTenure && (
+            <p className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive">
+              Upfront interest period ({upfrontDaysNum} days) cannot exceed total loan tenure ({totalTenureDays} days).
+            </p>
+          )}
           <div className="grid grid-cols-3 gap-2 rounded border bg-background p-2">
             <div>
               <span className="text-muted-foreground">Gross Loan</span>
@@ -509,20 +559,32 @@ function LoanDetail() {
             </div>
             <div>
               <span className="text-muted-foreground">Upfront Int. ({app.interest_rate}%)</span>
-              <p className="font-semibold text-destructive tabular-nums">-{formatCurrency(computedUpfrontInterest)}</p>
+              <p className="font-semibold text-destructive tabular-nums">
+                {computedUpfrontInterest > 0 ? `-${formatCurrency(computedUpfrontInterest)}` : formatCurrency(0)}
+              </p>
             </div>
             <div>
               <span className="text-muted-foreground">Net Disbursement</span>
               <p className="font-semibold text-success tabular-nums">{formatCurrency(computedNetDisbursement)}</p>
             </div>
           </div>
+          <div className="grid grid-cols-2 gap-2 rounded border bg-background/70 p-2 text-[11px]">
+            <div>
+              <span className="text-muted-foreground">Est. Periodic Interest ({estimatedPeriodicDays}d):</span>{" "}
+              <strong className="tabular-nums">{formatCurrency(estimatedPeriodicInterest)}</strong>
+            </div>
+            <div className="text-right">
+              <span className="text-muted-foreground">Total Repayment:</span>{" "}
+              <strong className="tabular-nums">{formatCurrency(estimatedTotalRepayment)}</strong>
+            </div>
+          </div>
           <AmountInWords value={computedNetDisbursement} />
           <p className="rounded border border-primary/20 bg-background/80 px-2 py-1.5 text-[11px] text-muted-foreground">
-            {upfrontPolicy === "upfront_only"
-              ? `Repayment obligation: Member repays full sanctioned principal (${formatCurrency(grossDisburseAmt)}) with ₹0.00 installment interest (interest deducted upfront).`
-              : upfrontPolicy === "upfront_and_periodic"
-                ? `Repayment obligation: Member repays full sanctioned principal (${formatCurrency(grossDisburseAmt)}) plus periodic schedule interest.`
-                : "Repayment obligation: Standard periodic interest schedule applies."}
+            {!effectiveUpfrontEnabled
+              ? `Periodic Only: Full principal (${formatCurrency(grossDisburseAmt)}) is disbursed with ₹0.00 upfront deduction; standard periodic interest applies.`
+              : upfrontPolicy === "upfront_only"
+                ? `Repayment obligation: Member repays full sanctioned principal (${formatCurrency(grossDisburseAmt)}) with ₹0.00 installment interest (interest deducted upfront).`
+                : `Repayment obligation: First ${upfrontDaysNum} days deducted upfront (${formatCurrency(computedUpfrontInterest)}); remaining ${estimatedPeriodicDays} days charged periodically (${formatCurrency(estimatedPeriodicInterest)}).`}
           </p>
         </div>
       )}
@@ -934,7 +996,7 @@ function LoanDetail() {
                       Amount cannot exceed {formatCurrency(maxInputAmount)}.
                     </p>
                   )}
-                  <AmountInWords value={upfrontEnabled ? computedNetDisbursement : grossDisburseAmt} />
+                  <AmountInWords value={effectiveUpfrontEnabled ? computedNetDisbursement : grossDisburseAmt} />
                 </div>
                 {upfrontInterestPanel}
                 <div className="grid grid-cols-2 gap-3">
@@ -1156,7 +1218,7 @@ function LoanDetail() {
                   Amount cannot exceed {formatCurrency(maxInputAmount)}.
                 </p>
               )}
-              <AmountInWords value={upfrontEnabled ? computedNetDisbursement : grossDisburseAmt} />
+              <AmountInWords value={effectiveUpfrontEnabled ? computedNetDisbursement : grossDisburseAmt} />
             </div>
             {upfrontInterestPanel}
             <div className="grid grid-cols-2 gap-3">
@@ -1221,7 +1283,7 @@ function LoanDetail() {
             <Button variant="outline" onClick={() => setDisburseModalOpen(false)} disabled={disbursing}>
               Cancel
             </Button>
-            <Button onClick={submitDisbursement} disabled={disbursing || amountExceedsMax}>
+            <Button onClick={submitDisbursement} disabled={disbursing || amountExceedsMax || upfrontPeriodExceedsTenure}>
               {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse Now" : `Record as ${disburseStatus}`}
             </Button>
           </DialogFooter>

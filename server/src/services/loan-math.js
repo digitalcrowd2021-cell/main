@@ -171,13 +171,40 @@ export function generateDueDates({
       }
       dates.push(aligned);
     }
-  }
-  if (days > 0) {
-    const lastScheduled = dates[dates.length - 1];
-    const finalDue = lastScheduled ? addDaysIso(lastScheduled, days) : endDate;
-    const clampedFinal = finalDue > endDate ? endDate : finalDue;
-    if (clampedFinal > start && (!lastScheduled || clampedFinal > lastScheduled)) {
-      dates.push(clampedFinal);
+    if (days > 0) {
+      const lastScheduled = dates[dates.length - 1];
+      const finalDue = lastScheduled ? addDaysIso(lastScheduled, days) : endDate;
+      const clampedFinal = finalDue > endDate ? endDate : finalDue;
+      if (clampedFinal > start && (!lastScheduled || clampedFinal > lastScheduled)) {
+        dates.push(clampedFinal);
+      }
+    }
+  } else if (days > 0) {
+    // Days-only tenure with monthly frequency: generate monthly EMIs while <= maturity, then final settlement at maturity
+    const baseFirst = safeFirstDue || addMonths(start, 1);
+    const first = alignDayOfMonth(baseFirst, dayOfMonth);
+    if (first <= start) {
+      throw new Error(`First EMI date (${first}) must be after disbursement date (${start}).`);
+    }
+    if (first <= endDate) {
+      const useStartAnchor = !safeFirstDue && !dayOfMonth;
+      for (let i = 0; ; i += 1) {
+        const dt = useStartAnchor ? addMonths(start, i + 1) : addMonths(first, i);
+        const aligned = dayOfMonth ? alignDayOfMonth(dt, dayOfMonth) : dt;
+        if (aligned > endDate) break;
+        dates.push(aligned);
+      }
+      const lastScheduled = dates[dates.length - 1];
+      if (lastScheduled && lastScheduled < endDate) {
+        dates.push(endDate);
+        warnings.push(
+          `Final monthly settlement EMI (${endDate}) closes remaining balance at maturity after ${dates.length - 1} monthly installments.`,
+        );
+      }
+    } else {
+      // Tenure shorter than 1 month: single maturity settlement
+      dates.push(endDate);
+      warnings.push(`Tenure (${days} days) is shorter than 1 month; single settlement scheduled at maturity (${endDate}).`);
     }
   }
   if (dates.length === 0) {
@@ -204,10 +231,12 @@ export function buildScheduleRows({
   firstDueDate,
   weekday = null,
   dayOfMonth = null,
+  interestCollectionPolicy = 'periodic',
+  upfrontDays = 0,
 }) {
   const totalPrincipalP = toPaise(principalAmount);
   if (totalPrincipalP <= 0n) {
-    return { rows: [], totalPrincipal: 0, totalInterest: 0, totalRepayment: 0, installmentCount: 0, effectiveAnnualRate: 0, maturityDate: null };
+    return { rows: [], totalPrincipal: 0, totalInterest: 0, totalRepayment: 0, installmentCount: 0, effectiveAnnualRate: 0, maturityDate: null, firstEmiDate: null, warnings: [] };
   }
 
   // Always treat rate as Annual % unless explicitly 'monthly'; never multiply an annual rate by 365.
@@ -229,14 +258,24 @@ export function buildScheduleRows({
     dayOfMonth,
   });
 
+  const policy = interestCollectionPolicy || 'periodic';
+  const isUpfrontOnly = policy === 'upfront_only';
+  const isUpfrontAndPeriodic = policy === 'upfront_and_periodic';
+  const totalTermDaysNum = Math.max(1, daysBetweenIso(accrualStart, maturityDate));
+  const safeUpfrontDays = isUpfrontAndPeriodic ? Math.max(0, Math.round(Number(upfrontDays || 0))) : 0;
+  if (isUpfrontAndPeriodic && safeUpfrontDays > totalTermDaysNum) {
+    throw new Error(`Upfront interest period (${safeUpfrontDays} days) cannot exceed total loan tenure (${totalTermDaysNum} days).`);
+  }
+  const upfrontCoveredUntil = safeUpfrontDays > 0 ? addDaysIso(accrualStart, safeUpfrontDays) : null;
+
   const n = BigInt(dates.length);
   const basePrincipalPerInst = totalPrincipalP / n;
 
-  // For flat interest, compute total interest over the configured tenure (disbursement -> maturity)
-  const totalTermDays = BigInt(Math.max(1, daysBetweenIso(accrualStart, maturityDate)));
+  // For flat interest, compute total interest over the configured tenure minus any upfront-covered days
+  const billableFlatDays = BigInt(Math.max(0, totalTermDaysNum - safeUpfrontDays));
   const totalFlatInterestP =
-    interestMethod === 'flat'
-      ? divRoundHalfUp(totalPrincipalP * annualRateBps * totalTermDays, 10000n * dayBasis)
+    !isUpfrontOnly && interestMethod === 'flat' && billableFlatDays > 0n
+      ? divRoundHalfUp(totalPrincipalP * annualRateBps * billableFlatDays, 10000n * dayBasis)
       : 0n;
   const flatIntPerInst = interestMethod === 'flat' ? totalFlatInterestP / n : 0n;
 
@@ -252,12 +291,25 @@ export function buildScheduleRows({
     const openingP = outstandingP;
 
     const principalP = i === dates.length - 1 ? openingP : basePrincipalPerInst;
-    let interestP;
-    if (interestMethod === 'flat') {
-      interestP = i === dates.length - 1 ? totalFlatInterestP - flatIntPerInst * BigInt(i) : flatIntPerInst;
-    } else {
-      // Reducing balance: Opening Principal * Annual Rate * Actual Days / DayCountBasis
-      interestP = divRoundHalfUp(openingP * annualRateBps * BigInt(actualDays), 10000n * dayBasis);
+    let interestP = 0n;
+    if (!isUpfrontOnly) {
+      if (interestMethod === 'flat') {
+        interestP = i === dates.length - 1 ? totalFlatInterestP - flatIntPerInst * BigInt(i) : flatIntPerInst;
+      } else {
+        // Reducing balance: Opening Principal * Annual Rate * Billable Days / DayCountBasis
+        let billableDays = actualDays;
+        if (upfrontCoveredUntil) {
+          if (dueDate <= upfrontCoveredUntil) {
+            billableDays = 0;
+          } else if (prevDate < upfrontCoveredUntil) {
+            billableDays = Math.max(0, daysBetweenIso(upfrontCoveredUntil, dueDate));
+          }
+        }
+        interestP =
+          billableDays > 0
+            ? divRoundHalfUp(openingP * annualRateBps * BigInt(billableDays), 10000n * dayBasis)
+            : 0n;
+      }
     }
 
     const totalDueP = principalP + interestP;

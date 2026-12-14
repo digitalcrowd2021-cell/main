@@ -1,7 +1,7 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
-import { addDaysIso, buildScheduleRows, computeMaturityDate, computeUpfrontInterest, generateDueDates, toIsoDate } from './loan-math.js';
+import { addDaysIso, buildScheduleRows, computeMaturityDate, computeUpfrontInterest, daysBetweenIso, generateDueDates, toIsoDate } from './loan-math.js';
 import { amountInWords } from '../lib/amount-in-words.js';
 
 /** create_loan_application() */
@@ -167,6 +167,15 @@ async function rebuildLoanSchedule(tx, app, principalAmount, startDate, firstDue
   const rawPeriod = app.interest_period || 'annual';
   const safePeriod = rawPeriod === 'monthly' && Number(app.interest_rate) * 12 <= 60 ? 'monthly' : 'annual';
 
+  const upfrontRow = await tx.queryOne(
+    `SELECT COALESCE(MAX(interest_period_days), 0) AS upfront_days
+       FROM loan_disbursements
+      WHERE application_id = ? AND status = 'completed' AND upfront_interest_enabled = 1`,
+    [app.id],
+  );
+  const policy = app.interest_collection_policy || 'periodic';
+  const upfrontDays = policy === 'upfront_and_periodic' ? Number(upfrontRow?.upfront_days ?? 0) : 0;
+
   const sched = buildScheduleRows({
     principalAmount: amount,
     annualRate: Number(app.interest_rate),
@@ -180,16 +189,15 @@ async function rebuildLoanSchedule(tx, app, principalAmount, startDate, firstDue
     firstDueDate: firstDueDate || app.first_due_date || null,
     weekday: app.repayment_weekday ?? null,
     dayOfMonth: app.repayment_day_of_month ?? null,
+    interestCollectionPolicy: policy,
+    upfrontDays,
   });
 
-  const isUpfrontOnly = app.interest_collection_policy === 'upfront_only';
   for (const r of sched.rows) {
-    const instInterest = isUpfrontOnly ? 0 : r.interest;
-    const instTotal = isUpfrontOnly ? r.principal : r.total_due;
     await tx.execute(
       `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, instInterest, instTotal, r.outstanding],
+      [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
     );
   }
   return sched.installmentCount;
@@ -622,11 +630,21 @@ export async function disburseLoan(tx, actor, payload, ip) {
     throw badRequest('Loan is already fully disbursed');
   }
 
-  const upfrontEnabled = Boolean(payload.upfront_interest_enabled);
+  const collectionPolicy = payload.interest_collection_policy || app.interest_collection_policy || 'periodic';
+  // Periodic Only must NEVER deduct upfront interest, even if stale upfront flags/values are sent
+  const upfrontEnabled = collectionPolicy !== 'periodic' && Boolean(payload.upfront_interest_enabled);
   const upfrontDays = upfrontEnabled ? Math.max(1, Math.round(Number(payload.upfront_interest_days ?? 30))) : null;
   const destCode = payload.interest_destination_code === '4000' ? '4000' : '2410';
   const dayCount = payload.day_count_convention || app.day_count_convention || 'actual_365';
-  const collectionPolicy = payload.interest_collection_policy || app.interest_collection_policy || 'periodic';
+
+  if (upfrontEnabled && collectionPolicy === 'upfront_and_periodic') {
+    const disbPreviewDate = toIsoDate(app.disbursed_date) || toIsoDate(payload.txn_date) || today();
+    const matPreview = computeMaturityDate(disbPreviewDate, Number(app.tenure_months || 0), Number(app.tenure_days || 0));
+    const totalTenureDays = Math.max(1, daysBetweenIso(disbPreviewDate, matPreview));
+    if (upfrontDays > totalTenureDays) {
+      throw badRequest(`Upfront interest period (${upfrontDays} days) cannot exceed total loan tenure (${totalTenureDays} days).`);
+    }
+  }
 
   const maxNetCalc = upfrontEnabled
     ? computeUpfrontInterest({
