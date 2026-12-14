@@ -3,41 +3,34 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   ArrowRight,
-  ArrowUpRight,
-  Eye,
-  EyeOff,
-  Landmark,
-  Lock,
-  LogIn,
-  ShieldCheck,
-  Sparkles,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  Shield,
+  ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import Autoplay from "embla-carousel-autoplay";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import {
   Carousel,
   CarouselContent,
   CarouselItem,
   type CarouselApi,
 } from "@/components/ui/carousel";
-import { FadeIn } from "@/components/motion";
 import { consumeSessionExpiredNotice } from "@/lib/api";
 import { isMemberSignedIn, memberLogin } from "@/lib/member-api";
 
 export const Route = createFileRoute("/member/login")({
   validateSearch: (search: Record<string, unknown>) => ({
-    expired: typeof search.expired === "string" ? search.expired : undefined,
-    redirect: typeof search.redirect === "string" ? search.redirect : undefined,
+    expired: typeof search["expired"] === "string" ? search["expired"] : undefined,
+    redirect: typeof search["redirect"] === "string" ? search["redirect"] : undefined,
   }),
   head: () => ({
     meta: [
-      { title: "Member Login | Co-operative Society Portal" },
+      { title: "Member Login — Unity Mutually Aided Thrift & Credit" },
       {
         name: "description",
         content:
@@ -57,6 +50,7 @@ const MEMBER_ADS = [
   {
     id: "ad-safe-1",
     title: "100% Safe & Secure Cooperative Society",
+    subtitle: "Member deposits safeguarded with transparent governance",
     image: "/ads/unity-banner-safe-1.webp",
     alt: "100% Safe & Secure Cooperative Society",
     badge: "100% Safe & Secure",
@@ -64,13 +58,15 @@ const MEMBER_ADS = [
   {
     id: "ad-safe-2",
     title: "Every Saving Builds Your Future Building Wealth Through Unity",
+    subtitle: "Flexible recurring & fixed deposit plans with steady returns",
     image: "/ads/unity-banner-safe-2.webp",
     alt: "Maximum Safety and High Returns on Deposits",
-    badge: "",
+    badge: "Trusted Savings",
   },
   {
     id: "ad-safe-3",
     title: "Trusted Member Loans with Fast Disbursal",
+    subtitle: "Low-interest credit support for member needs & businesses",
     image: "/ads/unity-banner-safe-3.webp",
     alt: "Trusted Loans and Fast Disbursal",
     badge: "Zero Hidden Charges",
@@ -78,6 +74,7 @@ const MEMBER_ADS = [
   {
     id: "ad-safe-4",
     title: "24/7 Secure & Encrypted Member Portal",
+    subtitle: "Check passbook, loans, and transfers anytime safely",
     image: "/ads/unity-banner-safe-4.webp",
     alt: "24/7 Secure Member Portal and Passbook",
     badge: "Encrypted & Protected",
@@ -97,15 +94,16 @@ function MemberLogin() {
   const target = safeMemberPath(search.redirect);
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [carouselApi, setCarouselApi] = useState<CarouselApi>();
   const [currentSlide, setCurrentSlide] = useState(0);
 
-  // Auto-scroll comfortably every 6 seconds so user has plenty of time to view
   const autoplayPlugin = useRef(
-    Autoplay({ delay: 6000, stopOnInteraction: false, stopOnMouseEnter: true })
+    Autoplay({ delay: 5000, stopOnInteraction: false, stopOnMouseEnter: true })
   );
 
   useEffect(() => {
@@ -128,224 +126,325 @@ function MemberLogin() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
+    const cleanMobile = mobile.trim();
+    if (!/^\d{10}$/.test(cleanMobile)) {
+      setFormError("Please enter a valid 10-digit registered mobile number.");
+      return;
+    }
+    if (!password || password.length < 4) {
+      setFormError("Please enter your account password to sign in.");
+      return;
+    }
+    setFormError(null);
     setBusy(true);
     try {
-      await memberLogin(mobile.trim(), password);
+      await memberLogin(cleanMobile, password);
       toast.success("Welcome back");
       navigate({ to: target, replace: true });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Sign in failed");
+      const msg = err instanceof Error ? err.message : "Sign in failed";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <main className="min-h-[100dvh] w-full bg-[#F4F7FC] pb-10">
-      {/* Deep Navy Hero Header matching reference */}
-      <div className="relative overflow-hidden bg-gradient-to-br from-[#0B1C4D] via-[#13296B] to-[#1E3A8A] px-4 pb-20 pt-7 text-white sm:pt-10">
-        <div className="pointer-events-none absolute -right-12 -top-12 size-48 rounded-full bg-white/5" />
-        <div className="mx-auto max-w-md">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="grid size-10 place-items-center rounded-xl bg-gradient-to-br from-[#1D4ED8] to-[#6D28D9] text-white shadow-sm">
-                <Landmark className="size-5" />
-              </div>
-              <p className="text-xs font-medium text-blue-100 sm:text-sm">
-                Unity Mutually Aided Thrift &amp; Credit
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 shadow-xs">
-              <ShieldCheck className="size-3.5" /> Secure
-            </span>
-          </div>
+    <div className="min-h-[100dvh] w-full bg-[#FBF8FF] text-[#1B1B20] antialiased">
+      <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col bg-[#FBF8FF]">
+        {/* Top Brand Header */}
+        <header className="relative overflow-hidden bg-[#001456] px-5 pb-12 pt-5 text-white">
+          {/* Subtle tonal architectural arcs */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[#1A2B6D] opacity-70"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-12 -left-12 h-40 w-40 rounded-full bg-[#1A2B6D] opacity-40"
+          />
 
-          <div className="mt-5">
-            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Member Login</h1>
-            <p className="mt-1 text-xs leading-relaxed text-blue-100/90 sm:text-sm">
-              Sign in with your registered mobile number and password.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Overlapping Sign-In Card & Carousel */}
-      <div className="mx-auto -mt-12 w-full max-w-md space-y-5 px-4">
-        <Card className="w-full rounded-2xl border border-[#E5ECF6] bg-white shadow-[0_10px_30px_-10px_rgba(15,35,95,0.14)]">
-          <CardHeader className="flex flex-row items-start justify-between gap-3 p-5 pb-3">
-            <div>
-              <CardTitle className="text-lg font-bold text-[#0F2357]">Sign in</CardTitle>
-              <CardDescription className="mt-0.5 text-xs text-[#64748B]">
-                Your registered mobile number is your login ID.
-              </CardDescription>
-            </div>
-            <div className="grid size-10 shrink-0 place-items-center rounded-full bg-[#EEF3FF] text-[#1D4ED8]">
-              <LogIn className="size-4.5" />
-            </div>
-          </CardHeader>
-          <CardContent className="p-5 pt-2">
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="mobile" className="text-xs font-semibold text-[#0F2357]">
-                  Registered mobile number
-                </Label>
-                <div className="flex h-11 items-center overflow-hidden rounded-xl border border-[#DCE4F2] bg-[#F8FAFF] focus-within:border-[#1D4ED8] focus-within:ring-2 focus-within:ring-[#1D4ED8]/15">
-                  <span className="flex h-full items-center border-r border-[#DCE4F2] px-3 text-xs font-semibold text-[#475569]">
-                    +91
-                  </span>
-                  <Input
-                    id="mobile"
-                    inputMode="numeric"
-                    maxLength={10}
-                    placeholder="Enter 10-digit mobile number"
-                    autoComplete="username"
-                    className="h-full border-0 bg-transparent px-3 text-sm text-[#0F2357] shadow-none focus-visible:ring-0"
-                    value={mobile}
-                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
-                    required
+          <div className="relative z-10 flex flex-col gap-4">
+            {/* Brand bar & security assurance */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-white p-1 shadow-sm">
+                  <img
+                    src="/Cslogo.webp"
+                    alt="Unity Credit Logo"
+                    width={32}
+                    height={32}
+                    loading="eager"
+                    decoding="async"
+                    fetchPriority="high"
+                    className="h-full w-full object-contain"
                   />
                 </div>
+                <span className="text-[13px] font-medium leading-tight text-white">
+                  Unity Mutually Aided Thrift &amp; Credit
+                </span>
               </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="password" className="text-xs font-semibold text-[#0F2357]">
+
+              <span
+                role="status"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#D6F5E8] px-3 py-1 text-[12px] font-medium leading-4 text-[#064E3B]"
+              >
+                <ShieldCheck className="h-[15px] w-[15px]" aria-hidden="true" />
+                <span>Secure</span>
+              </span>
+            </div>
+
+            {/* Screen Title */}
+            <div className="flex flex-col gap-1 pt-1">
+              <h1 className="text-[28px] font-semibold leading-[34px] tracking-[-0.3px] text-white">
+                Member Login
+              </h1>
+              <p className="text-[14px] leading-[20px] text-[#DCE2FF]">
+                Sign in with your registered mobile number and password.
+              </p>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content */}
+        <main className="relative z-20 -mt-6 flex flex-1 flex-col gap-6 px-5 pb-[max(1.75rem,env(safe-area-inset-bottom))]">
+          {/* Primary Sign-In Card */}
+          <article className="flex w-full flex-col gap-4 rounded-[20px] border border-[#C6C5D2]/60 bg-white p-5 shadow-[0_12px_32px_-8px_rgba(0,20,86,0.10)]">
+            <header className="flex flex-col gap-1">
+              <h2 className="text-[20px] font-semibold leading-[26px] tracking-[-0.1px] text-[#1B1B20]">
+                Sign in
+              </h2>
+              <p className="text-[13px] leading-[18px] text-[#454650]">
+                Your registered mobile number is your login ID.
+              </p>
+            </header>
+
+            <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
+              {/* Registered Mobile Number */}
+              <label className="flex w-full flex-col gap-1">
+                <span className="text-[13px] font-medium leading-[18px] text-[#1B1B20]">
+                  Registered mobile number
+                </span>
+                <div className="flex items-center rounded-[12px] border border-[#C6C5D2] bg-[#F5F2F9] transition-colors duration-150 focus-within:border-[#001456] focus-within:ring-2 focus-within:ring-[#001456]/15">
+                  <span className="select-none border-r border-[#C6C5D2] px-3 py-3 font-mono text-[13px] font-medium leading-[18px] text-[#454650] tabular-nums">
+                    +91
+                  </span>
+                  <input
+                    id="mobile-input"
+                    type="tel"
+                    inputMode="numeric"
+                    pattern="[0-9]{10}"
+                    maxLength={10}
+                    autoComplete="tel-national"
+                    placeholder="Enter 10-digit mobile number"
+                    value={mobile}
+                    onChange={(e) => {
+                      setMobile(e.target.value.replace(/\D/g, "").slice(0, 10));
+                      if (formError) setFormError(null);
+                    }}
+                    className="w-full border-0 bg-transparent px-3 py-3 text-[14px] leading-[20px] text-[#1B1B20] tabular-nums placeholder:text-[#454650]/70 focus:outline-none focus:ring-0"
+                  />
+                </div>
+              </label>
+
+              {/* Password */}
+              <div className="flex w-full flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="password-input"
+                    className="text-[13px] font-medium leading-[18px] text-[#1B1B20]"
+                  >
                     Password
-                  </Label>
-                  <Link to="/member/forgot-password" className="text-xs font-medium text-[#1D4ED8] hover:underline">
+                  </label>
+                  <Link
+                    to="/member/forgot-password"
+                    className="rounded-[6px] text-[13px] font-medium leading-[18px] text-[#001456] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#001456]"
+                  >
                     Forgot password?
                   </Link>
                 </div>
-                <div className="relative flex h-11 items-center overflow-hidden rounded-xl border border-[#DCE4F2] bg-[#F8FAFF] focus-within:border-[#1D4ED8] focus-within:ring-2 focus-within:ring-[#1D4ED8]/15">
-                  <Lock className="ml-3 size-4 shrink-0 text-[#64748B]" />
-                  <Input
-                    id="password"
+                <div className="flex items-center rounded-[12px] border border-[#C6C5D2] bg-[#F5F2F9] px-3 transition-colors duration-150 focus-within:border-[#001456] focus-within:ring-2 focus-within:ring-[#001456]/15">
+                  <Lock className="mr-2 h-[18px] w-[18px] shrink-0 text-[#454650]" aria-hidden="true" />
+                  <input
+                    id="password-input"
                     type={show ? "text" : "password"}
-                    placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="h-full border-0 bg-transparent pl-2.5 pr-10 text-sm text-[#0F2357] shadow-none focus-visible:ring-0"
+                    placeholder="Enter your password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    className="w-full border-0 bg-transparent px-0 py-3 text-[14px] leading-[20px] text-[#1B1B20] placeholder:text-[#454650]/70 focus:outline-none focus:ring-0"
                   />
                   <button
                     type="button"
                     onClick={() => setShow((s) => !s)}
                     aria-label={show ? "Hide password" : "Show password"}
-                    className="absolute inset-y-0 right-0 grid w-10 place-items-center text-[#64748B] hover:text-[#0F2357]"
+                    className="rounded-[6px] p-1 text-[#454650] transition-colors duration-150 hover:text-[#1B1B20] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#001456]"
                   >
-                    {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    {show ? (
+                      <EyeOff className="h-[18px] w-[18px]" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-[18px] w-[18px]" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
               </div>
-              <Button
+
+              {/* Inline Validation Feedback */}
+              {formError && (
+                <p
+                  role="alert"
+                  className="rounded-[6px] bg-[#FFDAD6] px-3 py-2 text-[13px] leading-[18px] text-[#93000A]"
+                >
+                  {formError}
+                </p>
+              )}
+
+              {/* Primary Submit CTA */}
+              <button
                 type="submit"
-                className="h-11 w-full rounded-xl bg-gradient-to-r from-[#0F49C8] to-[#5B21B6] text-sm font-semibold text-white shadow-sm hover:from-[#0C3EB0] hover:to-[#4C1D95]"
                 disabled={busy}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#001456] px-5 py-3 text-[15px] font-semibold leading-[20px] text-white transition-colors duration-150 hover:bg-[#1A2B6D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#001456] focus-visible:ring-offset-2 active:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
               >
-                {busy ? "Signing in…" : (
-                  <span className="inline-flex items-center gap-1.5">
-                    Sign in <ArrowRight className="size-4" />
-                  </span>
+                {busy ? (
+                  <>
+                    <Loader2 className="h-[18px] w-[18px] animate-spin" aria-hidden="true" />
+                    <span>Signing in…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Sign in</span>
+                    <ArrowRight className="h-[18px] w-[18px]" aria-hidden="true" />
+                  </>
                 )}
-              </Button>
+              </button>
             </form>
-          </CardContent>
-        </Card>
+          </article>
 
-        {/* Promotional Carousel */}
-        <div className="w-full pt-1">
-          <div className="mb-2 flex items-center justify-between px-1">
-            <span className="flex items-center gap-2 text-xs font-semibold text-[#0F2357]">
-              <span className="grid size-6 place-items-center rounded-lg bg-[#EEF3FF] text-[#1D4ED8]">
-                <Sparkles className="size-3.5" />
-              </span>
-              Member Benefits &amp; Schemes
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => carouselApi?.scrollPrev()}
-                aria-label="Previous Offer"
-                className="grid size-7 place-items-center rounded-full border border-[#E2E8F0] bg-white text-[#475569] shadow-2xs transition-colors hover:text-[#0F2357]"
-              >
-                <ChevronLeft className="size-3.5" />
-              </button>
-              <span className="text-[11px] font-medium text-[#64748B] tabular-nums">
-                {currentSlide + 1} / {MEMBER_ADS.length}
-              </span>
-              <button
-                type="button"
-                onClick={() => carouselApi?.scrollNext()}
-                aria-label="Next Offer"
-                className="grid size-7 place-items-center rounded-full border border-[#E2E8F0] bg-white text-[#475569] shadow-2xs transition-colors hover:text-[#0F2357]"
-              >
-                <ChevronRight className="size-3.5" />
-              </button>
+          {/* Member Benefits & Schemes Carousel */}
+          <section aria-label="Member Benefits and Schemes" className="flex flex-col gap-3">
+            {/* Section Header + Pager */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#D9DEFF] text-[#141A33]"
+                  aria-hidden="true"
+                >
+                  <Sparkles className="h-4 w-4" />
+                </span>
+                <h2 className="text-[15px] font-semibold leading-[20px] text-[#1B1B20]">
+                  Member Benefits &amp; Schemes
+                </h2>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => carouselApi?.scrollPrev()}
+                  aria-label="Previous scheme"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#C6C5D2] bg-white text-[#1B1B20] transition-colors duration-150 hover:bg-[#F5F2F9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#001456]"
+                >
+                  <ChevronLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+                </button>
+
+                <span className="px-1 font-mono text-[13px] font-medium leading-[18px] text-[#454650] tabular-nums">
+                  {currentSlide + 1} / {MEMBER_ADS.length}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => carouselApi?.scrollNext()}
+                  aria-label="Next scheme"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#C6C5D2] bg-white text-[#1B1B20] transition-colors duration-150 hover:bg-[#F5F2F9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#001456]"
+                >
+                  <ChevronRight className="h-[18px] w-[18px]" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-          </div>
 
-          <Carousel
-            setApi={setCarouselApi}
-            plugins={[autoplayPlugin.current]}
-            opts={{
-              loop: true,
-              align: "start",
-            }}
-            className="w-full"
-          >
-            <CarouselContent className="-ml-3">
-              {MEMBER_ADS.map((ad, idx) => (
-                <CarouselItem key={ad.id} className="pl-3 basis-full">
-                  <div className="group relative overflow-hidden rounded-2xl border border-[#E5ECF6] bg-white shadow-xs">
-                    <div className="relative aspect-16/9 w-full overflow-hidden bg-slate-900">
-                      <img
-                        src={ad.image}
-                        alt={ad.alt}
-                        width={800}
-                        height={450}
-                        loading={idx === 0 ? "eager" : "lazy"}
-                        decoding="async"
-                        className="size-full object-cover transition-transform duration-500 group-hover:scale-102"
-                      />
-                      {ad.badge && (
-                        <div className="absolute bottom-2.5 left-2.5">
-                          <span className="inline-flex items-center rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-900 shadow-xs">
-                            {ad.badge}
+            {/* Carousel Card */}
+            <Carousel
+              setApi={setCarouselApi}
+              plugins={[autoplayPlugin.current]}
+              opts={{
+                loop: true,
+                align: "start",
+              }}
+              className="w-full"
+            >
+              <CarouselContent className="-ml-3">
+                {MEMBER_ADS.map((ad, idx) => (
+                  <CarouselItem key={ad.id} className="basis-full pl-3">
+                    <article className="w-full overflow-hidden rounded-[20px] border border-[#C6C5D2]/40 bg-[#001456] shadow-[0_12px_28px_-8px_rgba(0,20,86,0.18)]">
+                      <div className="relative h-44 w-full overflow-hidden bg-[#1A2B6D]">
+                        {!failedImages[ad.id] ? (
+                          <img
+                            src={ad.image}
+                            alt={ad.alt}
+                            width={800}
+                            height={450}
+                            loading={idx === 0 ? "eager" : "lazy"}
+                            decoding="async"
+                            onError={() => setFailedImages((prev) => ({ ...prev, [ad.id]: true }))}
+                            className="h-full w-full object-cover object-center"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center p-6 text-center text-xs font-medium text-[#DCE2FF]">
+                            {ad.title}
+                          </div>
+                        )}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#001456] via-[#001456]/70 to-transparent"
+                        />
+                        {ad.badge && (
+                          <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[#D6F5E8] px-3 py-1 text-[12px] font-medium leading-4 text-[#064E3B] shadow-sm">
+                            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{ad.badge}</span>
                           </span>
-                        </div>
-                      )}
-                    </div>
+                        )}
+                      </div>
 
-                    <div className="flex items-center justify-between gap-2 bg-white px-3.5 py-2.5">
-                      <h4 className="line-clamp-2 text-xs font-semibold text-[#0F2357]">
-                        {ad.title}
-                      </h4>
-                      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#0F49C8] text-white">
-                        <ArrowUpRight className="size-4" />
-                      </span>
-                    </div>
-                  </div>
-                </CarouselItem>
-              ))}
-            </CarouselContent>
-          </Carousel>
+                      <div className="flex flex-col gap-1 bg-[#001456] px-5 pb-4 pt-1">
+                        <h3 className="text-[18px] font-semibold leading-[24px] tracking-[-0.1px] text-white">
+                          {ad.title}
+                        </h3>
+                        <p className="text-[13px] leading-[18px] text-[#DCE2FF]">
+                          {ad.subtitle}
+                        </p>
+                      </div>
+                    </article>
+                  </CarouselItem>
+                ))}
+              </CarouselContent>
+            </Carousel>
 
-          <div className="mt-2.5 flex items-center justify-center gap-1.5">
-            {MEMBER_ADS.map((_, index) => (
-              <button
-                key={index}
-                onClick={() => carouselApi?.scrollTo(index)}
-                aria-label={`Go to slide ${index + 1}`}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
-                  currentSlide === index
-                    ? "w-5 bg-[#1D4ED8]"
-                    : "w-1.5 bg-[#CBD5E1] hover:bg-[#94A3B8]"
-                }`}
-              />
-            ))}
-          </div>
-        </div>
+            {/* Pagination Dots */}
+            <div className="flex items-center justify-center gap-1 pt-1" role="tablist" aria-label="Scheme slides">
+              {MEMBER_ADS.map((_, index) => {
+                const active = currentSlide === index;
+                return (
+                  <button
+                    key={index}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-label={`Slide ${index + 1}`}
+                    onClick={() => carouselApi?.scrollTo(index)}
+                    className={`h-1.5 rounded-full transition-all duration-150 ${
+                      active ? "w-6 bg-[#001456]" : "w-1.5 bg-[#C6C5D2]"
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        </main>
       </div>
-    </main>
+    </div>
   );
 }
