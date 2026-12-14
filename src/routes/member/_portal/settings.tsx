@@ -61,7 +61,8 @@ function MemberSettings() {
     setBusy(true);
     try {
       await memberChangePassword(current, next);
-      toast.success("Password updated");
+      toast.success("Password updated. Please sign in again.");
+      await signOut();
       setCurrent("");
       setNext("");
     } catch (err) {
@@ -200,7 +201,7 @@ function AndroidAppSecurityCard() {
   const [fingerprintEnabled, setFingerprintEnabled] = useState(false);
   const [faceEnabled, setFaceEnabled] = useState(false);
   const [lockOnBackground, setLockOnBackground] = useState(true);
-  const [timeoutSec, setTimeoutSec] = useState("60");
+  const [timeoutSec, setTimeoutSec] = useState("300");
   const [busy, setBusy] = useState(false);
 
   async function loadSecurityState() {
@@ -214,7 +215,7 @@ function AndroidAppSecurityCard() {
       setFingerprintEnabled(s.fingerprintEnabled);
       setFaceEnabled(s.faceEnabled);
       setLockOnBackground(s.lockOnBackground);
-      setTimeoutSec(String(s.inactivityTimeoutSeconds ?? 60));
+      setTimeoutSec(String(s.inactivityTimeoutSeconds ?? 300));
     } catch {
       /* ignore */
     }
@@ -408,7 +409,6 @@ function AndroidAppSecurityCard() {
                   <SelectItem value="30">After 30 seconds</SelectItem>
                   <SelectItem value="60">After 1 minute</SelectItem>
                   <SelectItem value="300">After 5 minutes</SelectItem>
-                  <SelectItem value="0">Disabled (background lock only)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

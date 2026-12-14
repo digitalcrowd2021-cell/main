@@ -98,9 +98,6 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
       .then((s) => {
         if (!active) return;
         setAppLockStatus(s);
-        if (s.isLocked) {
-          queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "member-me" });
-        }
         setAndroidChecked(true);
       })
       .catch(() => {
@@ -110,11 +107,6 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
     UnityAppLock.addListener("lockStateChanged", (s) => {
       if (!active) return;
       setAppLockStatus(s);
-      if (s.isLocked) {
-        queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "member-me" });
-      } else {
-        void queryClient.invalidateQueries();
-      }
     })
       .then((h) => {
         listenerHandle = h;
@@ -126,44 +118,6 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
       void listenerHandle?.remove();
     };
   }, [queryClient]);
-
-  useEffect(() => {
-    if (!isAndroidNative()) return;
-    const memberId = profile.data?.member?.id;
-    if (!memberId) return;
-    if (appLockStatus?.boundUserId === memberId) return;
-
-    let active = true;
-    UnityAppLock.setActiveAccount({ userId: memberId })
-      .then((s) => {
-        if (active) setAppLockStatus(s);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [profile.data?.member?.id, appLockStatus?.boundUserId]);
-
-  useEffect(() => {
-    if (!isAndroidNative()) return;
-    if (!appLockStatus?.enabled || appLockStatus.isLocked || appLockStatus.inactivityTimeoutSeconds <= 0) return;
-
-    let timer: ReturnType<typeof setTimeout>;
-    const resetTimer = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        void UnityAppLock.lockNow();
-      }, appLockStatus.inactivityTimeoutSeconds * 1000);
-    };
-
-    resetTimer();
-    const events = ["touchstart", "click", "keydown"] as const;
-    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
-    return () => {
-      clearTimeout(timer);
-      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
-    };
-  }, [appLockStatus?.enabled, appLockStatus?.isLocked, appLockStatus?.inactivityTimeoutSeconds]);
 
   async function handleSignOut() {
     if (signingOut) return;

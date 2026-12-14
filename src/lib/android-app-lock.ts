@@ -9,6 +9,8 @@ export type BiometricAvailability = {
 };
 
 export type AppLockStatus = {
+  hasDevice?: boolean;
+  sessionVersion?: number;
   configured: boolean;
   isSetupComplete?: boolean;
   enabled: boolean;
@@ -48,6 +50,9 @@ export type BiometricAuthResult = {
 };
 
 interface UnityAppLockPlugin {
+  prepareDevice(): Promise<{ deviceKey: string }>;
+  signChallenge(options: { message: string }): Promise<{ signature: string }>;
+  persistCookies(): Promise<void>;
   checkBiometricAvailability(): Promise<BiometricAvailability>;
   setActiveAccount(options: { userId: string }): Promise<AppLockStatus>;
   getStatus(options?: { userId?: string }): Promise<AppLockStatus>;

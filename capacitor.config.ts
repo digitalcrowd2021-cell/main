@@ -5,6 +5,8 @@ const config: CapacitorConfig = {
   appName: "tanstack_start_ts",
   webDir: "src/member-app/dist",
 
+  loggingBehavior: "none",
+  android: { webContentsDebuggingEnabled: false },
   server: {
     url: "https://unitycredit.in/member/login",
     cleartext: false,

@@ -10,6 +10,10 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 
@@ -36,7 +40,46 @@ public final class AppLockStore {
     public static final int MAX_PIN_ATTEMPTS = 5;
     public static final long LOCKOUT_DURATION_MS = 60_000L;
 
+    private static final String DEVICE = "unity_member_signing_v1";
     private final SharedPreferences prefs;
+
+    private static KeyStore keyStore() throws Exception {
+        KeyStore ks = KeyStore.getInstance(KEYSTORE_PROVIDER);
+        ks.load(null);
+        return ks;
+    }
+
+    public static void forgetDevice() throws Exception {
+        keyStore().deleteEntry(DEVICE);
+    }
+
+    public static boolean hasDevice() throws Exception {
+        return keyStore().containsAlias(DEVICE);
+    }
+
+    public static String prepareDevice() throws Exception {
+        KeyStore ks = keyStore();
+        if (ks.containsAlias(DEVICE)) {
+            java.security.PublicKey existingPublicKey = ks.getCertificate(DEVICE).getPublicKey();
+            if (existingPublicKey != null) {
+                return Base64.encodeToString(existingPublicKey.getEncoded(), Base64.NO_WRAP);
+            }
+        }
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE_PROVIDER);
+        generator.initialize(new KeyGenParameterSpec.Builder(DEVICE, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256).build());
+        return Base64.encodeToString(generator.generateKeyPair().getPublic().getEncoded(), Base64.NO_WRAP);
+    }
+
+    public static String sign(String message) throws Exception {
+        Signature signature = Signature.getInstance("SHA256withECDSA");
+        signature.initSign((PrivateKey) keyStore().getKey(DEVICE, null));
+        signature.update(message.getBytes(StandardCharsets.UTF_8));
+        return Base64.encodeToString(signature.sign(), Base64.NO_WRAP);
+    }
+
 
     public AppLockStore(Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -64,11 +107,11 @@ public final class AppLockStore {
         return kg.generateKey();
     }
 
-    public synchronized SecretKey getOrCreateBiometricKey(boolean forceRecreate) throws Exception {
+    public synchronized SecretKey biometricKey(boolean enroll) throws Exception {
         KeyStore ks = KeyStore.getInstance(KEYSTORE_PROVIDER);
         ks.load(null);
-        if (forceRecreate && ks.containsAlias(BIOMETRIC_KEY_ALIAS)) {
-            ks.deleteEntry(BIOMETRIC_KEY_ALIAS);
+        if (!enroll && !ks.containsAlias(BIOMETRIC_KEY_ALIAS)) {
+            throw new android.security.keystore.KeyPermanentlyInvalidatedException();
         }
         if (ks.containsAlias(BIOMETRIC_KEY_ALIAS)) {
             KeyStore.Entry entry = ks.getEntry(BIOMETRIC_KEY_ALIAS, null);
@@ -124,7 +167,9 @@ public final class AppLockStore {
         System.arraycopy(iv, 0, combined, 0, iv.length);
         System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
 
-        prefs.edit().putString(KEY_VAULT_PAYLOAD, Base64.encodeToString(combined, Base64.NO_WRAP)).apply();
+        if (!prefs.edit().putString(KEY_VAULT_PAYLOAD, Base64.encodeToString(combined, Base64.NO_WRAP)).commit()) {
+            throw new java.io.IOException("Cannot save secure storage");
+        }
     }
 
     public static String generateSaltBase64() {

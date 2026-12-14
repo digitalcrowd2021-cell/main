@@ -55,8 +55,8 @@ export function AppLockSetupDialog({
         fingerprintEnabled: enableFingerprint,
         faceEnabled: enableFace,
         lockOnBackground: true,
-        inactivityTimeoutSeconds: 60,
-        userId,
+        inactivityTimeoutSeconds: 300,
+        ...(userId ? { userId } : {}),
       });
       toast.success("Unity App Lock enabled securely.");
       onComplete(next);
@@ -80,7 +80,7 @@ export function AppLockSetupDialog({
         fingerprintEnabled: false,
         faceEnabled: false,
         lockOnBackground: true,
-        inactivityTimeoutSeconds: 60,
+        inactivityTimeoutSeconds: 300,
         setupDismissed: true,
         boundUserId: "",
         isLocked: false,

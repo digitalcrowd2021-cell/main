@@ -166,7 +166,7 @@ export async function revokeRefreshToken(req, res, { subjectType, rawToken }) {
   clearRefreshCookie(req, res, cookieName);
   if (!rawToken) return;
   const tokenHash = hashRefreshToken(rawToken);
-  const existing = await queryOne(`SELECT family_id FROM refresh_tokens WHERE token_hash = ? LIMIT 1`, [tokenHash]);
+  const existing = await queryOne(`SELECT family_id FROM refresh_tokens WHERE token_hash = ? AND subject_type = ? LIMIT 1`, [tokenHash, subjectType]);
   if (existing?.family_id) {
     await execute(
       `UPDATE refresh_tokens SET revoked_at = NOW(6) WHERE family_id = ? AND revoked_at IS NULL`,

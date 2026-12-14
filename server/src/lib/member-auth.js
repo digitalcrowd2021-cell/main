@@ -1,41 +1,55 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
-import { queryOne } from '../db.js';
-import { forbidden, unauthorized } from './http.js';
+import { execute, queryOne } from '../db.js';
+import { ApiError } from './http.js';
 
-const MEMBER_TOKEN_TYPE = 'member';
+const sessionError = (code) => new ApiError(401, 'Member session unavailable', { code });
 
-export function signMemberToken(member) {
-  return jwt.sign({ sub: member.id, typ: MEMBER_TOKEN_TYPE, mobile: member.mobile }, config.jwt.memberSecret, {
-    expiresIn: config.jwt.expiresIn,
-  });
+export function signMemberToken(session) {
+  const exp = Math.min(Math.floor(Date.now() / 1000) + 900, Math.floor(+session.expires_at / 1000));
+  return jwt.sign(
+    { sub: session.subject_id, typ: 'member', sid: session.family_id, exp },
+    config.jwt.memberSecret,
+  );
 }
 
-/** Members may only ever reach their own record — enforced here, once. */
+export async function activeMember(payload) {
+  if (payload.typ !== 'member' || !payload.sid || !payload.sub) throw sessionError('MEMBER_EXPIRED');
+  const member = await queryOne(
+    `SELECT m.id, m.society_id, m.member_number, m.full_name, m.mobile, m.email, m.status, m.must_change_password,
+            m.joined_date, m.photo_url, r.last_activity_at
+       FROM members m JOIN refresh_tokens r ON r.subject_id = m.id AND r.subject_type = 'member'
+      WHERE m.id = ? AND m.deleted_at IS NULL AND m.status = 'active' AND m.password_hash IS NOT NULL
+        AND (m.portal_locked_until IS NULL OR m.portal_locked_until <= NOW(6))
+        AND r.family_id = ? AND r.revoked_at IS NULL AND r.device_public_key IS NOT NULL AND r.expires_at > ?`,
+    [payload.sub, payload.sid, new Date()],
+  );
+  if (!member) throw sessionError('MEMBER_EXPIRED');
+  // Bound write frequency on busy dashboards. This timestamp never affects expiry.
+  if (Date.now() - member.last_activity_at >= 60000)
+    await execute(
+      `UPDATE refresh_tokens SET last_activity_at = NOW(6)
+       WHERE family_id = ? AND subject_type = 'member' AND revoked_at IS NULL
+         AND last_activity_at < NOW(6) - INTERVAL 1 MINUTE`,
+      [payload.sid],
+    );
+  delete member.last_activity_at;
+  return member;
+}
+
 export async function requireMemberAuth(req, _res, next) {
   try {
+    if (req.member) return next(); // Mounted member routers share this middleware.
     const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-    if (!token) throw unauthorized();
-
     let payload;
     try {
-      payload = jwt.verify(token, config.jwt.memberSecret);
-    } catch {
-      throw unauthorized('Session expired, please sign in again');
+      payload = jwt.verify(header.startsWith('Bearer ') ? header.slice(7) : '', config.jwt.memberSecret, {
+        algorithms: ['HS256'],
+      });
+    } catch (error) {
+      throw sessionError(error.name === 'TokenExpiredError' ? 'MEMBER_RENEW' : 'MEMBER_EXPIRED');
     }
-    if (payload.typ !== MEMBER_TOKEN_TYPE) throw forbidden('This session is not a member session');
-
-    const member = await queryOne(
-      `SELECT id, society_id, member_number, full_name, mobile, email, status, must_change_password,
-              joined_date, photo_url
-         FROM members WHERE id = ? AND deleted_at IS NULL`,
-      [payload.sub],
-    );
-    if (!member) throw unauthorized('Account no longer exists');
-    if (member.status !== 'active') throw forbidden('This member account is not active. Please contact the society.');
-
-    req.member = member;
+    req.member = await activeMember(payload);
     next();
   } catch (error) {
     next(error);

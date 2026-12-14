@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         registerPlugin(UnityAppLockPlugin.class);
         super.onCreate(savedInstanceState);
 
@@ -49,6 +50,9 @@ public class MainActivity extends BridgeActivity {
     private void installNativeStartupGate() {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            }
             webView.setVisibility(View.INVISIBLE);
         }
 
@@ -109,7 +113,9 @@ public class MainActivity extends BridgeActivity {
         // Safety fallback only if WebView cannot reach server (e.g. offline error page)
         mainHandler.postDelayed(() -> {
             if (!gateReleased) {
-                hideStartupGate();
+                spinner.setVisibility(View.GONE);
+                subtitle.setText("Unable to connect. Check your network and tap to retry.");
+                startupGateOverlay.setOnClickListener(v -> recreate());
             }
         }, 12000);
     }

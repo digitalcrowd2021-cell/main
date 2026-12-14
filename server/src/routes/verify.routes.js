@@ -1,3 +1,4 @@
+import { activeMember } from '../lib/member-auth.js';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
@@ -62,14 +63,7 @@ router.get(
         canRevealKyc = isSuperAdmin || access.permissions.includes('kyc:manage');
         staffUser = user;
       } else if (decodedMember?.sub && decodedMember?.typ === 'member') {
-        const member = await queryOne(
-          'SELECT id, society_id, member_number, full_name, status FROM members WHERE id = ? AND deleted_at IS NULL',
-          [decodedMember.sub],
-        );
-        if (!member || member.status !== 'active') {
-          throw unauthorized('Member session is inactive or unavailable');
-        }
-        memberUser = member;
+        memberUser = await activeMember(decodedMember);
       } else {
         throw unauthorized('Invalid authentication token');
       }

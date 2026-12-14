@@ -1,0 +1,182 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import { createFixture } from './test-support/member-fixture.js';
+
+let fixture;
+const headers = { 'Content-Type': 'application/json', Origin: 'http://localhost:5173', 'X-Unity-Member': '1' };
+before(async () => {
+  fixture = await createFixture();
+});
+after(async () => {
+  await fixture?.close();
+});
+
+async function call(path, body, token, cookie, extra) {
+  const res = await fetch(fixture.base + path, {
+    method: body ? 'POST' : 'GET',
+    headers: {
+      ...headers,
+      ...(token && { Authorization: 'Bearer ' + token }),
+      ...(cookie && { cookie }),
+      ...extra,
+    },
+    body: body && JSON.stringify(body),
+  });
+  const data = await res.json();
+  const set = res.headers.get('set-cookie');
+  return { status: res.status, data, set, cookie: set?.split(';')[0], token: data.token };
+}
+
+async function login(i = 0) {
+  const keys = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const deviceKey = keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const res = await call('/member-auth/login', {
+    mobile: fixture.accounts[i].mobile,
+    password: fixture.password,
+    deviceKey,
+  });
+  assert.equal(res.status, 200);
+  return { ...res, key: keys.privateKey };
+}
+
+async function proof(session, attempt = crypto.randomUUID()) {
+  const {
+    data: { challenge },
+  } = await call('/member-auth/challenge', {}, null, session.cookie);
+  const signature = crypto.sign('sha256', Buffer.from('unity-member:' + challenge + ':' + attempt), session.key);
+  return { challenge, signature: signature.toString('base64'), encoding: 'der', attempt };
+}
+const rotate = (s, p) => call('/member-auth/refresh', p, null, s.cookie);
+const me = (s) => call('/member/me', undefined, s.token);
+
+test('login uses HttpOnly cookie, no JSON refresh token and a 15-minute JWT', async () => {
+  const s = await login();
+  assert.match(s.set, /HttpOnly.*SameSite=Strict/);
+  assert.ok(!s.data.refreshToken);
+  const claims = jwt.decode(s.token);
+  assert.equal(claims.exp - claims.iat, 900);
+  assert.equal((await me(s)).data.member.id, fixture.accounts[0].id);
+});
+
+test('cross-origin logout and missing CSRF header rejected', async () => {
+  const s = await login();
+  for (const h of [{ Origin: 'https://example.invalid' }, { 'X-Unity-Member': '' }]) {
+    assert.equal((await call('/member-auth/logout', {}, null, s.cookie, h)).status, 403);
+  }
+  assert.equal((await me(s)).status, 200);
+});
+
+test('cookie without matching private key cannot rotate', async () => {
+  const s = await login();
+  const other = await login(1);
+  assert.equal((await rotate(s, await proof({ ...s, key: other.key }))).status, 401);
+});
+
+test('controlled expiration at 15 minutes and renewal on days 1, 7 and 29 with absolute cutoff', async (t) => {
+  let s = await login();
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  t.mock.timers.setTime(start + 901000);
+  assert.equal((await me(s)).data.details.code, 'MEMBER_RENEW');
+  for (const day of [1, 7, 29]) {
+    t.mock.timers.setTime(start + day * 86400000);
+    const next = await rotate(s, await proof(s));
+    assert.equal(next.status, 200);
+    assert.notEqual(next.cookie, s.cookie);
+    assert.equal((await me(next)).status, 200);
+    s = { ...next, key: s.key };
+  }
+  t.mock.timers.setTime(start + 30 * 86400000 - 30000);
+  const next = await rotate(s, await proof(s));
+  assert.ok(jwt.decode(next.token).exp * 1000 <= start + 30 * 86400000);
+  t.mock.timers.setTime(start + 30 * 86400000);
+  assert.equal((await me(next)).status, 401);
+  assert.equal((await call('/member-auth/challenge', {}, null, next.cookie)).status, 401);
+});
+
+test('lost rotation response recoverable only with fresh signed proof for same attempt', async () => {
+  const s = await login();
+  const p = await proof(s);
+  const next = await rotate(s, p);
+  const recovered = await rotate(s, await proof(s, p.attempt));
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.cookie, next.cookie);
+});
+
+test('replay revokes descendants and outstanding access, unrelated device survives', async () => {
+  const s = await login();
+  const other = await login();
+  const p = await proof(s);
+  const next = await rotate(s, p);
+  assert.equal((await rotate(s, p)).status, 401);
+  assert.equal((await me(next)).status, 401);
+  assert.equal((await me(other)).status, 200);
+});
+
+test('logout invalidates both credentials', async () => {
+  const s = await login();
+  const p = await proof(s);
+  assert.equal((await call('/member-auth/logout', {}, null, s.cookie)).status, 200);
+  assert.equal((await me(s)).status, 401);
+  assert.equal((await rotate(s, p)).status, 401);
+});
+
+test('member scoping and transaction PIN enforcement', async () => {
+  const s = await login();
+  const b = fixture.accounts[1];
+  const r = await call('/member/savings?member_id=' + b.id, undefined, s.token);
+  assert.deepEqual(
+    r.data.accounts.map((x) => x.id),
+    [fixture.accounts[0].savings],
+  );
+  const transfer = await call(
+    '/member/transfer/execute',
+    {
+      receiver_member_id: b.id,
+      receiver_account_id: b.savings,
+      amount: 1,
+      idempotency_key: crypto.randomUUID(),
+    },
+    s.token,
+  );
+  assert.equal(transfer.status, 400);
+  assert.match(transfer.data.error, /PIN/i);
+  assert.equal((await fixture.db.queryOne('SELECT COUNT(*) n FROM fund_transfers')).n, 0);
+});
+
+test('staff login, account suspension and staff password reset revoke access', async () => {
+  const staff = await call('/auth/login', { email: fixture.email, password: fixture.password });
+  assert.equal(staff.status, 200);
+  assert.ok(staff.data.refreshToken);
+  const id = fixture.accounts[1].id;
+  const s = await login(1);
+  assert.equal((await call('/members/set-status', { id, status: 'inactive' }, staff.token)).status, 200);
+  assert.equal((await me(s)).status, 401);
+  assert.equal((await call('/members/set-status', { id, status: 'active' }, staff.token)).status, 200);
+  assert.equal((await me(s)).status, 401);
+  const again = await login(1);
+  assert.equal(
+    (await call('/members/set-password', { id, password: crypto.randomUUID() }, staff.token)).status,
+    200,
+  );
+  assert.equal((await me(again)).status, 401);
+});
+
+test('password change revokes all member sessions', async () => {
+  const a = await login();
+  const b = await login();
+  const change = await call(
+    '/member-auth/change-password',
+    {
+      current_password: fixture.password,
+      new_password: crypto.randomUUID(),
+    },
+    a.token,
+    a.cookie,
+  );
+  assert.equal(change.status, 200);
+  assert.equal((await me(a)).status, 401);
+  assert.equal((await me(b)).status, 401);
+});

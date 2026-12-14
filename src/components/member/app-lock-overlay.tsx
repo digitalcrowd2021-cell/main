@@ -44,12 +44,15 @@ export function AppLockOverlay({
   }, [lockoutSec]);
 
   useEffect(() => {
+    // Android emits the lock while the activity is stopped. Wait for its
+    // foreground event before opening BiometricPrompt.
+    if (status.reason === "background") return;
     if (biometricEnabled && !autoPromptFired.current) {
       autoPromptFired.current = true;
       void triggerBiometric();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [status.reason]);
 
   async function triggerBiometric() {
     if (busy) return;

@@ -1,3 +1,4 @@
+import { revokeMemberSessions } from '../lib/member-sessions.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
@@ -289,6 +290,7 @@ router.post(
         ],
       );
 
+      if (member.status && member.status !== 'active') await revokeMemberSessions(tx, data.id);
       const existingKyc = await tx.queryOne('SELECT id FROM member_kyc WHERE member_id = ?', [data.id]);
       const k = kyc ?? {};
       if (existingKyc) {
@@ -378,6 +380,7 @@ router.post(
     await transaction(async (tx) => {
       const before = await tx.queryOne('SELECT member_number, status FROM members WHERE id = ?', [data.id]);
       await tx.execute('UPDATE members SET status = ? WHERE id = ?', [data.status, data.id]);
+      if (data.status !== 'active') await revokeMemberSessions(tx, data.id);
       await writeAudit(tx, req.user, {
         action: 'update',
         module: 'members',
@@ -486,6 +489,7 @@ router.post(
         data.must_change_password ? 1 : 0,
         data.id,
       ]);
+      await revokeMemberSessions(tx, data.id);
       await tx.execute(
         `UPDATE member_password_resets SET status = 'completed', handled_by = ?, handled_at = NOW(6)
           WHERE member_id = ? AND status = 'pending'`,

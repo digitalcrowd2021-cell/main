@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   ArrowRight,
@@ -26,11 +26,11 @@ import {
   CarouselItem,
   type CarouselApi,
 } from "@/components/ui/carousel";
-import { consumeSessionExpiredNotice } from "@/lib/api";
-import { isMemberSignedIn, memberLogin } from "@/lib/member-api";
+import { memberState } from "@/lib/member-session";
+import { memberLogin } from "@/lib/member-api";
 
 export const Route = createFileRoute("/member/login")({
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (search: Record<string, unknown>): { expired?: string | undefined; redirect?: string | undefined } => ({
     expired: typeof search["expired"] === "string" ? search["expired"] : undefined,
     redirect: typeof search["redirect"] === "string" ? search["redirect"] : undefined,
   }),
@@ -87,20 +87,10 @@ const MEMBER_ADS = [
   },
 ];
 
-function safeMemberPath(value: string | undefined) {
-  if (!value || !value.startsWith("/member/") || value.startsWith("//") || value.startsWith("/member/login")) {
-    return "/member/dashboard";
-  }
-  return value;
-}
-
 function MemberLogin() {
-  const navigate = useNavigate();
-  const search = Route.useSearch();
-  const target = safeMemberPath(search.redirect);
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(memberState().message ?? null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -115,16 +105,6 @@ function MemberLogin() {
   const desktopAutoplayPlugin = useRef(
     Autoplay({ delay: 5000, stopOnInteraction: false, stopOnMouseEnter: true })
   );
-
-  useEffect(() => {
-    if (isMemberSignedIn()) {
-      navigate({ to: target, replace: true });
-      return;
-    }
-    if (consumeSessionExpiredNotice("member") || search.expired === "1") {
-      toast.error("Your session has expired. Please log in again.");
-    }
-  }, [navigate, target, search.expired]);
 
   useEffect(() => {
     if (!carouselApi) return;
@@ -159,7 +139,6 @@ function MemberLogin() {
     try {
       await memberLogin(cleanMobile, password);
       toast.success("Welcome back");
-      navigate({ to: target, replace: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Sign in failed";
       setFormError(msg);

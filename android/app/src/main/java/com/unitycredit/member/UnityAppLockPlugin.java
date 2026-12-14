@@ -3,7 +3,7 @@ package com.unitycredit.member;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
-import android.view.WindowManager;
+import android.webkit.CookieManager;
 
 import androidx.annotation.NonNull;
 import androidx.biometric.BiometricManager;
@@ -26,7 +26,73 @@ import javax.crypto.SecretKey;
 
 @CapacitorPlugin(name = "UnityAppLock")
 public class UnityAppLockPlugin extends Plugin {
-    private static final int CONFIG_VERSION = 2;
+    private static final int CONFIG_VERSION = 3;
+    private boolean pendingLogin;
+    private volatile boolean stopped;
+    private volatile long lockEpoch;
+    private volatile long settingsUntil;
+
+    // A settings change consumes one fresh verification performed while unlocked.
+    private boolean settingsAuthorized(JSONObject acct) {
+        boolean allowed = !sIsLocked && !stopped && (!acct.optBoolean("enabled")
+                || android.os.SystemClock.elapsedRealtime() < settingsUntil);
+        settingsUntil = 0L;
+        return allowed;
+    }
+
+    private void verified() {
+        settingsUntil = sIsLocked ? 0L : android.os.SystemClock.elapsedRealtime() + 30000L;
+        sIsLocked = false;
+        lastBackgroundAtMs = 0L;
+    }
+
+    @PluginMethod
+    public void prepareDevice(PluginCall call) {
+        try {
+            if (sIsLocked || !readMigratedVault().optString("activeUserId", "").isEmpty()) {
+                call.reject("Sign out before changing accounts.");
+                return;
+            }
+            JSObject result = new JSObject();
+            result.put("deviceKey", AppLockStore.prepareDevice());
+            pendingLogin = true;
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Device key unavailable.");
+        }
+    }
+
+    @PluginMethod
+    public void signChallenge(PluginCall call) {
+        try {
+            String message = call.getString("message", "");
+            JSONObject vault = readMigratedVault();
+            JSONObject acct = getActiveAccountConfig(vault, null);
+            if (sIsLocked || stopped || vault.optString("activeUserId", "").isEmpty()
+                    || (acct != null && acct.optInt("failedAttempts") >= AppLockStore.MAX_PIN_ATTEMPTS)
+                    || !message.startsWith("unity-member:") || message.length() > 230) {
+                call.reject("Unlock your account to continue.");
+                return;
+            }
+            JSObject result = new JSObject();
+            result.put("signature", AppLockStore.sign(message));
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Device key unavailable.");
+        }
+    }
+
+    @PluginMethod
+    public void persistCookies(PluginCall call) {
+        CookieManager.getInstance().flush();
+        call.resolve();
+    }
+
+    private int timeout(JSONObject acct) {
+        int n = acct == null ? 300 : acct.optInt("inactivityTimeoutSeconds", 300);
+        return n > 0 && n <= 300 ? n : 300;
+    }
+
     private static volatile boolean sIsLocked = false;
     private static volatile boolean sIsAuthenticatingBiometric = false;
 
@@ -84,28 +150,17 @@ public class UnityAppLockPlugin extends Plugin {
 
     @Override
     public void load() {
+        sIsAuthenticatingBiometric = false;
         store = new AppLockStore(getContext());
         try {
             JSONObject vault = readMigratedVault();
             JSONObject acct = getActiveAccountConfig(vault, null);
             boolean enabled = acct != null && acct.optBoolean("enabled", false);
             sIsLocked = enabled;
-            updateWindowSecureFlag(enabled);
+
         } catch (Exception e) {
             sIsLocked = false;
         }
-    }
-
-    private void updateWindowSecureFlag(boolean secure) {
-        FragmentActivity activity = getActivity();
-        if (activity == null) return;
-        activity.runOnUiThread(() -> {
-            if (secure) {
-                activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            } else {
-                activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            }
-        });
     }
 
     private JSObject buildStatusObject(String explicitUserId) {
@@ -128,6 +183,12 @@ public class UnityAppLockPlugin extends Plugin {
         boolean hasPin = acct != null && !acct.optString("pinHash", "").isEmpty();
 
         JSObject out = new JSObject();
+        try {
+            out.put("hasDevice", !activeUserId.isEmpty() && AppLockStore.hasDevice());
+        } catch (Exception e) {
+            out.put("hasDevice", false);
+        }
+        out.put("sessionVersion", CONFIG_VERSION);
         out.put("configured", configured);
         out.put("isSetupComplete", configured);
         out.put("enabled", enabled);
@@ -137,7 +198,7 @@ public class UnityAppLockPlugin extends Plugin {
         out.put("faceEnabled", acct != null && acct.optBoolean("faceEnabled", false));
         out.put("isBiometricEnabled", acct != null && (acct.optBoolean("fingerprintEnabled", false) || acct.optBoolean("faceEnabled", false)));
         out.put("lockOnBackground", acct == null || acct.optBoolean("lockOnBackground", true));
-        out.put("inactivityTimeoutSeconds", acct != null ? acct.optInt("inactivityTimeoutSeconds", 60) : 60);
+        out.put("inactivityTimeoutSeconds", timeout(acct));
         out.put("setupDismissed", acct != null && acct.optBoolean("setupDismissed", false));
         out.put("boundUserId", activeUserId);
         out.put("configurationVersion", acct != null ? acct.optInt("configurationVersion", CONFIG_VERSION) : CONFIG_VERSION);
@@ -150,19 +211,21 @@ public class UnityAppLockPlugin extends Plugin {
     private void emitLockState(String reason) {
         JSObject payload = buildStatusObject(null);
         payload.put("reason", reason);
-        notifyListeners("lockStateChanged", payload, true);
+        notifyListeners("lockStateChanged", payload);
     }
 
     @Override
     protected void handleOnStop() {
         super.handleOnStop();
+        stopped = true;
+        settingsUntil = 0L;
+        lockEpoch++;
         if (store == null) return;
         JSONObject vault = store.readVault();
         JSONObject acct = getActiveAccountConfig(vault, null);
         if (acct == null || !acct.optBoolean("enabled", false)) return;
-        if (sIsAuthenticatingBiometric) return;
 
-        lastBackgroundAtMs = System.currentTimeMillis();
+        lastBackgroundAtMs = android.os.SystemClock.elapsedRealtime();
         if (acct.optBoolean("lockOnBackground", true)) {
             sIsLocked = true;
             emitLockState("background");
@@ -172,6 +235,7 @@ public class UnityAppLockPlugin extends Plugin {
     @Override
     protected void handleOnStart() {
         super.handleOnStart();
+        stopped = false;
         if (store == null) return;
         JSONObject vault = store.readVault();
         JSONObject acct = getActiveAccountConfig(vault, null);
@@ -179,7 +243,6 @@ public class UnityAppLockPlugin extends Plugin {
             sIsLocked = false;
             return;
         }
-        if (sIsAuthenticatingBiometric) return;
 
         if (acct.optBoolean("lockOnBackground", true) && lastBackgroundAtMs > 0L) {
             sIsLocked = true;
@@ -187,9 +250,9 @@ public class UnityAppLockPlugin extends Plugin {
             return;
         }
 
-        int timeoutSec = acct.optInt("inactivityTimeoutSeconds", 60);
+        int timeoutSec = timeout(acct);
         if (timeoutSec > 0 && lastBackgroundAtMs > 0L) {
-            long elapsed = System.currentTimeMillis() - lastBackgroundAtMs;
+            long elapsed = android.os.SystemClock.elapsedRealtime() - lastBackgroundAtMs;
             if (elapsed >= timeoutSec * 1000L) {
                 sIsLocked = true;
                 emitLockState("timeout");
@@ -258,17 +321,19 @@ public class UnityAppLockPlugin extends Plugin {
         try {
             String cleanId = userId.trim();
             JSONObject vault = readMigratedVault();
-            String previousActive = vault.optString("activeUserId", "");
-            vault.put("activeUserId", cleanId);
-            store.writeVault(vault);
-
-            JSONObject acct = getActiveAccountConfig(vault, cleanId);
-            boolean enabled = acct != null && acct.optBoolean("enabled", false);
-            // If switching to a different account during a fresh login, do not stay locked on login
-            if (!cleanId.equals(previousActive)) {
-                sIsLocked = false;
+            if (sIsLocked || !pendingLogin || !vault.optString("activeUserId", "").isEmpty()) {
+                call.reject("Password login required.");
+                return;
             }
-            updateWindowSecureFlag(enabled);
+            pendingLogin = false;
+            vault.put("activeUserId", cleanId);
+            JSONObject acct = getActiveAccountConfig(vault, cleanId);
+            if (acct != null) {
+                acct.put("failedAttempts", 0);
+                acct.put("lockoutUntilMs", 0L);
+            }
+            store.writeVault(vault);
+            CookieManager.getInstance().flush();
             call.resolve(buildStatusObject(cleanId));
         } catch (Exception e) {
             call.reject("Could not bind account App Lock state.");
@@ -291,11 +356,19 @@ public class UnityAppLockPlugin extends Plugin {
                 return;
             }
             String cleanId = userId.trim();
-            JSONObject accounts = vault.optJSONObject("accounts");
-            if (accounts == null) accounts = new JSONObject();
+            if (sIsLocked || !cleanId.equals(vault.optString("activeUserId", ""))) {
+                call.reject("Unlock your account first.");
+                return;
+            }
+            JSONObject accounts = vault.getJSONObject("accounts");
             JSONObject acct = accounts.optJSONObject(cleanId);
             if (acct == null) acct = new JSONObject();
 
+            if (!settingsAuthorized(acct)) {
+                call.reject("Verify your PIN or biometrics first.");
+                return;
+            }
+            long epoch = lockEpoch;
             boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
             String pin = call.getString("pin", null);
             Boolean fp = call.getBoolean("fingerprintEnabled");
@@ -319,8 +392,14 @@ public class UnityAppLockPlugin extends Plugin {
 
             if (Boolean.TRUE.equals(fp) || Boolean.TRUE.equals(face)) {
                 try {
-                    store.getOrCreateBiometricKey(false);
-                } catch (Exception ignored) {}
+                    Cipher test = Cipher.getInstance("AES/GCM/NoPadding");
+                    test.init(Cipher.ENCRYPT_MODE, store.biometricKey(true));
+                } catch (KeyPermanentlyInvalidatedException invalid) {
+                    java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+                    ks.load(null);
+                    ks.deleteEntry("unity_applock_biometric_key");
+                    store.biometricKey(true);
+                }
             }
 
             acct.put("userId", cleanId);
@@ -336,13 +415,17 @@ public class UnityAppLockPlugin extends Plugin {
             acct.put("failedAttempts", 0);
             acct.put("lockoutUntilMs", 0L);
 
+            if (epoch != lockEpoch || stopped) {
+                call.reject("Please try again in the foreground.");
+                return;
+            }
             accounts.put(cleanId, acct);
             vault.put("accounts", accounts);
             vault.put("activeUserId", cleanId);
             store.writeVault(vault);
 
             sIsLocked = false;
-            updateWindowSecureFlag(enabled);
+
             emitLockState("configured");
             call.resolve(buildStatusObject(cleanId));
         } catch (Exception e) {
@@ -362,7 +445,7 @@ public class UnityAppLockPlugin extends Plugin {
             String activeId = vault.optString("activeUserId", "");
             JSONObject accounts = vault.optJSONObject("accounts");
             JSONObject acct = (!activeId.isEmpty() && accounts != null) ? accounts.optJSONObject(activeId) : null;
-            if (acct == null) {
+            if (stopped || acct == null || !acct.optBoolean("enabled") || acct.optInt("failedAttempts") >= AppLockStore.MAX_PIN_ATTEMPTS) {
                 call.reject("App PIN is not configured for this account.");
                 return;
             }
@@ -387,15 +470,16 @@ public class UnityAppLockPlugin extends Plugin {
                 return;
             }
 
+            long epoch = lockEpoch;
             boolean ok = AppLockStore.verifyPinHash(pin, salt, hash);
+            if (ok && (stopped || epoch != lockEpoch)) { call.reject("Please unlock again."); return; }
             if (ok) {
                 acct.put("failedAttempts", 0);
                 acct.put("lockoutUntilMs", 0L);
                 accounts.put(activeId, acct);
                 vault.put("accounts", accounts);
                 store.writeVault(vault);
-                sIsLocked = false;
-                lastBackgroundAtMs = 0L;
+                verified();
                 emitLockState("unlocked_pin");
                 JSObject out = new JSObject();
                 out.put("authenticated", true);
@@ -407,7 +491,7 @@ public class UnityAppLockPlugin extends Plugin {
             int attempts = acct.optInt("failedAttempts", 0) + 1;
             boolean triggerLockout = attempts >= AppLockStore.MAX_PIN_ATTEMPTS;
             long newLockoutUntil = triggerLockout ? (now + AppLockStore.LOCKOUT_DURATION_MS) : 0L;
-            acct.put("failedAttempts", triggerLockout ? 0 : attempts);
+            acct.put("failedAttempts", attempts);
             acct.put("lockoutUntilMs", newLockoutUntil);
             accounts.put(activeId, acct);
             vault.put("accounts", accounts);
@@ -415,12 +499,17 @@ public class UnityAppLockPlugin extends Plugin {
 
             JSObject out = new JSObject();
             out.put("authenticated", false);
+            if (triggerLockout) {
+                sIsLocked = true;
+                lockEpoch++;
+                emitLockState("password_required");
+            }
             out.put("lockedOut", triggerLockout);
             out.put("failedAttempts", triggerLockout ? AppLockStore.MAX_PIN_ATTEMPTS : attempts);
             out.put("remainingAttempts", triggerLockout ? 0 : (AppLockStore.MAX_PIN_ATTEMPTS - attempts));
             out.put("lockoutRemainingSeconds", triggerLockout ? (AppLockStore.LOCKOUT_DURATION_MS / 1000L) : 0L);
             out.put("message", triggerLockout
-                    ? "Too many incorrect PIN attempts. Locked for 60 seconds."
+                    ? "Too many incorrect PIN attempts. Sign in again with your password."
                     : "Incorrect PIN. " + (AppLockStore.MAX_PIN_ATTEMPTS - attempts) + " attempt(s) remaining.");
             call.resolve(out);
         } catch (Exception e) {
@@ -458,6 +547,14 @@ public class UnityAppLockPlugin extends Plugin {
         String subtitle = call.getString("subtitle", "Authenticate to access your account");
         String negative = call.getString("negativeButtonText", "Use App PIN");
 
+        final long epoch = lockEpoch;
+        JSONObject account = getActiveAccountConfig(store.readVault(), null);
+        if (stopped || account == null || !account.optBoolean("enabled")
+                || account.optInt("failedAttempts") >= AppLockStore.MAX_PIN_ATTEMPTS
+                || !(account.optBoolean("fingerprintEnabled") || account.optBoolean("faceEnabled"))) {
+            call.reject("Unlock using your App PIN or password.");
+            return;
+        }
         BiometricPrompt.PromptInfo promptInfo = new BiometricPrompt.PromptInfo.Builder()
                 .setTitle(title)
                 .setSubtitle(subtitle)
@@ -469,13 +566,10 @@ public class UnityAppLockPlugin extends Plugin {
         Cipher cipher = null;
         try {
             cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            SecretKey key = store.getOrCreateBiometricKey(false);
+            SecretKey key = store.biometricKey(false);
             cipher.init(Cipher.ENCRYPT_MODE, key);
         } catch (KeyPermanentlyInvalidatedException invalidated) {
             // Biometric enrollment changed on device -> require PIN / login and re-enable biometrics
-            try {
-                store.getOrCreateBiometricKey(true);
-            } catch (Exception ignored) {}
             JSObject inv = new JSObject();
             inv.put("authenticated", false);
             inv.put("keyInvalidated", true);
@@ -484,7 +578,8 @@ public class UnityAppLockPlugin extends Plugin {
             call.resolve(inv);
             return;
         } catch (Exception e) {
-            cipher = null;
+            call.reject("Biometric key unavailable. Use your App PIN.");
+            return;
         }
 
         final Cipher finalCipher = cipher;
@@ -496,8 +591,17 @@ public class UnityAppLockPlugin extends Plugin {
                 public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
                     super.onAuthenticationSucceeded(result);
                     sIsAuthenticatingBiometric = false;
-                    sIsLocked = false;
-                    lastBackgroundAtMs = 0L;
+                    try {
+                        if (stopped || epoch != lockEpoch || result.getCryptoObject() == null) {
+                            call.reject("Please unlock again.");
+                            return;
+                        }
+                        result.getCryptoObject().getCipher().doFinal(account.getString("userId").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    } catch (Exception error) {
+                        call.reject("Biometric verification failed. Use your App PIN.");
+                        return;
+                    }
+                    verified();
                     emitLockState("unlocked_biometric");
                     JSObject out = new JSObject();
                     out.put("authenticated", true);
@@ -523,11 +627,7 @@ public class UnityAppLockPlugin extends Plugin {
                 }
             });
 
-            if (finalCipher != null) {
-                prompt.authenticate(promptInfo, new BiometricPrompt.CryptoObject(finalCipher));
-            } else {
-                prompt.authenticate(promptInfo);
-            }
+            prompt.authenticate(promptInfo, new BiometricPrompt.CryptoObject(finalCipher));
         });
     }
 
@@ -546,6 +646,7 @@ public class UnityAppLockPlugin extends Plugin {
         JSONObject acct = getActiveAccountConfig(vault, null);
         if (acct != null && acct.optBoolean("enabled", false)) {
             sIsLocked = true;
+            lockEpoch++;
             emitLockState("manual_or_inactivity");
         }
         call.resolve(buildStatusObject(null));
@@ -575,12 +676,17 @@ public class UnityAppLockPlugin extends Plugin {
 
     @PluginMethod
     public void disableAppLock(PluginCall call) {
+        if (sIsLocked) { call.reject("Unlock first."); return; }
         try {
             JSONObject vault = readMigratedVault();
             String activeId = vault.optString("activeUserId", "");
             JSONObject accounts = vault.optJSONObject("accounts");
             if (!activeId.isEmpty() && accounts != null && accounts.has(activeId)) {
                 JSONObject acct = accounts.getJSONObject(activeId);
+                if (!settingsAuthorized(acct)) {
+                    call.reject("Verify your PIN or biometrics first.");
+                    return;
+                }
                 acct.put("enabled", false);
                 acct.put("fingerprintEnabled", false);
                 acct.put("faceEnabled", false);
@@ -591,7 +697,7 @@ public class UnityAppLockPlugin extends Plugin {
                 store.writeVault(vault);
             }
             sIsLocked = false;
-            updateWindowSecureFlag(false);
+
             emitLockState("disabled");
             call.resolve(buildStatusObject(activeId));
         } catch (Exception e) {
@@ -608,11 +714,15 @@ public class UnityAppLockPlugin extends Plugin {
     public void clearOnLogout(PluginCall call) {
         try {
             JSONObject vault = readMigratedVault();
+            pendingLogin = false;
+            settingsUntil = 0L;
+            lockEpoch++;
+            AppLockStore.forgetDevice();
             vault.put("activeUserId", "");
             store.writeVault(vault);
             sIsLocked = false;
             lastBackgroundAtMs = 0L;
-            updateWindowSecureFlag(false);
+
             emitLockState("logout");
             call.resolve(buildStatusObject(""));
         } catch (Exception e) {

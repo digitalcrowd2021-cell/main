@@ -1,3 +1,4 @@
+import { memberFetch } from "./member-session";
 import { API_BASE_URL, api, getStoredToken, isJwtExpired } from "@/lib/api";
 import { getMemberToken } from "@/lib/member-api";
 
@@ -187,18 +188,12 @@ export const staffIdCardApi = {
 };
 
 export const memberIdCardApi = {
-  get: async (): Promise<IdCardPayload> => {
-    const token = getMemberToken();
-    const res = await fetch(`${API_BASE_URL}/member/id-card`, {
-      method: "GET",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body?.message || `Request failed (${res.status})`);
-    return body as IdCardPayload;
+  get: () => api.get<IdCardPayload>("/member/id-card", getMemberToken()),
+  fetchPdfBlob: async (mode: "preview" | "download" | "print" = "download") => {
+    const response = await memberFetch(`/member/id-card/pdf?mode=${mode}`);
+    if (!response.ok) throw new Error("Could not load your ID card.");
+    return response.blob();
   },
-  fetchPdfBlob: (mode: "preview" | "download" | "print" = "download") =>
-    fetchAuthPdfBlob(`/member/id-card/pdf?mode=${mode}`, getMemberToken()),
 };
 
 export const verifyQrApi = {

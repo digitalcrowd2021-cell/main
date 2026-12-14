@@ -2,16 +2,13 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { execute, queryOne, transaction } from '../db.js';
-import { parse, wrap, badRequest, forbidden, unauthorized, notFound } from '../lib/http.js';
+import { parse, wrap, badRequest, forbidden, unauthorized } from '../lib/http.js';
 import { hashPassword, verifyPassword } from '../lib/auth.js';
 import { requireMemberAuth, signMemberToken } from '../lib/member-auth.js';
 import {
-  MEMBER_REFRESH_COOKIE,
-  extractRefreshToken,
-  issueRefreshToken,
-  revokeRefreshToken,
-  rotateRefreshToken,
-} from '../lib/refresh-tokens.js';
+  clearMemberCookie, logoutMember, memberChallenge, memberCookieGuard,
+  renewMemberSession, revokeMemberSessions, startMemberSession,
+} from '../lib/member-sessions.js';
 import { clientIp, newId } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
@@ -44,10 +41,12 @@ const publicMember = (m) => ({
 
 router.post(
   '/login',
+  memberCookieGuard,
   memberAuthLimiter,
   wrap(async (req, res) => {
     const data = parse(
       z.object({
+        deviceKey: z.string().min(60).max(256),
         mobile: z.string().regex(/^[6-9]\d{9}$/, 'Enter your registered 10-digit mobile number'),
         password: z.string().min(1, 'Password is required'),
       }),
@@ -79,46 +78,29 @@ router.post(
       throw unauthorized('Invalid mobile number or password');
     }
 
-    const [, { refreshToken }] = await Promise.all([
-      execute(
-        'UPDATE members SET portal_failed_attempts = 0, portal_locked_until = NULL, last_portal_login_at = NOW(6) WHERE id = ?',
-        [member.id],
-      ),
-      issueRefreshToken(req, res, { subjectType: 'member', subjectId: member.id }),
-    ]);
-
-    res.json({ token: signMemberToken(member), refreshToken, member: publicMember(member) });
+    const session = await startMemberSession(req, res, member, data.deviceKey);
+    res.json({ token: signMemberToken(session), member: publicMember(member) });
   }),
 );
 
-router.post(
-  '/refresh',
-  wrap(async (req, res) => {
-    const rawToken = extractRefreshToken(req, MEMBER_REFRESH_COOKIE);
-    const { subjectId, refreshToken } = await rotateRefreshToken(req, res, {
-      subjectType: 'member',
-      rawToken,
-    });
+router.post('/challenge', memberCookieGuard, wrap(async (req, res) => {
+  res.json({ challenge: await memberChallenge(req) });
+}));
 
-    const member = await queryOne('SELECT * FROM members WHERE id = ? AND deleted_at IS NULL LIMIT 1', [subjectId]);
-    if (!member) throw unauthorized('Account no longer exists');
-    if (member.status !== 'active') throw forbidden('This member account is not active. Please contact the society.');
+router.post('/refresh', memberCookieGuard, wrap(async (req, res) => {
+  const proof = parse(z.object({
+    challenge: z.string().min(1).max(160),
+    attempt: z.string().uuid(),
+    signature: z.string().min(1).max(160),
+    encoding: z.enum(['der', 'ieee-p1363']),
+  }), req.body);
+  res.json({ token: signMemberToken(await renewMemberSession(req, res, proof)) });
+}));
 
-    res.json({
-      token: signMemberToken(member),
-      refreshToken,
-    });
-  }),
-);
-
-router.post(
-  '/logout',
-  wrap(async (req, res) => {
-    const rawToken = extractRefreshToken(req, MEMBER_REFRESH_COOKIE);
-    await revokeRefreshToken(req, res, { subjectType: 'member', rawToken });
-    res.json({ ok: true });
-  }),
-);
+router.post('/logout', memberCookieGuard, wrap(async (req, res) => {
+  await logoutMember(req, res);
+  res.json({ ok: true });
+}));
 
 /**
  * Forgot password — no OTP, no SMS. The member identifies themselves with the
@@ -189,10 +171,12 @@ router.post(
       throw badRequest('Current password is incorrect');
     }
     await transaction(async (tx) => {
-      await tx.execute('UPDATE members SET password_hash = ?, must_change_password = 0 WHERE id = ?', [
+      const result = await tx.execute('UPDATE members SET password_hash = ?, must_change_password = 0 WHERE id = ? AND BINARY password_hash = ?', [
         await hashPassword(data.new_password),
-        req.member.id,
+        req.member.id, row.password_hash,
       ]);
+      if (!result.affectedRows) throw unauthorized();
+      await revokeMemberSessions(tx, req.member.id);
       await tx.execute(
         `UPDATE member_password_resets SET status = 'completed', handled_at = NOW(6) WHERE member_id = ? AND status = 'pending'`,
         [req.member.id],
@@ -205,6 +189,7 @@ router.post(
         ip: clientIp(req),
       });
     });
+    clearMemberCookie(req, res);
     res.json({ ok: true });
   }),
 );
