@@ -390,7 +390,7 @@ function MemberLogin() {
                 {MEMBER_ADS.map((ad, idx) => (
                   <CarouselItem key={ad.id} className="basis-full pl-3">
                     <article className="overflow-hidden rounded-[16px] bg-white text-[#191B23] shadow-md">
-                      <div className="relative h-48 overflow-hidden bg-[#1A2B6D]">
+                      <div className="relative w-full overflow-hidden bg-[#0F1E4A]">
                         {!failedImages[ad.id] ? (
                           <img
                             src={ad.image}
@@ -400,22 +400,21 @@ function MemberLogin() {
                             loading={idx === 0 ? "eager" : "lazy"}
                             decoding="async"
                             onError={() => setFailedImages((prev) => ({ ...prev, [ad.id]: true }))}
-                            className="h-full w-full object-cover"
+                            className="block h-auto w-full object-contain"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center p-6 text-center text-xs font-medium text-[#DCE2FF]">
+                          <div className="flex aspect-video w-full items-center justify-center p-6 text-center text-xs font-medium text-[#DCE2FF]">
                             {ad.title}
                           </div>
                         )}
-                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0F1E4A]/80 via-transparent to-transparent" />
-                        {ad.badge && (
-                          <span className="absolute bottom-3 left-4 inline-flex items-center rounded-full bg-[#D1FAE5] px-3 py-1 text-[12px] font-medium leading-4 text-[#065F46]">
-                            {ad.badge}
-                          </span>
-                        )}
                       </div>
-                      <div className="flex items-center justify-between gap-4 p-5">
-                        <div>
+                      <div className="flex items-center justify-between gap-4 p-4">
+                        <div className="min-w-0 space-y-1">
+                          {ad.badge && (
+                            <span className="inline-flex items-center rounded-full bg-[#D1FAE5] px-2.5 py-0.5 text-[11px] font-medium leading-4 text-[#065F46]">
+                              {ad.badge}
+                            </span>
+                          )}
                           <h3 className="text-[16px] font-semibold leading-[22px] text-[#191B23]">
                             {ad.title}
                           </h3>
@@ -759,7 +758,7 @@ function MemberLogin() {
                 {MEMBER_ADS.map((ad, idx) => (
                   <CarouselItem key={ad.id} className="basis-full pl-3">
                     <article className="w-full overflow-hidden rounded-[20px] border border-[#C6C5D2]/40 bg-[#001456] shadow-[0_12px_28px_-8px_rgba(0,20,86,0.18)]">
-                      <div className="relative h-44 w-full overflow-hidden bg-[#1A2B6D]">
+                      <div className="relative w-full overflow-hidden bg-[#0F1E4A]">
                         {!failedImages[ad.id] ? (
                           <img
                             src={ad.image}
@@ -769,26 +768,22 @@ function MemberLogin() {
                             loading={idx === 0 ? "eager" : "lazy"}
                             decoding="async"
                             onError={() => setFailedImages((prev) => ({ ...prev, [ad.id]: true }))}
-                            className="h-full w-full object-cover object-center"
+                            className="block h-auto w-full object-contain"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center p-6 text-center text-xs font-medium text-[#DCE2FF]">
+                          <div className="flex aspect-video w-full items-center justify-center p-6 text-center text-xs font-medium text-[#DCE2FF]">
                             {ad.title}
                           </div>
                         )}
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#001456] via-[#001456]/70 to-transparent"
-                        />
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 bg-[#001456] px-5 pb-4 pt-3">
                         {ad.badge && (
-                          <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[#D6F5E8] px-3 py-1 text-[12px] font-medium leading-4 text-[#064E3B] shadow-sm">
-                            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span className="inline-flex w-fit items-center gap-1 rounded-full bg-[#D6F5E8] px-2.5 py-0.5 text-[11px] font-medium leading-4 text-[#064E3B]">
+                            <Shield className="h-3 w-3" aria-hidden="true" />
                             <span>{ad.badge}</span>
                           </span>
                         )}
-                      </div>
-
-                      <div className="flex flex-col gap-1 bg-[#001456] px-5 pb-4 pt-1">
                         <h3 className="text-[18px] font-semibold leading-[24px] tracking-[-0.1px] text-white">
                           {ad.title}
                         </h3>
