@@ -132,9 +132,10 @@ function AdminNotificationManagementPage() {
   });
 
   const testMut = useMutation({
-    mutationFn: () => api.post("/admin/notifications/send-test", { member_id: testMemberId }),
-    onSuccess: () => {
-      toast.success("Test notification queued");
+    mutationFn: () => api.post<{ reason?: string; delivery?: { sent: number } }>("/admin/notifications/send-test", { member_id: testMemberId }),
+    onSuccess: (result) => {
+      if (result.delivery?.sent) toast.success(`FCM accepted ${result.delivery.sent} test push request(s). Check the device for receipt.`);
+      else toast.error(result.reason === "no_registered_device" ? "No active Android device for this member." : result.reason || "FCM did not accept a push. Check delivery logs.");
       void queryClient.invalidateQueries({ queryKey: ["admin-notif-logs"] });
     },
     onError: (e: Error) => toast.error(e.message),

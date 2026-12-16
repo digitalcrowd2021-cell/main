@@ -67,10 +67,20 @@ async function revokeCurrent(tx, req) {
     [hashRefreshToken(raw)],
   );
   if (row) await revokeFamily(tx, row.family_id);
+  return row?.family_id;
 }
 
 export async function logoutMember(req, res) {
-  await transaction((tx) => revokeCurrent(tx, req));
+  await transaction(async (tx) => {
+    const family = await revokeCurrent(tx, req);
+    if (family) {
+      // Covers explicit logout from the lock screen, including a deferred offline logout.
+      await tx.execute(
+        'UPDATE member_device_tokens SET is_active = 0, disabled_at = NOW(6) WHERE session_family_id = ? AND is_active = 1',
+        [family],
+      ).catch((err) => console.error('[push] logout cleanup failed', err.code));
+    }
+  });
   clearMemberCookie(req, res);
 }
 

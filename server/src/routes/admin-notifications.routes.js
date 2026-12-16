@@ -229,7 +229,10 @@ router.post(
       }),
       req.body ?? {},
     );
-    await dispatchMemberEventNotification({
+    const societyId = req.user.society_id || await defaultSocietyId({ queryOne });
+    const target = await queryOne("SELECT id FROM members WHERE id = ? AND society_id = ? AND status = 'active' AND deleted_at IS NULL", [member_id, societyId]);
+    if (!target) throw badRequest('Choose an active member of this society');
+    const outcome = await dispatchMemberEventNotification({
       memberId: member_id,
       eventType: 'announcement',
       title,
@@ -237,7 +240,7 @@ router.post(
       idempotencyBase: `test:${member_id}:${Date.now()}`,
       deepLink: '/member/notifications',
     });
-    res.json({ ok: true });
+    res.json(outcome ?? { ok: false, reason: 'Notifications disabled for this event' });
   }),
 );
 
@@ -254,11 +257,13 @@ router.post(
       req.body ?? {},
     );
 
+    const societyId = req.user.society_id || await defaultSocietyId({ queryOne });
     let targets = [];
     if (data.send_to_all) {
-      targets = await query(`SELECT id FROM members WHERE status = 'active' AND deleted_at IS NULL`);
+      targets = await query(`SELECT id FROM members WHERE society_id = ? AND status = 'active' AND deleted_at IS NULL`, [societyId]);
     } else if (data.member_ids && data.member_ids.length > 0) {
-      targets = data.member_ids.map((id) => ({ id }));
+      targets = await query("SELECT id FROM members WHERE society_id = ? AND status = 'active' AND deleted_at IS NULL AND id IN (?)", [societyId, data.member_ids]);
+      if (targets.length !== new Set(data.member_ids).size) throw badRequest('Choose only active members of this society');
     } else {
       throw badRequest('Select at least one member or enable Send to All');
     }

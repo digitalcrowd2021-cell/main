@@ -1,3 +1,4 @@
+import { registerPushDevice } from '../services/push-devices.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { execute, query, queryOne } from '../db.js';
@@ -331,27 +332,8 @@ router.post(
       req.body ?? {},
     );
 
-    const existing = await queryOne(`SELECT id FROM member_device_tokens WHERE fcm_token = ? LIMIT 1`, [
-      data.fcm_token,
-    ]);
-    if (existing) {
-      await execute(
-        `UPDATE member_device_tokens
-            SET member_id = ?, platform = ?, device_name = COALESCE(?, device_name),
-                app_version = COALESCE(?, app_version), is_active = 1, last_seen_at = NOW(6), disabled_at = NULL
-          WHERE id = ?`,
-        [req.member.id, data.platform, data.device_name ?? null, data.app_version ?? null, existing.id],
-      );
-      return res.json({ ok: true, id: existing.id });
-    }
-
-    const id = newId();
-    await execute(
-      `INSERT INTO member_device_tokens (id, member_id, fcm_token, platform, device_name, app_version, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, 1)`,
-      [id, req.member.id, data.fcm_token, data.platform, data.device_name ?? null, data.app_version ?? null],
-    );
-    res.status(201).json({ ok: true, id });
+    const device = await registerPushDevice(req.member.id, req.memberSessionId, data);
+    res.json({ ok: true, id: device.id });
   }),
 );
 
@@ -362,13 +344,13 @@ router.post(
     if (data.fcm_token) {
       await execute(
         `UPDATE member_device_tokens SET is_active = 0, disabled_at = NOW(6)
-          WHERE member_id = ? AND fcm_token = ?`,
-        [req.member.id, data.fcm_token],
+          WHERE member_id = ? AND fcm_token = ? AND (session_family_id = ? OR session_family_id IS NULL)`,
+        [req.member.id, data.fcm_token, req.memberSessionId],
       );
     } else {
       await execute(
-        `UPDATE member_device_tokens SET is_active = 0, disabled_at = NOW(6) WHERE member_id = ?`,
-        [req.member.id],
+        `UPDATE member_device_tokens SET is_active = 0, disabled_at = NOW(6) WHERE member_id = ? AND session_family_id = ?`,
+        [req.member.id, req.memberSessionId],
       );
     }
     res.json({ ok: true });
@@ -415,12 +397,17 @@ router.get(
 router.post(
   '/notifications/:id/read',
   wrap(async (req, res) => {
-    await execute(
-      `UPDATE transaction_notifications SET is_read = 1, read_at = NOW(6)
-        WHERE id = ? AND member_id = ?`,
+    const item = await queryOne(
+      "SELECT deep_link FROM transaction_notifications WHERE id = ? AND member_id = ? AND channel = 'in_app'",
       [req.params.id, req.member.id],
     );
-    res.json({ ok: true });
+    if (!item) throw notFound('Notification not found');
+    await execute(
+      `UPDATE transaction_notifications SET is_read = 1, read_at = COALESCE(read_at, NOW(6))
+        WHERE id = ? AND member_id = ? AND channel = 'in_app'`,
+      [req.params.id, req.member.id],
+    );
+    res.json({ ok: true, deep_link: item.deep_link });
   }),
 );
 

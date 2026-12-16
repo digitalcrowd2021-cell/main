@@ -665,7 +665,7 @@ router.get(
     const rows = await query(
       `SELECT id, transfer_id, channel, title, message, is_read, created_at
          FROM transaction_notifications
-        WHERE member_id = ?
+        WHERE member_id = ? AND channel = 'in_app'
         ORDER BY created_at DESC
         LIMIT 30`,
       [req.member.id],
@@ -678,7 +678,7 @@ router.post(
   '/notifications/:id/read',
   wrap(async (req, res) => {
     await execute(
-      `UPDATE transaction_notifications SET is_read = 1, read_at = NOW(6) WHERE id = ? AND member_id = ?`,
+      `UPDATE transaction_notifications SET is_read = 1, read_at = COALESCE(read_at, NOW(6)) WHERE id = ? AND member_id = ? AND channel = 'in_app'`,
       [req.params.id, req.member.id],
     );
     res.json({ ok: true });

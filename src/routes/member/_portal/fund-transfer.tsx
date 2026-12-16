@@ -1,3 +1,4 @@
+import { dismissReadPush } from "@/lib/push-notifications";
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -819,6 +820,8 @@ function MemberFundTransferPage() {
                           variant="ghost"
                           onClick={async () => {
                             await memberTransferApi.markNotificationRead(n.id);
+                            void dismissReadPush(n.id);
+                            await queryClient.invalidateQueries({ queryKey: ["member-notifications-center"] });
                             await queryClient.invalidateQueries({ queryKey: ["member-notifications"] });
                           }}
                         >

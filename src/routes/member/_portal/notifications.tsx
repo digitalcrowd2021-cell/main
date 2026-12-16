@@ -1,3 +1,4 @@
+import { dismissReadPush } from "@/lib/push-notifications";
 import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,7 +66,8 @@ function MemberNotificationsPage() {
 
   const markReadMut = useMutation({
     mutationFn: (id: string) => notifApi.markRead(id),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      void dismissReadPush(id);
       void queryClient.invalidateQueries({ queryKey: ["member-notifications-center"] });
       void queryClient.invalidateQueries({ queryKey: ["member-notifications"] });
     },
@@ -74,6 +76,7 @@ function MemberNotificationsPage() {
   const markAllMut = useMutation({
     mutationFn: () => notifApi.markAllRead(),
     onSuccess: () => {
+      void dismissReadPush();
       toast.success("All notifications marked as read");
       void queryClient.invalidateQueries({ queryKey: ["member-notifications-center"] });
       void queryClient.invalidateQueries({ queryKey: ["member-notifications"] });

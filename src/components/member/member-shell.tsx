@@ -96,12 +96,13 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!profile.data?.member?.id) return;
     void initPushListeners(
+      profile.data.member.id,
       (path) => void navigate({ to: path as never }),
       () => {
         void queryClient.invalidateQueries({ queryKey: ["member-notifications"] });
         void queryClient.invalidateQueries({ queryKey: ["member-notifications-center"] });
       },
-    );
+    ).catch(() => console.warn("[push] Unable to initialize notifications"));
   }, [profile.data?.member?.id, navigate, queryClient]);
 
   useEffect(() => {

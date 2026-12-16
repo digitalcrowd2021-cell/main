@@ -50,6 +50,7 @@ export async function requireMemberAuth(req, _res, next) {
       throw sessionError(error.name === 'TokenExpiredError' ? 'MEMBER_RENEW' : 'MEMBER_EXPIRED');
     }
     req.member = await activeMember(payload);
+    req.memberSessionId = payload.sid;
     next();
   } catch (error) {
     next(error);

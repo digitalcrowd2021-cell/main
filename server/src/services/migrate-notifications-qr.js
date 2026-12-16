@@ -141,6 +141,20 @@ export async function migrateNotificationsAndQr() {
     await execute(`ALTER TABLE transaction_notifications ADD COLUMN channel_id VARCHAR(48) DEFAULT 'transaction_alerts'`);
   }
 
+  // Link delivery attempts to one member-visible item. Never copy FCM tokens into the outbox.
+  if (!(await hasColumn('transaction_notifications', 'in_app_id'))) {
+    await execute('ALTER TABLE transaction_notifications ADD COLUMN in_app_id CHAR(36) NULL');
+  }
+  if (!(await hasColumn('member_device_tokens', 'session_family_id'))) {
+    await execute('ALTER TABLE member_device_tokens ADD COLUMN session_family_id CHAR(36) NULL, ADD INDEX ix_device_session (session_family_id)');
+  }
+  // FCM registration tokens are opaque and case sensitive.
+  const tokenColumn = await queryOne(`SELECT COLLATION_NAME AS collation_name FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'member_device_tokens' AND COLUMN_NAME = 'fcm_token'`);
+  if (tokenColumn?.collation_name !== 'utf8mb4_bin') {
+    await execute('ALTER TABLE member_device_tokens MODIFY fcm_token VARCHAR(512) COLLATE utf8mb4_bin NOT NULL');
+  }
+
   // Ensure default notification_settings row for existing societies
   await execute(`
     INSERT IGNORE INTO notification_settings (id, society_id)

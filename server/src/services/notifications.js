@@ -1,6 +1,6 @@
-import { execute, query, queryOne } from '../db.js';
+import { execute, query, queryOne, transaction } from '../db.js';
 import { newId, parseJson } from '../lib/util.js';
-import { getFcmStatus, sendFcmPush } from './fcm.js';
+import { getFcmStatus, pushChannel, sendFcmPush } from './fcm.js';
 
 let workerTimer = null;
 
@@ -51,6 +51,7 @@ export function getNotificationProviderStatus() {
       provider: 'firebase_fcm',
       configured: fcm.configured,
       project_id: fcm.project_id,
+      reason: fcm.reason,
     },
     email: {
       enabled: (process.env.EMAIL_PROVIDER || 'disabled') !== 'disabled',
@@ -94,7 +95,8 @@ export async function enqueueNotification({
   message,
   idempotencyKey = null,
   maxAttempts = 5,
-}) {
+  inAppId = null,
+}, tx = null) {
   try {
     const meta = EVENT_METADATA[eventType] || {
       category: 'general',
@@ -107,11 +109,13 @@ export async function enqueueNotification({
     const sentAtSql = channel === 'in_app' ? 'NOW(6)' : 'NULL';
     const id = newId();
 
-    await execute(
-      `INSERT IGNORE INTO transaction_notifications (
+    const write = tx ? tx.execute : execute;
+    await write(
+      `INSERT INTO transaction_notifications (
          id, member_id, transfer_id, channel, event_type, category, channel_id, deep_link,
-         recipient_address, idempotency_key, title, message, status, max_attempts, sent_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${sentAtSql})`,
+         recipient_address, idempotency_key, title, message, status, max_attempts, in_app_id, sent_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${sentAtSql})
+       ON DUPLICATE KEY UPDATE id = id`,
       [
         id,
         memberId,
@@ -127,10 +131,20 @@ export async function enqueueNotification({
         safeMessage,
         status,
         maxAttempts,
+        inAppId,
       ],
     );
+    if (tx && channel === 'in_app' && idempotencyKey) {
+      const saved = await tx.queryOne(
+        "SELECT id FROM transaction_notifications WHERE idempotency_key = ? AND member_id = ? AND channel = 'in_app'",
+        [idempotencyKey, memberId],
+      );
+      if (!saved) throw new Error("Notification key conflict");
+      return { ok: true, id: saved.id, duplicate: saved.id !== id };
+    }
     return { ok: true, id };
   } catch (err) {
+    if (tx) throw err;
     console.error('[notifications] enqueue error:', err.message);
     return { ok: false, error: err.message };
   }
@@ -163,20 +177,18 @@ async function dispatchExternalRow(row, customSenders = null) {
   }
 
   if (row.channel === 'push') {
-    if (!row.recipient_address) throw new Error('Device FCM token is missing');
+    // Legacy pending rows used the raw token. New rows reference a device ID.
     const device = await queryOne(
-      'SELECT id FROM member_device_tokens WHERE member_id = ? AND fcm_token = ? AND is_active = 1 LIMIT 1',
+      `SELECT d.fcm_token FROM member_device_tokens d
+         JOIN members m ON m.id = d.member_id AND m.deleted_at IS NULL AND m.status = 'active'
+        WHERE d.member_id = ? AND d.is_active = 1 AND ${row.in_app_id ? 'd.id' : 'd.fcm_token'} = ? LIMIT 1`,
       [row.member_id, row.recipient_address],
     );
-    if (!device) throw new Error('Device no longer registered to this member');
-    return await sendFcmPush({
-      token: row.recipient_address,
-      title: row.title,
-      body: row.message,
-      channelId: row.channel_id || 'transaction_alerts',
-      deepLink: row.deep_link || '/member/notifications',
-      eventType: row.event_type || 'general',
-      notificationId: row.id,
+    if (!device) throw Object.assign(new Error('Device is no longer registered'), { permanent: true });
+    return sendFcmPush({
+      token: device.fcm_token, channelId: row.channel_id || 'transaction_alerts',
+      deepLink: row.deep_link || '/member/notifications', eventType: row.event_type || 'general',
+      notificationId: row.in_app_id || '',
     });
   }
 
@@ -229,16 +241,17 @@ async function dispatchExternalRow(row, customSenders = null) {
 /**
  * Processes pending external notifications with exponential backoff retries.
  */
-export async function processNotificationQueue({ limit = 25, customSenders = null } = {}) {
+export async function processNotificationQueue({ limit = 25, customSenders = null, inAppId = null } = {}) {
   const pending = await query(
     `SELECT * FROM transaction_notifications
       WHERE channel != 'in_app'
+        ${inAppId ? 'AND in_app_id = ?' : ''}
         AND status = 'pending'
         AND attempt_count < max_attempts
         AND (next_retry_at IS NULL OR next_retry_at <= NOW(6))
       ORDER BY created_at ASC
       LIMIT ?`,
-    [limit],
+    inAppId ? [inAppId, limit] : [limit],
   );
 
   let sent = 0;
@@ -278,7 +291,9 @@ export async function processNotificationQueue({ limit = 25, customSenders = nul
       );
       sent += 1;
     } catch (err) {
-      const exhausted = nextAttempt >= Number(row.max_attempts || 5);
+      const errorMessage = row.channel === 'push' ? (err.code || getFcmStatus().reason || (err.permanent ? 'Device inactive' : 'FCM request failed')) : String(err.message).slice(0, 500);
+      if (row.channel === 'push') console.warn('[push] delivery attempt failed', row.id, errorMessage);
+      const exhausted = err.permanent || nextAttempt >= Number(row.max_attempts || 5);
       const backoffSeconds = Math.min(3600, 30 * Math.pow(2, nextAttempt - 1));
       await execute(
         `UPDATE transaction_notifications
@@ -288,8 +303,8 @@ export async function processNotificationQueue({ limit = 25, customSenders = nul
                 next_retry_at = ${exhausted ? 'NULL' : 'DATE_ADD(NOW(6), INTERVAL ? SECOND)'}
           WHERE id = ?`,
         exhausted
-          ? ['failed', nextAttempt, String(err.message).slice(0, 500), row.id]
-          : ['pending', nextAttempt, String(err.message).slice(0, 500), backoffSeconds, row.id],
+          ? ['failed', nextAttempt, errorMessage, row.id]
+          : ['pending', nextAttempt, errorMessage, backoffSeconds, row.id],
       );
       if (exhausted) failed += 1;
       else retried += 1;
@@ -316,15 +331,13 @@ export async function dispatchMemberEventNotification({
 }) {
   try {
     if (!memberId) return;
-    const [member, settings, tpl, devices] = await Promise.all([
-      queryOne(`SELECT society_id, email, mobile FROM members WHERE id = ? LIMIT 1`, [memberId]),
-      queryOne(`SELECT push_enabled, disabled_events_json FROM notification_settings LIMIT 1`).catch(() => null),
-      queryOne(`SELECT is_enabled, category, channel_id FROM notification_templates WHERE event_key = ? LIMIT 1`, [
-        eventType,
-      ]).catch(() => null),
-      query(`SELECT id, fcm_token FROM member_device_tokens WHERE member_id = ? AND is_active = 1`, [memberId]).catch(
-        () => [],
-      ),
+    const member = await queryOne(
+      'SELECT society_id, email, mobile FROM members WHERE id = ? AND deleted_at IS NULL LIMIT 1', [memberId],
+    );
+    if (!member) return { ok: false, reason: 'Member not found' };
+    const [settings, tpl] = await Promise.all([
+      queryOne('SELECT push_enabled, disabled_events_json FROM notification_settings WHERE society_id = ?', [member.society_id]),
+      queryOne('SELECT is_enabled, category, channel_id FROM notification_templates WHERE event_key = ?', [eventType]),
     ]);
 
     const disabledEvents = parseJson(settings?.disabled_events_json) ?? [];
@@ -337,49 +350,36 @@ export async function dispatchMemberEventNotification({
       deepLink: '/member/notifications',
     };
     const resolvedCategory = category || tpl?.category || meta.category;
-    const resolvedChannelId = channelId || tpl?.channel_id || meta.channelId;
+    const resolvedChannelId = pushChannel(eventType, channelId || tpl?.channel_id || meta.channelId);
     const resolvedDeepLink = deepLink || meta.deepLink;
 
     const providers = getNotificationProviderStatus();
 
-    // Always store in-app notification in DB even if push permission is denied
-    const tasks = [
-      enqueueNotification({
-        memberId,
-        transferId,
-        channel: 'in_app',
-        eventType,
-        category: resolvedCategory,
-        channelId: resolvedChannelId,
-        deepLink: resolvedDeepLink,
-        title,
-        message,
-        idempotencyKey: idempotencyBase ? `${idempotencyBase}:in_app` : null,
-      }),
-    ];
-
-    // Queue FCM push notification for each active registered device
-    const pushGloballyEnabled = settings ? settings.push_enabled !== 0 : true;
-    if (pushGloballyEnabled && providers.push.enabled && Array.isArray(devices) && devices.length > 0) {
+    // The financial operation has committed. Store the bell item and all device
+    // deliveries atomically, then send only once this separate transaction commits.
+    const event = { memberId, transferId, eventType, category: resolvedCategory,
+      channelId: resolvedChannelId, deepLink: resolvedDeepLink, title, message };
+    const outcome = await transaction(async (tx) => {
+      const item = await enqueueNotification({
+        ...event, channel: 'in_app', idempotencyKey: idempotencyBase ? `${idempotencyBase}:in_app` : null,
+      }, tx);
+      if (item.duplicate) return { id: item.id, queued: 0, reason: 'duplicate' };
+      if (settings?.push_enabled === 0) return { id: item.id, queued: 0, reason: 'push_disabled' };
+      const devices = await tx.query(
+        "SELECT id FROM member_device_tokens WHERE member_id = ? AND platform = 'android' AND is_active = 1", [memberId],
+      );
       for (const dev of devices) {
-        tasks.push(
-          enqueueNotification({
-            memberId,
-            transferId,
-            channel: 'push',
-            eventType,
-            category: resolvedCategory,
-            channelId: resolvedChannelId,
-            deepLink: resolvedDeepLink,
-            recipientAddress: dev.fcm_token,
-            title,
-            message,
-            idempotencyKey: idempotencyBase ? `${idempotencyBase}:push:${dev.id}` : null,
-          }),
-        );
+        await enqueueNotification({
+          ...event, channel: 'push', inAppId: item.id, recipientAddress: dev.id,
+          idempotencyKey: `push:${item.id}:${dev.id}`,
+        }, tx);
       }
-    }
-
+      return { id: item.id, queued: devices.length,
+        reason: !devices.length ? 'no_registered_device' : providers.push.reason };
+    });
+    if (outcome.reason === 'duplicate') return { ok: true, ...outcome };
+    const push = outcome.queued ? processNotificationQueue({ inAppId: outcome.id, limit: outcome.queued }) : null;
+    const tasks = [];
     if (providers.email.enabled && member?.email) {
       tasks.push(
         enqueueNotification({
@@ -434,12 +434,12 @@ export async function dispatchMemberEventNotification({
       );
     }
 
-    await Promise.all(tasks);
-    setImmediate(() => {
-      processNotificationQueue({ limit: 15 }).catch(() => {});
-    });
+    const [delivery] = await Promise.all([push, ...tasks]);
+    if (tasks.length) void processNotificationQueue({ limit: 15 }).catch(() => {});
+    return { ok: true, ...outcome, delivery };
   } catch (err) {
-    console.error('[notifications] dispatch error:', err.message);
+    console.error('[notifications] dispatch error:', err.code || err.message);
+    return { ok: false, reason: 'notification_dispatch_failed' };
   }
 }
 

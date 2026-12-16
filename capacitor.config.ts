@@ -6,6 +6,7 @@ const config: CapacitorConfig = {
   webDir: "src/member-app/dist",
 
   loggingBehavior: "none",
+  plugins: { PushNotifications: { presentationOptions: ["alert"] } },
   android: { webContentsDebuggingEnabled: false },
   server: {
     url: "https://unitycredit.in/member/login",

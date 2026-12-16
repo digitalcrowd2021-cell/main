@@ -3,45 +3,81 @@ import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { execute } from '../db.js';
 
-let initialized = false;
+const expectedProject = 'unity-13156';
+let app;
 let initError = null;
 let projectId = null;
 
 function initFirebaseAdmin() {
-  if (initialized) return !initError;
-  initialized = true;
-
+  if (app) return true;
   try {
-    const existingApps = getApps();
-    if (existingApps.length > 0) {
-      projectId = existingApps[0]?.options?.projectId ?? null;
-      return true;
+    const existing = getApps().find((candidate) => candidate.name === '[DEFAULT]');
+    const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+    const path = process.env.FIREBASE_SERVICE_ACCOUNT_PATH || process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    let serviceAccount;
+    if (!existing) {
+      if (!raw && !path) {
+        initError = 'Firebase Admin service account is not configured';
+        return false;
+      }
+      const json = raw ? (raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8'))
+        : fs.readFileSync(path, 'utf8');
+      serviceAccount = JSON.parse(json);
     }
-
-    let serviceAccount = null;
-    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-      const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON.trim();
-      const decoded = raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
-      serviceAccount = JSON.parse(decoded);
-    } else if (process.env.FIREBASE_SERVICE_ACCOUNT_PATH && fs.existsSync(process.env.FIREBASE_SERVICE_ACCOUNT_PATH)) {
-      serviceAccount = JSON.parse(fs.readFileSync(process.env.FIREBASE_SERVICE_ACCOUNT_PATH, 'utf8'));
-    }
-
-    if (!serviceAccount) {
-      initError = 'FIREBASE_SERVICE_ACCOUNT_JSON or FIREBASE_SERVICE_ACCOUNT_PATH is not configured';
+    projectId = existing ? existing.options.projectId : serviceAccount.project_id;
+    if (projectId !== expectedProject) {
+      initError = 'Firebase Admin project does not match the Android Firebase project';
       return false;
     }
-
-    projectId = serviceAccount.project_id ?? null;
-    initializeApp({
-      credential: cert(serviceAccount),
-    });
+    app = existing || initializeApp({ projectId, credential: cert(serviceAccount) });
+    initError = null;
     return true;
-  } catch (err) {
-    initError = err.message;
-    console.error('[fcm] Firebase Admin init error:', err.message);
+  } catch {
+    initError = 'Firebase Admin credential is unreadable or invalid';
     return false;
   }
+}
+
+export function pushChannel(eventType, fallback) {
+  if (/^(qr_)?transfer_/.test(eventType)) return 'fund_transfers';
+  if (eventType === 'emi_reminder' || eventType === 'emi_overdue') return 'emi_reminders';
+  if (eventType === 'emi_paid' || eventType.startsWith('loan_')) return 'loan_payments';
+  if (/^(fd_|rd_)/.test(eventType)) return 'deposit_reminders';
+  if (eventType === 'announcement') return 'general_announcements';
+  return fallback || 'transaction_alerts';
+}
+
+// Android may display this before authentication. Keep amounts, names, references
+// and all free-form text exclusively in the authenticated notification centre.
+export function buildFcmMessage({ token, channelId, deepLink, eventType, notificationId }) {
+  const channel = pushChannel(eventType, channelId);
+  const urgent = ['transaction_alerts', 'fund_transfers', 'loan_payments'].includes(channel)
+    || eventType === 'rd_instalment_paid';
+  const previews = {
+    transaction_alerts: 'You have a new account update.',
+    fund_transfers: 'You have a new transfer update.',
+    loan_payments: 'You have a new loan update.',
+    emi_reminders: 'You have a payment reminder.',
+    deposit_reminders: 'You have a deposit update.',
+    general_announcements: 'You have a new society announcement.',
+  };
+  return {
+    token,
+    notification: { title: 'Unity Credit', body: previews[channel] || 'You have a new notification.' },
+    android: {
+      priority: urgent ? 'high' : 'normal',
+      ttl: 24 * 60 * 60 * 1000,
+      notification: {
+        channelId: channel, sound: 'default', defaultVibrateTimings: true, visibility: 'private',
+        icon: 'ic_stat_unity', color: '#1D4ED8', priority: urgent ? 'high' : 'default',
+        ...(notificationId ? { tag: 'unity-' + notificationId } : {}),
+      },
+    },
+    data: {
+      notification_id: String(notificationId || ''), event_type: String(eventType),
+      channel_id: channel, deep_link: String(deepLink || '/member/notifications'),
+    },
+  };
 }
 
 export function getFcmStatus() {
@@ -55,8 +91,6 @@ export function getFcmStatus() {
 
 export async function sendFcmPush({
   token,
-  title,
-  body,
   channelId = 'transaction_alerts',
   deepLink = '/member/notifications',
   eventType = 'general',
@@ -67,26 +101,9 @@ export async function sendFcmPush({
   }
 
   try {
-    const messageId = await getMessaging().send({
-      token,
-      notification: {
-        title: String(title).slice(0, 180),
-        body: String(body).slice(0, 500),
-      },
-      android: {
-        priority: 'high',
-        notification: {
-          channelId: channelId || 'transaction_alerts',
-          sound: 'default',
-        },
-      },
-      data: {
-        deep_link: String(deepLink || '/member/notifications'),
-        event_type: String(eventType || 'general'),
-        notification_id: String(notificationId || ''),
-        channel_id: String(channelId || 'transaction_alerts'),
-      },
-    });
+    const messageId = await getMessaging(app).send(
+      buildFcmMessage({ token, channelId, deepLink, eventType, notificationId }),
+    );
     // FCM acceptance does not confirm receipt by the device.
     return { providerRef: messageId, delivered: false };
   } catch (err) {
@@ -95,6 +112,7 @@ export async function sendFcmPush({
       code === 'messaging/registration-token-not-registered' ||
       code === 'messaging/invalid-registration-token'
     ) {
+      err.permanent = true;
       // Automatically deactivate invalid/expired device tokens
       await execute(
         `UPDATE member_device_tokens SET is_active = 0, disabled_at = NOW(6) WHERE fcm_token = ?`,

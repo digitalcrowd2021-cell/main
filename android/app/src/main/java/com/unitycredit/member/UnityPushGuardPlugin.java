@@ -1,6 +1,7 @@
 package com.unitycredit.member;
 
 import android.content.Context;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -52,6 +53,20 @@ public class UnityPushGuardPlugin extends Plugin {
             ret.put("reason", t.getMessage() != null ? t.getMessage() : "Firebase check failed");
         }
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void dismissRead(PluginCall call) {
+        String id = call.getString("id", "");
+        boolean all = Boolean.TRUE.equals(call.getBoolean("all", false));
+        NotificationManager manager = getContext().getSystemService(NotificationManager.class);
+        for (android.service.notification.StatusBarNotification item : manager.getActiveNotifications()) {
+            String tag = item.getTag();
+            if (tag != null && tag.startsWith("unity-") && (all || tag.equals("unity-" + id))) {
+                manager.cancel(tag, item.getId());
+            }
+        }
+        call.resolve();
     }
 
     @PluginMethod
