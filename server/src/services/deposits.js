@@ -115,7 +115,7 @@ export async function openDepositAccount(tx, actor, payload, ip) {
     ip,
   });
 
-  setImmediate(() => {
+  tx.onCommit(() => {
     const isFd = product.product_type === 'fixed';
     void dispatchMemberEventNotification({
       memberId: payload.member_id,
@@ -233,7 +233,7 @@ export async function postDepositTransaction(tx, actor, payload, ip) {
   });
 
   if (account.deposit_type === 'recurring' && ['installment', 'deposit', 'collection'].includes(type)) {
-    setImmediate(() => {
+    tx.onCommit(() => {
       void dispatchMemberEventNotification({
         memberId: account.member_id,
         eventType: 'rd_instalment_paid',
@@ -243,9 +243,9 @@ export async function postDepositTransaction(tx, actor, payload, ip) {
         deepLink: '/member/rd',
       });
     });
-  } else if (type === 'maturity' || type === 'closure' || account.status === 'closed') {
+  } else if (closing && (type === 'maturity' || type === 'closure')) {
     const isFd = account.deposit_type === 'fixed';
-    setImmediate(() => {
+    tx.onCommit(() => {
       void dispatchMemberEventNotification({
         memberId: account.member_id,
         eventType: isFd ? 'fd_closed' : 'rd_matured',
@@ -342,31 +342,6 @@ export async function reverseDepositTransaction(tx, actor, payload, ip) {
     newValue: { reversal_txn: txnNumber, receipt_number: receiptNumber, reason, balance_after: balance },
     ip,
   });
-
-  if (account.deposit_type === 'recurring' && ['installment', 'deposit', 'collection'].includes(type)) {
-    setImmediate(() => {
-      void dispatchMemberEventNotification({
-        memberId: account.member_id,
-        eventType: 'rd_instalment_paid',
-        title: 'RD Instalment Payment Successful',
-        message: `RD instalment of ₹${Number(amount).toFixed(2)} received for ${account.account_number}. Receipt: ${receiptNumber}.`,
-        idempotencyBase: `rd_paid:${txnId}`,
-        deepLink: '/member/rd',
-      });
-    });
-  } else if (type === 'maturity' || type === 'closure' || account.status === 'closed') {
-    const isFd = account.deposit_type === 'fixed';
-    setImmediate(() => {
-      void dispatchMemberEventNotification({
-        memberId: account.member_id,
-        eventType: isFd ? 'fd_closed' : 'rd_matured',
-        title: isFd ? 'Fixed Deposit Closed' : 'RD Account Matured',
-        message: `Deposit account ${account.account_number} processed for ₹${Number(amount).toFixed(2)}.`,
-        idempotencyBase: `dep_close:${txnId}`,
-        deepLink: isFd ? '/member/fd' : '/member/rd',
-      });
-    });
-  }
 
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber, balance };
 }

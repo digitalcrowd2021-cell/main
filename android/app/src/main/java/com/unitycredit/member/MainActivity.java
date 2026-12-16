@@ -28,9 +28,17 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        UnityPushGuardPlugin.ensureFirebaseInitialized(this);
         registerPlugin(UnityAppLockPlugin.class);
+        registerPlugin(UnityCameraPlugin.class);
+        registerPlugin(UnityPushGuardPlugin.class);
+        // Capacitor appends initialPlugins after plugins discovered from assets.
+        initialPlugins.add(GuardedPushNotificationsPlugin.class);
         super.onCreate(savedInstanceState);
 
+        if (getBridge() != null) {
+            getBridge().getWebView().setWebChromeClient(new UnityCameraChromeClient(getBridge()));
+        }
         installNativeStartupGate();
 
         // Prevent Android back button from bypassing the native App Lock screen

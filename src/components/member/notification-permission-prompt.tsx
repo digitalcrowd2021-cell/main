@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { checkPushPermission, requestPushPermissionAndRegister } from "@/lib/push-notifications";
+import { checkPushPermission, openAndroidNotificationSettings, requestPushPermissionAndRegister } from "@/lib/push-notifications";
 
 const DISMISSED_KEY = "cs.member.notif_prompt_dismissed";
 
@@ -39,7 +39,7 @@ export function NotificationPermissionPrompt() {
     try {
       const result = await requestPushPermissionAndRegister();
       if (result === "granted") {
-        toast.success("Notifications enabled! You will receive real-time alerts.");
+        toast.success("Notification permission granted.");
         setOpen(false);
       } else {
         setDenied(true);
@@ -62,7 +62,7 @@ export function NotificationPermissionPrompt() {
   }
 
   function handleOpenSettings() {
-    toast.info("Open Android Settings → Apps → Unity Credit → Notifications → Allow notifications");
+    void openAndroidNotificationSettings();
     setOpen(false);
   }
 

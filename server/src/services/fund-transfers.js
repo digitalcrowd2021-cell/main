@@ -562,13 +562,6 @@ export async function executeFundTransfer({
       metadata: { receiver_member_id: receiverMemberId, amount },
       ip,
     });
-    void dispatchMemberEventNotification({
-      memberId: senderMemberId,
-      eventType: 'transfer_failed',
-      title: 'Fund Transfer Failed',
-      message: `Your fund transfer of ₹${Number(amount || 0).toFixed(2)} could not be completed: ${err.message}`,
-      idempotencyBase: `fail:${senderMemberId}:${idem}`,
-    });
     throw err;
   }
 
@@ -732,7 +725,7 @@ export async function reverseFundTransfer(tx, adminUser, { transferId, reason, d
   });
 
   const reversedRow = await tx.queryOne(`SELECT * FROM fund_transfers WHERE id = ?`, [ft.id]);
-  setImmediate(() => {
+  tx.onCommit(() => {
     void dispatchMemberEventNotification({
       memberId: ft.sender_member_id,
       transferId: ft.id,

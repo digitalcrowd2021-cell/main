@@ -213,7 +213,7 @@ export async function recordShareTransaction(tx, actor, payload, ip) {
   });
 
   if (type === 'purchase') {
-    setImmediate(() => {
+    tx.onCommit(() => {
       void dispatchMemberEventNotification({
         memberId: account.member_id,
         eventType: 'share_purchased',

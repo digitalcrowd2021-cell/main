@@ -325,7 +325,7 @@ export async function collectMembershipFee(
     ip,
   });
 
-  setImmediate(() => {
+  tx.onCommit(() => {
     void dispatchMemberEventNotification({
       memberId: member.id,
       eventType: 'membership_fee_paid',
@@ -369,17 +369,6 @@ export async function cancelMembershipFee(tx, actor, { feeId, reason }, ip) {
     ip,
   });
 
-  setImmediate(() => {
-    void dispatchMemberEventNotification({
-      memberId: member.id,
-      eventType: 'membership_fee_paid',
-      title: 'Membership Fee Payment Successful',
-      message: `Membership fee of ₹${Number(MEMBERSHIP_FEE_AMOUNT).toFixed(2)} received. Receipt: ${receiptNumber}.`,
-      idempotencyBase: `mfee:${feeId}`,
-      deepLink: '/member/profile',
-    });
-  });
-
   return await tx.queryOne(`SELECT * FROM membership_fees WHERE id = ?`, [feeId]);
 }
 
@@ -419,17 +408,6 @@ export async function reverseMembershipFee(tx, actor, { feeId, reason, txnDate }
     oldValue: { payment_status: 'paid', receipt_number: fee.receipt_number, journal_entry_id: fee.journal_entry_id },
     newValue: { payment_status: 'reversed', reversal_journal_id: reversalJournalId, reversal_reason: reason.trim() },
     ip,
-  });
-
-  setImmediate(() => {
-    void dispatchMemberEventNotification({
-      memberId: member.id,
-      eventType: 'membership_fee_paid',
-      title: 'Membership Fee Payment Successful',
-      message: `Membership fee of ₹${Number(MEMBERSHIP_FEE_AMOUNT).toFixed(2)} received. Receipt: ${receiptNumber}.`,
-      idempotencyBase: `mfee:${feeId}`,
-      deepLink: '/member/profile',
-    });
   });
 
   return await tx.queryOne(`SELECT * FROM membership_fees WHERE id = ?`, [feeId]);

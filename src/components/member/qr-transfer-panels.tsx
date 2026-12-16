@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
+import { useScanCamera } from "./use-scan-camera";
 import {
   Camera,
   Download,
+  Flashlight,
   Image as ImageIcon,
   Printer,
   QrCode,
@@ -259,131 +261,68 @@ export function MyQrCodePanel() {
   );
 }
 
-export function ScanAndPayPanel({
-  onResolved,
-}: {
-  onResolved: (receiver: ResolvedQrReceiver) => void;
-}) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const rafRef = useRef<number | null>(null);
+export function ScanAndPayPanel({ onResolved }: { onResolved: (receiver: ResolvedQrReceiver) => void }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [scanning, setScanning] = useState(false);
+  const active = useRef(false);
   const [resolving, setResolving] = useState(false);
+  const scanner = useScanCamera((payload) => void handleDecoded(payload, false));
 
-  function stopCamera() {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    rafRef.current = null;
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setScanning(false);
-  }
-
-  useEffect(() => () => stopCamera(), []);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
 
   async function handleDecoded(rawPayload: string, fromGallery: boolean) {
-    stopCamera();
+    if (!active.current) return;
     setResolving(true);
     try {
-      const resolved = await qrApi.resolve(rawPayload, fromGallery);
+      const payload = rawPayload.trim();
+      if (!payload.startsWith("UNITYPAY:v1:") || payload.length > 500) {
+        throw new Error("Invalid QR code. Scan a Unity Credit member payment QR.");
+      }
+      // Only the server verifies the signature, active account and eligible recipient.
+      const resolved = await qrApi.resolve(payload, fromGallery);
+      if (!active.current) return;
       toast.success(`Verified: ${resolved.full_name} (${resolved.masked_account_number})`);
       onResolved(resolved);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invalid or unsupported QR code");
+      if (active.current) toast.error(err instanceof Error ? err.message : "Invalid or unsupported QR code");
     } finally {
-      setResolving(false);
+      if (active.current) setResolving(false);
     }
   }
 
-  async function startCamera() {
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      toast.error(
-        "Camera scanner requires HTTPS or localhost. On this connection, please use 'Scan from Gallery' or open via https://unitycredit.in.",
-      );
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
-        audio: false,
-      });
-      streamRef.current = stream;
-      setScanning(true);
-      requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play();
-          tickScan();
-        }
-      });
-    } catch (err: unknown) {
-      const name = err && typeof err === "object" && "name" in err ? String((err as { name?: string }).name) : "";
-      if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-        toast.error("No camera found on this device. Please use 'Scan from Gallery' instead.");
-      } else if (name === "NotReadableError" || name === "TrackStartError") {
-        toast.error("Camera is busy in another app. Close the other app or use 'Scan from Gallery'.");
-      } else {
-        toast.error("Camera permission is required to scan QR codes. You can also choose a QR image from your gallery.");
-      }
-    }
-  }
-
-  function tickScan() {
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    if (!video || !canvas || !streamRef.current) return;
-    if (video.readyState === video.HAVE_ENOUGH_DATA) {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const code = jsQR(img.data, img.width, img.height);
-        if (code?.data) {
-          void handleDecoded(code.data, false);
-          return;
-        }
-      }
-    }
-    rafRef.current = requestAnimationFrame(tickScan);
-  }
-
-  function handleGalleryFile(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleGalleryFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-
-    const img = new Image();
+    scanner.stop();
+    setResolving(true);
     const url = URL.createObjectURL(file);
-    img.onload = () => {
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0);
-        const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const code = jsQR(data.data, data.width, data.height);
-        if (!code?.data) {
-          toast.error("No QR code detected in the selected image");
-          return;
-        }
-        void handleDecoded(code.data, true);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    };
-    img.onerror = () => {
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      if (!active.current) return;
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, 2048 / Math.max(img.width, img.height));
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Image unavailable");
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(data.data, data.width, data.height);
+      if (!code?.data) toast.error("No QR code detected in the selected image");
+      else await handleDecoded(code.data, true);
+    } catch {
+      if (active.current) toast.error("Could not read selected image");
+    } finally {
       URL.revokeObjectURL(url);
-      toast.error("Could not read selected image");
-    };
-    img.src = url;
+      if (active.current) setResolving(false);
+    }
   }
 
   return (
@@ -398,42 +337,68 @@ export function ScanAndPayPanel({
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap gap-2">
-          {!scanning ? (
-            <Button type="button" loading={resolving} onClick={() => void startCamera()}>
+          {scanner.blocked ? (
+            <Button type="button" onClick={() => void scanner.openSettings()}>
+              Open Settings
+            </Button>
+          ) : scanner.phase === "idle" ? (
+            <Button type="button" loading={resolving} onClick={scanner.start}>
               <Camera className="mr-1.5 size-4" /> Open Camera Scanner
             </Button>
           ) : (
-            <Button type="button" variant="destructive" onClick={stopCamera}>
+            <Button type="button" variant="destructive" onClick={scanner.stop}>
               <StopCircle className="mr-1.5 size-4" /> Stop Camera
             </Button>
           )}
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={handleGalleryFile}
-          />
+          {scanner.torch !== null && (
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={scanner.torch}
+              onClick={() => void scanner.toggleTorch()}
+            >
+              <Flashlight className="mr-1.5 size-4" /> Flashlight {scanner.torch ? "off" : "on"}
+            </Button>
+          )}
+          <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleGalleryFile} />
           <Button
             type="button"
             variant="outline"
             loading={resolving}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              scanner.stop();
+              fileInputRef.current?.click();
+            }}
           >
             <ImageIcon className="mr-1.5 size-4" /> Scan from Gallery
           </Button>
         </div>
 
-        {scanning && (
+        {scanner.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {scanner.error}
+          </p>
+        )}
+        {scanner.phase === "starting" && (
+          <p role="status" className="text-sm">
+            Starting camera...
+          </p>
+        )}
+        {scanner.phase !== "idle" && (
           <div className="relative overflow-hidden rounded-xl border bg-black">
-            <video ref={videoRef} playsInline muted className="aspect-square max-h-80 w-full object-cover" />
+            <video
+              ref={scanner.videoRef}
+              playsInline
+              muted
+              autoPlay
+              className="aspect-square max-h-80 w-full object-cover"
+            />
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="size-48 rounded-xl border-2 border-primary/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
             </div>
           </div>
         )}
-        <canvas ref={canvasRef} className="hidden" />
       </CardContent>
     </Card>
   );

@@ -68,7 +68,10 @@ export default {
       if (!headers.has("x-frame-options")) headers.set("X-Frame-Options", "SAMEORIGIN");
       if (!headers.has("x-content-type-options")) headers.set("X-Content-Type-Options", "nosniff");
       if (!headers.has("referrer-policy")) headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-      if (!headers.has("permissions-policy")) headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+      // The member portal is an SPA. The login document's policy applies after navigation to Scan & Pay.
+      if (!headers.has("permissions-policy")) {
+        headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+      }
 
       if (normalized.status === 200 && !headers.has("cache-control")) {
         if (pathname.startsWith("/assets/")) {

@@ -164,6 +164,11 @@ async function dispatchExternalRow(row, customSenders = null) {
 
   if (row.channel === 'push') {
     if (!row.recipient_address) throw new Error('Device FCM token is missing');
+    const device = await queryOne(
+      'SELECT id FROM member_device_tokens WHERE member_id = ? AND fcm_token = ? AND is_active = 1 LIMIT 1',
+      [row.member_id, row.recipient_address],
+    );
+    if (!device) throw new Error('Device no longer registered to this member');
     return await sendFcmPush({
       token: row.recipient_address,
       title: row.title,
@@ -241,6 +246,15 @@ export async function processNotificationQueue({ limit = 25, customSenders = nul
   let retried = 0;
 
   for (const row of pending) {
+    // Concurrent event callbacks and the periodic worker can select the same row.
+    // Lease it before sending so a crashed worker can be retried later.
+    const claim = await execute(
+      `UPDATE transaction_notifications SET next_retry_at = DATE_ADD(NOW(6), INTERVAL 5 MINUTE)
+        WHERE id = ? AND status = 'pending' AND attempt_count = ?
+          AND (next_retry_at IS NULL OR next_retry_at <= NOW(6))`,
+      [row.id, row.attempt_count],
+    );
+    if (!claim.affectedRows) continue;
     const nextAttempt = Number(row.attempt_count || 0) + 1;
     try {
       const result = await dispatchExternalRow(row, customSenders);
@@ -256,6 +270,7 @@ export async function processNotificationQueue({ limit = 25, customSenders = nul
                 provider_ref = ?,
                 attempt_count = ?,
                 error_message = NULL,
+                next_retry_at = NULL,
                 sent_at = NOW(6),
                 delivered_at = ${result?.delivered ? 'NOW(6)' : 'NULL'}
           WHERE id = ?`,

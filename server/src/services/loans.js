@@ -256,7 +256,7 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
       `UPDATE loan_applications SET status = 'rejected', decided_by = ?, decided_at = NOW(6), decision_remarks = ? WHERE id = ?`,
       [actor.id, orNull(payload.remarks), app.id],
     );
-    setImmediate(() => {
+    tx.onCommit(() => {
       void dispatchMemberEventNotification({
         memberId: app.member_id,
         eventType: 'loan_rejected',
@@ -310,7 +310,7 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
     ip,
   });
 
-  setImmediate(() => {
+  tx.onCommit(() => {
     void dispatchMemberEventNotification({
       memberId: app.member_id,
       eventType: 'loan_approved',
@@ -507,7 +507,7 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
     ip,
   });
 
-  setImmediate(() => {
+  tx.onCommit(() => {
     void dispatchMemberEventNotification({
       memberId: app.member_id,
       eventType: 'emi_paid',
@@ -633,6 +633,19 @@ export async function reverseLoanRepayment(tx, actor, payload, ip) {
   });
 
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber };
+}
+
+function notifyDisbursement(tx, app, amount, disbId, disbNumber) {
+  tx.onCommit(() => {
+    void dispatchMemberEventNotification({
+      memberId: app.member_id,
+      eventType: 'loan_disbursed',
+      title: 'Loan Disbursement Successful',
+      message: `₹${Number(amount).toFixed(2)} has been disbursed for Loan ${app.application_number}. Ref: ${disbNumber}.`,
+      idempotencyBase: `loan_disb:${disbId}`,
+      deepLink: '/member/loan',
+    });
+  });
 }
 
 /**
@@ -928,6 +941,7 @@ export async function disburseLoan(tx, actor, payload, ip) {
       ip,
     });
 
+    notifyDisbursement(tx, app, amount, disbId, disbNumber);
     return {
       id: disbId,
       disbursement_number: disbNumber,
@@ -953,17 +967,6 @@ export async function disburseLoan(tx, actor, payload, ip) {
     description: `Recorded ${reqStatus} disbursement ${disbNumber} (${amount.toFixed(2)}) for loan ${app.application_number}`,
     newValue: { disbursement_id: disbId, disbursement_number: disbNumber, amount, mode, date, status: reqStatus },
     ip,
-  });
-
-  setImmediate(() => {
-    void dispatchMemberEventNotification({
-      memberId: app.member_id,
-      eventType: 'loan_disbursed',
-      title: 'Loan Disbursement Successful',
-      message: `₹${Number(amount).toFixed(2)} has been disbursed for Loan ${app.application_number}. Ref: ${disbNumber}.`,
-      idempotencyBase: `loan_disb:${disbId}`,
-      deepLink: '/member/loan',
-    });
   });
 
   return {
@@ -1090,6 +1093,7 @@ export async function resolveLoanDisbursement(tx, actor, payload, ip) {
       completedBefore > 0 ? `Partial disbursement ${disb.disbursement_number} (${amount.toFixed(2)})` : null,
       actor.id,
     );
+    notifyDisbursement(tx, app, amount, disb.id, disb.disbursement_number);
   } else {
     await tx.execute(
       `UPDATE loan_disbursements

@@ -87,7 +87,8 @@ export async function sendFcmPush({
         channel_id: String(channelId || 'transaction_alerts'),
       },
     });
-    return { providerRef: messageId, delivered: true };
+    // FCM acceptance does not confirm receipt by the device.
+    return { providerRef: messageId, delivered: false };
   } catch (err) {
     const code = err?.code || '';
     if (

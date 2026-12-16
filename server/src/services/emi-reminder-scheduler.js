@@ -83,14 +83,14 @@ export async function runReminderCycle({ force = false } = {}) {
         `SELECT ls.id AS schedule_id, ls.application_id, ls.installment_no, ls.due_date,
                 ls.total_due, ls.paid_amount, ls.status AS schedule_status,
                 la.member_id, la.application_number, la.status AS loan_status,
-                COALESCE(lp.repayment_frequency, 'monthly') AS frequency
+                COALESCE(la.repayment_frequency, lp.repayment_frequency, 'monthly') AS frequency
            FROM loan_schedules ls
            JOIN loan_applications la ON la.id = ls.application_id
            JOIN loan_products lp ON lp.id = la.product_id
            JOIN members m ON m.id = la.member_id
           WHERE m.deleted_at IS NULL
             AND m.status = 'active'
-            AND la.status IN ('approved', 'partially_disbursed', 'disbursed')
+            AND la.status IN ('partially_disbursed', 'disbursed')
             AND ls.status <> 'paid'
             AND ls.due_date >= ? AND ls.due_date <= ?`,
         [minDate, maxDate],
@@ -219,7 +219,8 @@ export async function runReminderCycle({ force = false } = {}) {
                 dp.installment_frequency,
                 (SELECT MAX(dt.txn_date)
                    FROM deposit_transactions dt
-                  WHERE dt.deposit_account_id = da.id AND dt.is_reversed = 0) AS last_txn_date
+                  WHERE dt.deposit_account_id = da.id AND dt.is_reversed = 0
+                    AND dt.txn_type IN ('opening', 'installment', 'deposit', 'collection')) AS last_txn_date
            FROM deposit_accounts da
            JOIN deposit_products dp ON dp.id = da.product_id
            JOIN members m ON m.id = da.member_id

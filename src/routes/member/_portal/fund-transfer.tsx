@@ -136,6 +136,8 @@ function MemberFundTransferPage() {
     setBusy(true);
     setPreview(null);
     setRecipientConfirmed(false);
+    setTransferSource(searchType);
+    setQrTokenId(null);
     setTransferResult(null);
     try {
       const found = await memberTransferApi.findRecipient(searchType, searchValue.trim());
@@ -394,7 +396,9 @@ function MemberFundTransferPage() {
                 member_number: r.member_number,
                 masked_account_number: r.masked_account_number,
               } as RecipientLookup);
-              setRecipientConfirmed(true);
+              setRecipientConfirmed(false);
+              setMpinInput("");
+              setTransferResult(null);
               setTransferSource("qr");
               setQrTokenId(r.qr_token_id);
               setPreview(null);
@@ -502,6 +506,9 @@ function MemberFundTransferPage() {
                           variant="outline"
                           disabled={!b.is_eligible}
                           onClick={() => {
+                            setTransferSource("account");
+                            setQrTokenId(null);
+                            setPreview(null);
                             setRecipient({
                               member_id: b.member_id,
                               member_name: b.member_name,
@@ -509,7 +516,6 @@ function MemberFundTransferPage() {
                               masked_account_number: b.masked_account_number,
                             });
                             setRecipientConfirmed(false);
-                            setPreview(null);
                           }}
                         >
                           {b.nickname || b.member_name} ({b.masked_account_number})
@@ -696,6 +702,9 @@ function MemberFundTransferPage() {
                           size="sm"
                           variant="outline"
                           onClick={() => {
+                            setTransferSource("account");
+                            setQrTokenId(null);
+                            setPreview(null);
                             setRecipient({
                               member_id: b.member_id,
                               member_name: b.member_name,

@@ -54,6 +54,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.biometric:biometric:1.1.0"
+    implementation "com.google.firebase:firebase-messaging:25.0.1"
 
     implementation project(':capacitor-android')
 
@@ -67,12 +68,23 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-try {
-    def servicesJSON = file('google-services.json')
-
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
+def servicesJSON = file('google-services.json')
+def firebaseConfigured = false
+if (servicesJSON.isFile()) {
+    try {
+        def config = new groovy.json.JsonSlurper().parse(servicesJSON)
+        def client = config.client.find {
+            it.client_info?.android_client_info?.package_name == android.defaultConfig.applicationId
+        }
+        firebaseConfigured = config.project_info?.project_id && config.project_info?.project_number &&
+            client?.client_info?.mobilesdk_app_id?.contains(':android:') &&
+            client?.api_key?.any { it.current_key ==~ /A[\w-]{38}/ }
+    } catch (Exception ignored) {
+        logger.warn('Could not parse Firebase Android configuration.')
     }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+if (firebaseConfigured) {
+    apply plugin: 'com.google.gms.google-services'
+} else {
+    logger.warn('Push disabled. Download android/app/google-services.json for com.unitycredit.member from Firebase Console.')
 }

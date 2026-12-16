@@ -1,11 +1,19 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { PushNotifications, type PermissionStatus } from "@capacitor/push-notifications";
 import { toast } from "sonner";
 import { apiRequest } from "./api";
 import { getMemberToken } from "./member-api";
 
+interface UnityPushGuardPlugin {
+  isFirebaseReady(): Promise<{ ready: boolean; reason?: string }>;
+  openNotificationSettings(): Promise<void>;
+}
+
+const UnityPushGuard = registerPlugin<UnityPushGuardPlugin>("UnityPushGuard");
+
 const FCM_TOKEN_KEY = "cs.member.fcm_token";
 let listenersBound = false;
+let registerInFlight = false;
 
 export const isNativeAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
 
@@ -63,6 +71,39 @@ export async function checkPushPermission(): Promise<PermissionStatus["receive"]
   return status.receive;
 }
 
+export async function safeRegisterPush(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform() || registerInFlight) return false;
+  registerInFlight = true;
+  try {
+    if (isNativeAndroid()) {
+      const check = await UnityPushGuard.isFirebaseReady().catch(() => ({ ready: false, reason: "Native guard unavailable" }));
+      if (!check.ready) {
+        console.warn("[push] Firebase is not ready on Android; skipping PushNotifications.register():", check.reason);
+        return false;
+      }
+    }
+    await PushNotifications.register();
+    return true;
+  } catch (err) {
+    console.warn("[push] PushNotifications.register() failed safely:", err);
+    return false;
+  } finally {
+    registerInFlight = false;
+  }
+}
+
+export async function openAndroidNotificationSettings(): Promise<void> {
+  if (isNativeAndroid()) {
+    try {
+      await UnityPushGuard.openNotificationSettings();
+      return;
+    } catch {
+      /* fallback below */
+    }
+  }
+  toast.info("Open Android Settings → Apps → Unity Credit → Notifications → Allow notifications");
+}
+
 export async function requestPushPermissionAndRegister(): Promise<PermissionStatus["receive"]> {
   if (!Capacitor.isNativePlatform()) {
     if (typeof Notification !== "undefined") {
@@ -75,13 +116,18 @@ export async function requestPushPermissionAndRegister(): Promise<PermissionStat
   await ensureAndroidNotificationChannels();
   const res = await PushNotifications.requestPermissions();
   if (res.receive === "granted") {
-    await PushNotifications.register();
+    await safeRegisterPush();
   }
   return res.receive;
 }
 
 export async function initPushListeners(onNavigate: (path: string) => void, onRefreshNotifications: () => void) {
-  if (!Capacitor.isNativePlatform() || listenersBound) return;
+  if (!Capacitor.isNativePlatform()) return;
+  if (listenersBound) {
+    // Logout deactivates the server token. Re-register on the next authenticated mount.
+    if ((await checkPushPermission()) === "granted") await safeRegisterPush();
+    return;
+  }
   listenersBound = true;
 
   await ensureAndroidNotificationChannels();
@@ -128,7 +174,20 @@ export async function initPushListeners(onNavigate: (path: string) => void, onRe
 
   const perm = await PushNotifications.checkPermissions();
   if (perm.receive === "granted") {
-    await PushNotifications.register();
+    await safeRegisterPush();
+  }
+
+  // Re-check permission when returning from Android Settings
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && getMemberToken()) {
+        PushNotifications.checkPermissions()
+          .then((p) => {
+            if (p.receive === "granted") void safeRegisterPush();
+          })
+          .catch(() => {});
+      }
+    });
   }
 }
 
@@ -136,7 +195,7 @@ export async function unregisterDevicePushToken() {
   const fcmToken = getStoredFcmToken();
   const memberToken = getMemberToken();
   setStoredFcmToken(null);
-  if (!memberToken) return;
+  if (!memberToken || !fcmToken) return;
   try {
     await apiRequest("/member/devices/unregister", {
       method: "POST",

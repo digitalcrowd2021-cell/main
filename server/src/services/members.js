@@ -114,7 +114,7 @@ export async function createMember(tx, actor, payload, ip) {
     ip,
   });
 
-  setImmediate(() => {
+  tx.onCommit(() => {
     void dispatchMemberEventNotification({
       memberId,
       eventType: 'membership_approved',

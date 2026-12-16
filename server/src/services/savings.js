@@ -228,7 +228,7 @@ export async function postSavingsTransaction(tx, actor, payload, ip = null) {
   }
 
   if (type === 'deposit' || type === 'withdrawal') {
-    setImmediate(() => {
+    tx.onCommit(() => {
       void dispatchMemberEventNotification({
         memberId: member.id,
         eventType: type === 'deposit' ? 'savings_deposit' : 'savings_withdrawal',
@@ -239,17 +239,6 @@ export async function postSavingsTransaction(tx, actor, payload, ip = null) {
       });
     });
   }
-
-  setImmediate(() => {
-    void dispatchMemberEventNotification({
-      memberId: src.member_id,
-      eventType: 'savings_reversed',
-      title: 'Savings Transaction Reversed',
-      message: `Savings transaction ${src.receipt_number || src.txn_number} for ₹${Number(src.amount).toFixed(2)} has been reversed. Balance: ₹${Number(balance).toFixed(2)}.`,
-      idempotencyBase: `sav_rev:${txnId}`,
-      deepLink: '/member/savings',
-    });
-  });
 
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber, balance };
 }
@@ -337,20 +326,7 @@ export async function reverseSavingsTransaction(tx, actor, payload, ip) {
     ip,
   });
 
-  if (type === 'deposit' || type === 'withdrawal') {
-    setImmediate(() => {
-      void dispatchMemberEventNotification({
-        memberId: member.id,
-        eventType: type === 'deposit' ? 'savings_deposit' : 'savings_withdrawal',
-        title: type === 'deposit' ? 'Cash Deposit Successful' : 'Cash Withdrawal Successful',
-        message: `₹${Number(amount).toFixed(2)} ${type === 'deposit' ? 'deposited to' : 'withdrawn from'} Savings Account ${account.account_number}. Balance: ₹${Number(balance).toFixed(2)}.`,
-        idempotencyBase: `sav:${txnId}`,
-        deepLink: '/member/savings',
-      });
-    });
-  }
-
-  setImmediate(() => {
+  tx.onCommit(() => {
     void dispatchMemberEventNotification({
       memberId: src.member_id,
       eventType: 'savings_reversed',
