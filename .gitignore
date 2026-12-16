@@ -49,6 +49,8 @@ savings-schema-*.sql
 
 # Android signing keys & certificates (never commit secrets)
 android/signing/
+server/secrets/
+*firebase-adminsdk*.json
 *.jks
 *.keystore
 *.pem
