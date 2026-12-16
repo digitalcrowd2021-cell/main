@@ -123,7 +123,7 @@ function ExpensesPage() {
     queryFn: () => fetchAccounts({}),
   });
 
-  const { data: cashData, refetch: refetchCash } = useQuery({
+  const { data: cashData, isLoading: cashLoading, isError: cashError, refetch: refetchCash } = useQuery({
     queryKey: ["expense-cash-balance"],
     queryFn: () => fetchCashBalance({}),
   });
@@ -154,8 +154,10 @@ function ExpensesPage() {
   };
 
   const liveCash = cashData?.cash ?? totals.availableCash;
+  const liveBank = cashData?.bank ?? 0;
+  const selectedAvailable = paymentMode === "cash" ? liveCash : liveBank;
   const numAmount = Number(amount) || 0;
-  const isCashInsufficient = paymentMode === "cash" && numAmount > 0 && numAmount > liveCash;
+  const isBalanceInsufficient = !cashLoading && !cashError && numAmount > 0 && numAmount > selectedAvailable;
 
   const createMutation = useMutation({
     mutationFn: (values: {
@@ -192,8 +194,10 @@ function ExpensesPage() {
       resetForm();
       queryClient.invalidateQueries({ queryKey: ["expenses"] });
       queryClient.invalidateQueries({ queryKey: ["expense-cash-balance"] });
+      queryClient.invalidateQueries({ queryKey: ["wallet-summary"] });
       queryClient.invalidateQueries({ queryKey: ["trial-balance"] });
       queryClient.invalidateQueries({ queryKey: ["journal"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
     onError: (err: any) => {
       toast.error(err.message || "Failed to record expense");
@@ -209,8 +213,10 @@ function ExpensesPage() {
       setReversalReason("");
       queryClient.invalidateQueries({ queryKey: ["expenses"] });
       queryClient.invalidateQueries({ queryKey: ["expense-cash-balance"] });
+      queryClient.invalidateQueries({ queryKey: ["wallet-summary"] });
       queryClient.invalidateQueries({ queryKey: ["trial-balance"] });
       queryClient.invalidateQueries({ queryKey: ["journal"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["corrections"] });
     },
     onError: (err: any) => {
@@ -245,9 +251,9 @@ function ExpensesPage() {
       toast.error("Please enter an amount greater than zero");
       return;
     }
-    if (isCashInsufficient) {
+    if (isBalanceInsufficient) {
       toast.error(
-        `Insufficient Cash in Hand. Available: ${formatCurrency(liveCash)}, Required: ${formatCurrency(numAmount)}.`,
+        `Insufficient ${paymentMode === "cash" ? "Cash in Hand" : "Bank balance"}. Available: ${formatCurrency(selectedAvailable)}, Required: ${formatCurrency(numAmount)}.`,
       );
       return;
     }
@@ -387,25 +393,36 @@ function ExpensesPage() {
                       <AmountInWords value={amount} />
                     </div>
 
-                    {paymentMode === "cash" && (
-                      <div
-                        className={`flex items-center justify-between rounded-md border p-2.5 text-xs ${
-                          isCashInsufficient
-                            ? "border-destructive/40 bg-destructive/10 text-destructive"
-                            : "border-primary/20 bg-primary/5 text-primary"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
+                    <div
+                      className={`flex items-center justify-between rounded-md border p-2.5 text-xs ${
+                        isBalanceInsufficient
+                          ? "border-destructive/40 bg-destructive/10 text-destructive"
+                          : "border-primary/20 bg-primary/5 text-primary"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        {paymentMode === "cash" ? (
                           <Wallet className="size-4 shrink-0" />
-                          <span>
-                            Available Cash in Hand: <strong>{formatCurrency(liveCash)}</strong>
-                          </span>
-                        </div>
-                        {isCashInsufficient && (
-                          <span className="font-semibold text-destructive">⚠️ Insufficient cash!</span>
+                        ) : (
+                          <Building className="size-4 shrink-0" />
                         )}
+                        <span>
+                          Available {paymentMode === "cash" ? "Cash in Hand" : "Bank Balance"}:{" "}
+                          <strong>
+                            {cashLoading
+                              ? "Loading…"
+                              : cashError
+                                ? "Unavailable"
+                                : formatCurrency(selectedAvailable)}
+                          </strong>
+                        </span>
                       </div>
-                    )}
+                      {isBalanceInsufficient && (
+                        <span className="font-semibold text-destructive">
+                          ⚠️ Insufficient {paymentMode === "cash" ? "cash" : "bank"}!
+                        </span>
+                      )}
+                    </div>
 
                     <div>
                       <Label htmlFor="expense-account">Account Head (Expense / Fixed Asset) *</Label>
@@ -490,10 +507,10 @@ function ExpensesPage() {
                       />
                     </div>
 
-                    {isCashInsufficient && (
+                    {isBalanceInsufficient && (
                       <p className="rounded bg-destructive/10 p-2 text-xs font-medium text-destructive">
-                        Cannot record expense: The entered amount ({formatCurrency(numAmount)}) exceeds the available
-                        cash in hand ({formatCurrency(liveCash)}).
+                        Cannot record expense: The entered amount ({formatCurrency(numAmount)}) exceeds the available{" "}
+                        {paymentMode === "cash" ? "cash in hand" : "bank balance"} ({formatCurrency(selectedAvailable)}).
                       </p>
                     )}
 
@@ -503,9 +520,11 @@ function ExpensesPage() {
                       </Button>
                       <Button
                         type="submit"
-                        disabled={createMutation.isPending || isCashInsufficient || !accountId || numAmount <= 0}
+                        loading={createMutation.isPending}
+                        loadingText="Posting…"
+                        disabled={createMutation.isPending || isBalanceInsufficient || !accountId || numAmount <= 0}
                       >
-                        {createMutation.isPending ? "Posting..." : "Record & Post Voucher"}
+                        Record &amp; Post Voucher
                       </Button>
                     </DialogFooter>
                   </form>
