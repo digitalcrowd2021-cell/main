@@ -1,19 +1,57 @@
 import { execute, query, queryOne } from '../db.js';
-import { newId } from '../lib/util.js';
+import { newId, parseJson } from '../lib/util.js';
+import { getFcmStatus, sendFcmPush } from './fcm.js';
 
 let workerTimer = null;
 
+const EVENT_METADATA = {
+  savings_deposit: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/savings' },
+  savings_withdrawal: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/savings' },
+  savings_reversed: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/savings' },
+  transfer_sent: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/fund-transfer' },
+  transfer_received: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/fund-transfer' },
+  qr_transfer_sent: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/fund-transfer' },
+  transfer_reversed: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/fund-transfer' },
+  loan_approved: { category: 'loan', channelId: 'loan_emi_reminders', deepLink: '/member/loan' },
+  loan_rejected: { category: 'loan', channelId: 'loan_emi_reminders', deepLink: '/member/loan' },
+  loan_disbursed: { category: 'loan', channelId: 'loan_emi_reminders', deepLink: '/member/loan' },
+  emi_paid: { category: 'loan', channelId: 'loan_emi_reminders', deepLink: '/member/payment-history' },
+  emi_reminder: { category: 'loan', channelId: 'loan_emi_reminders', deepLink: '/member/loan' },
+  emi_overdue: { category: 'loan', channelId: 'loan_emi_reminders', deepLink: '/member/loan' },
+  loan_fully_repaid: { category: 'loan', channelId: 'loan_emi_reminders', deepLink: '/member/loan' },
+  loan_closed: { category: 'loan', channelId: 'loan_emi_reminders', deepLink: '/member/loan' },
+  fd_created: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/fd' },
+  fd_maturity_reminder: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/fd' },
+  fd_matured: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/fd' },
+  fd_closed: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/fd' },
+  rd_created: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
+  rd_instalment_reminder: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
+  rd_instalment_paid: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
+  rd_instalment_overdue: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
+  rd_matured: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
+  membership_approved: { category: 'general', channelId: 'general_announcements', deepLink: '/member/profile' },
+  membership_fee_paid: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/profile' },
+  share_purchased: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/dashboard' },
+  announcement: { category: 'general', channelId: 'general_announcements', deepLink: '/member/notifications' },
+};
+
 /**
  * Returns safe, non-secret provider configuration status for the Admin UI.
- * Never exposes API keys, SMTP passwords, or tokens.
  */
 export function getNotificationProviderStatus() {
   const emailConfigured = !!(process.env.EMAIL_WEBHOOK_URL && process.env.EMAIL_API_KEY);
   const smsConfigured = !!(process.env.SMS_API_URL && process.env.SMS_API_KEY);
   const waConfigured = !!(process.env.WHATSAPP_API_URL && process.env.WHATSAPP_ACCESS_TOKEN);
+  const fcm = getFcmStatus();
 
   return {
     in_app: { enabled: true, provider: 'internal_db', configured: true },
+    push: {
+      enabled: fcm.configured,
+      provider: 'firebase_fcm',
+      configured: fcm.configured,
+      project_id: fcm.project_id,
+    },
     email: {
       enabled: (process.env.EMAIL_PROVIDER || 'disabled') !== 'disabled',
       provider: process.env.EMAIL_PROVIDER || 'disabled',
@@ -48,6 +86,9 @@ export async function enqueueNotification({
   transferId = null,
   channel = 'in_app',
   eventType = 'general',
+  category = null,
+  channelId = null,
+  deepLink = null,
   recipientAddress = null,
   title,
   message,
@@ -55,6 +96,11 @@ export async function enqueueNotification({
   maxAttempts = 5,
 }) {
   try {
+    const meta = EVENT_METADATA[eventType] || {
+      category: 'general',
+      channelId: 'general_announcements',
+      deepLink: '/member/notifications',
+    };
     const safeTitle = sanitizeNotificationContent(title).slice(0, 190);
     const safeMessage = sanitizeNotificationContent(message);
     const status = channel === 'in_app' ? 'sent' : 'pending';
@@ -63,15 +109,18 @@ export async function enqueueNotification({
 
     await execute(
       `INSERT IGNORE INTO transaction_notifications (
-         id, member_id, transfer_id, channel, event_type, recipient_address,
-         idempotency_key, title, message, status, max_attempts, sent_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${sentAtSql})`,
+         id, member_id, transfer_id, channel, event_type, category, channel_id, deep_link,
+         recipient_address, idempotency_key, title, message, status, max_attempts, sent_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${sentAtSql})`,
       [
         id,
         memberId,
         transferId,
         channel,
         eventType || null,
+        category || meta.category,
+        channelId || meta.channelId,
+        deepLink || meta.deepLink,
         recipientAddress,
         idempotencyKey,
         safeTitle,
@@ -111,6 +160,19 @@ async function sendViaWebhook(url, token, payload) {
 async function dispatchExternalRow(row, customSenders = null) {
   if (customSenders && typeof customSenders[row.channel] === 'function') {
     return await customSenders[row.channel](row);
+  }
+
+  if (row.channel === 'push') {
+    if (!row.recipient_address) throw new Error('Device FCM token is missing');
+    return await sendFcmPush({
+      token: row.recipient_address,
+      title: row.title,
+      body: row.message,
+      channelId: row.channel_id || 'transaction_alerts',
+      deepLink: row.deep_link || '/member/notifications',
+      eventType: row.event_type || 'general',
+      notificationId: row.id,
+    });
   }
 
   if (row.channel === 'email') {
@@ -183,6 +245,10 @@ export async function processNotificationQueue({ limit = 25, customSenders = nul
     try {
       const result = await dispatchExternalRow(row, customSenders);
       const finalStatus = result?.delivered ? 'delivered' : 'sent';
+      const providerName =
+        row.channel === 'push'
+          ? 'firebase_fcm'
+          : process.env[`${row.channel.toUpperCase()}_PROVIDER`] || 'custom';
       await execute(
         `UPDATE transaction_notifications
             SET status = ?,
@@ -193,13 +259,7 @@ export async function processNotificationQueue({ limit = 25, customSenders = nul
                 sent_at = NOW(6),
                 delivered_at = ${result?.delivered ? 'NOW(6)' : 'NULL'}
           WHERE id = ?`,
-        [
-          finalStatus,
-          process.env[`${row.channel.toUpperCase()}_PROVIDER`] || 'custom',
-          result?.providerRef || null,
-          nextAttempt,
-          row.id,
-        ],
+        [finalStatus, providerName, result?.providerRef || null, nextAttempt, row.id],
       );
       sent += 1;
     } catch (err) {
@@ -225,7 +285,8 @@ export async function processNotificationQueue({ limit = 25, customSenders = nul
 }
 
 /**
- * Queues in-app + configured external channels (email, sms, optional whatsapp) for a member event.
+ * Queues in-app + FCM push (for all active member devices) + configured external channels.
+ * Never throws; notification failures never block or reverse financial transactions.
  */
 export async function dispatchMemberEventNotification({
   memberId,
@@ -234,22 +295,75 @@ export async function dispatchMemberEventNotification({
   title,
   message,
   idempotencyBase,
+  deepLink = null,
+  category = null,
+  channelId = null,
 }) {
   try {
-    const member = await queryOne(`SELECT email, mobile FROM members WHERE id = ? LIMIT 1`, [memberId]);
+    if (!memberId) return;
+    const [member, settings, tpl, devices] = await Promise.all([
+      queryOne(`SELECT society_id, email, mobile FROM members WHERE id = ? LIMIT 1`, [memberId]),
+      queryOne(`SELECT push_enabled, disabled_events_json FROM notification_settings LIMIT 1`).catch(() => null),
+      queryOne(`SELECT is_enabled, category, channel_id FROM notification_templates WHERE event_key = ? LIMIT 1`, [
+        eventType,
+      ]).catch(() => null),
+      query(`SELECT id, fcm_token FROM member_device_tokens WHERE member_id = ? AND is_active = 1`, [memberId]).catch(
+        () => [],
+      ),
+    ]);
+
+    const disabledEvents = parseJson(settings?.disabled_events_json) ?? [];
+    if (tpl && tpl.is_enabled === 0) return;
+    if (Array.isArray(disabledEvents) && disabledEvents.includes(eventType)) return;
+
+    const meta = EVENT_METADATA[eventType] || {
+      category: 'general',
+      channelId: 'general_announcements',
+      deepLink: '/member/notifications',
+    };
+    const resolvedCategory = category || tpl?.category || meta.category;
+    const resolvedChannelId = channelId || tpl?.channel_id || meta.channelId;
+    const resolvedDeepLink = deepLink || meta.deepLink;
+
     const providers = getNotificationProviderStatus();
 
+    // Always store in-app notification in DB even if push permission is denied
     const tasks = [
       enqueueNotification({
         memberId,
         transferId,
         channel: 'in_app',
         eventType,
+        category: resolvedCategory,
+        channelId: resolvedChannelId,
+        deepLink: resolvedDeepLink,
         title,
         message,
         idempotencyKey: idempotencyBase ? `${idempotencyBase}:in_app` : null,
       }),
     ];
+
+    // Queue FCM push notification for each active registered device
+    const pushGloballyEnabled = settings ? settings.push_enabled !== 0 : true;
+    if (pushGloballyEnabled && providers.push.enabled && Array.isArray(devices) && devices.length > 0) {
+      for (const dev of devices) {
+        tasks.push(
+          enqueueNotification({
+            memberId,
+            transferId,
+            channel: 'push',
+            eventType,
+            category: resolvedCategory,
+            channelId: resolvedChannelId,
+            deepLink: resolvedDeepLink,
+            recipientAddress: dev.fcm_token,
+            title,
+            message,
+            idempotencyKey: idempotencyBase ? `${idempotencyBase}:push:${dev.id}` : null,
+          }),
+        );
+      }
+    }
 
     if (providers.email.enabled && member?.email) {
       tasks.push(
@@ -258,6 +372,9 @@ export async function dispatchMemberEventNotification({
           transferId,
           channel: 'email',
           eventType,
+          category: resolvedCategory,
+          channelId: resolvedChannelId,
+          deepLink: resolvedDeepLink,
           recipientAddress: member.email,
           title,
           message,
@@ -273,6 +390,9 @@ export async function dispatchMemberEventNotification({
           transferId,
           channel: 'sms',
           eventType,
+          category: resolvedCategory,
+          channelId: resolvedChannelId,
+          deepLink: resolvedDeepLink,
           recipientAddress: member.mobile,
           title,
           message,
@@ -288,6 +408,9 @@ export async function dispatchMemberEventNotification({
           transferId,
           channel: 'whatsapp',
           eventType,
+          category: resolvedCategory,
+          channelId: resolvedChannelId,
+          deepLink: resolvedDeepLink,
           recipientAddress: member.mobile,
           title,
           message,
@@ -298,7 +421,7 @@ export async function dispatchMemberEventNotification({
 
     await Promise.all(tasks);
     setImmediate(() => {
-      processNotificationQueue({ limit: 10 }).catch(() => {});
+      processNotificationQueue({ limit: 15 }).catch(() => {});
     });
   } catch (err) {
     console.error('[notifications] dispatch error:', err.message);

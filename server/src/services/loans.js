@@ -1,6 +1,7 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { dispatchMemberEventNotification } from './notifications.js';
 import { addDaysIso, buildScheduleRows, computeMaturityDate, computeUpfrontInterest, daysBetweenIso, generateDueDates, toIsoDate } from './loan-math.js';
 import { amountInWords } from '../lib/amount-in-words.js';
 
@@ -255,6 +256,16 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
       `UPDATE loan_applications SET status = 'rejected', decided_by = ?, decided_at = NOW(6), decision_remarks = ? WHERE id = ?`,
       [actor.id, orNull(payload.remarks), app.id],
     );
+    setImmediate(() => {
+      void dispatchMemberEventNotification({
+        memberId: app.member_id,
+        eventType: 'loan_rejected',
+        title: 'Loan Application Rejected',
+        message: `Your loan application ${app.application_number} was not approved. Please contact the society office.`,
+        idempotencyBase: `loan_rej:${app.id}`,
+        deepLink: '/member/loan',
+      });
+    });
     return { status: 'rejected' };
   }
   if (decision === 'review') {
@@ -297,6 +308,17 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
     description: `Approved loan ${app.application_number}`,
     newValue: payload,
     ip,
+  });
+
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: app.member_id,
+      eventType: 'loan_approved',
+      title: 'Loan Application Approved',
+      message: `Your loan application ${app.application_number} for ₹${Number(amount).toFixed(2)} has been approved.`,
+      idempotencyBase: `loan_app:${app.id}`,
+      deepLink: '/member/loan',
+    });
   });
 
   return { status: 'approved', approved_amount: amount, installments: 0 };
@@ -471,7 +493,8 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
     `SELECT COUNT(*) AS c FROM loan_schedules WHERE application_id = ? AND status <> 'paid'`,
     [app.id],
   );
-  if (Number(open.c) === 0) {
+  const isClosed = Number(open.c) === 0;
+  if (isClosed) {
     await tx.execute(`UPDATE loan_applications SET status = 'closed' WHERE id = ?`, [app.id]);
   }
 
@@ -482,6 +505,35 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
     description: `Loan repayment ${txnNumber} / receipt ${receiptNumber}`,
     newValue: payload,
     ip,
+  });
+
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: app.member_id,
+      eventType: 'emi_paid',
+      title: 'EMI Payment Successful',
+      message: `EMI payment of ₹${Number(amount).toFixed(2)} received for Loan ${app.application_number}. Receipt: ${receiptNumber}.`,
+      idempotencyBase: `emi_paid:${txnId}`,
+      deepLink: '/member/payment-history',
+    });
+    if (isClosed) {
+      void dispatchMemberEventNotification({
+        memberId: app.member_id,
+        eventType: 'loan_fully_repaid',
+        title: 'Loan Fully Repaid',
+        message: `Congratulations! Your Loan ${app.application_number} has been fully repaid.`,
+        idempotencyBase: `loan_repaid:${app.id}`,
+        deepLink: '/member/loan',
+      });
+      void dispatchMemberEventNotification({
+        memberId: app.member_id,
+        eventType: 'loan_closed',
+        title: 'Loan Account Closed',
+        message: `Your Loan account ${app.application_number} is now closed.`,
+        idempotencyBase: `loan_closed:${app.id}`,
+        deepLink: '/member/loan',
+      });
+    }
   });
 
   return {
@@ -901,6 +953,17 @@ export async function disburseLoan(tx, actor, payload, ip) {
     description: `Recorded ${reqStatus} disbursement ${disbNumber} (${amount.toFixed(2)}) for loan ${app.application_number}`,
     newValue: { disbursement_id: disbId, disbursement_number: disbNumber, amount, mode, date, status: reqStatus },
     ip,
+  });
+
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: app.member_id,
+      eventType: 'loan_disbursed',
+      title: 'Loan Disbursement Successful',
+      message: `₹${Number(amount).toFixed(2)} has been disbursed for Loan ${app.application_number}. Ref: ${disbNumber}.`,
+      idempotencyBase: `loan_disb:${disbId}`,
+      deepLink: '/member/loan',
+    });
   });
 
   return {

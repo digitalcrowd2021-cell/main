@@ -1,6 +1,7 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, depositLiabilityCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { dispatchMemberEventNotification } from './notifications.js';
 
 const CREDIT_TYPES = ['opening', 'collection', 'installment', 'deposit', 'interest', 'reversal_credit'];
 const CLOSING_TYPES = ['maturity', 'closure', 'refund'];
@@ -114,6 +115,20 @@ export async function openDepositAccount(tx, actor, payload, ip) {
     ip,
   });
 
+  setImmediate(() => {
+    const isFd = product.product_type === 'fixed';
+    void dispatchMemberEventNotification({
+      memberId: payload.member_id,
+      eventType: isFd ? 'fd_created' : 'rd_created',
+      title: isFd ? 'Fixed Deposit Created' : 'RD Account Created',
+      message: isFd
+        ? `Fixed Deposit ${accountNumber} opened for ₹${Number(amount || 0).toFixed(2)}.`
+        : `Recurring Deposit ${accountNumber} opened with instalment ₹${Number(payload.installment_amount || amount || 0).toFixed(2)}.`,
+      idempotencyBase: `dep_open:${accountId}`,
+      deepLink: isFd ? '/member/fd' : '/member/rd',
+    });
+  });
+
   return { id: accountId, account_number: accountNumber, maturity_date: maturityDate, maturity_amount: maturityAmount };
 }
 
@@ -217,6 +232,31 @@ export async function postDepositTransaction(tx, actor, payload, ip) {
     ip,
   });
 
+  if (account.deposit_type === 'recurring' && ['installment', 'deposit', 'collection'].includes(type)) {
+    setImmediate(() => {
+      void dispatchMemberEventNotification({
+        memberId: account.member_id,
+        eventType: 'rd_instalment_paid',
+        title: 'RD Instalment Payment Successful',
+        message: `RD instalment of ₹${Number(amount).toFixed(2)} received for ${account.account_number}. Receipt: ${receiptNumber}.`,
+        idempotencyBase: `rd_paid:${txnId}`,
+        deepLink: '/member/rd',
+      });
+    });
+  } else if (type === 'maturity' || type === 'closure' || account.status === 'closed') {
+    const isFd = account.deposit_type === 'fixed';
+    setImmediate(() => {
+      void dispatchMemberEventNotification({
+        memberId: account.member_id,
+        eventType: isFd ? 'fd_closed' : 'rd_matured',
+        title: isFd ? 'Fixed Deposit Closed' : 'RD Account Matured',
+        message: `Deposit account ${account.account_number} processed for ₹${Number(amount).toFixed(2)}.`,
+        idempotencyBase: `dep_close:${txnId}`,
+        deepLink: isFd ? '/member/fd' : '/member/rd',
+      });
+    });
+  }
+
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber, balance };
 }
 
@@ -302,6 +342,31 @@ export async function reverseDepositTransaction(tx, actor, payload, ip) {
     newValue: { reversal_txn: txnNumber, receipt_number: receiptNumber, reason, balance_after: balance },
     ip,
   });
+
+  if (account.deposit_type === 'recurring' && ['installment', 'deposit', 'collection'].includes(type)) {
+    setImmediate(() => {
+      void dispatchMemberEventNotification({
+        memberId: account.member_id,
+        eventType: 'rd_instalment_paid',
+        title: 'RD Instalment Payment Successful',
+        message: `RD instalment of ₹${Number(amount).toFixed(2)} received for ${account.account_number}. Receipt: ${receiptNumber}.`,
+        idempotencyBase: `rd_paid:${txnId}`,
+        deepLink: '/member/rd',
+      });
+    });
+  } else if (type === 'maturity' || type === 'closure' || account.status === 'closed') {
+    const isFd = account.deposit_type === 'fixed';
+    setImmediate(() => {
+      void dispatchMemberEventNotification({
+        memberId: account.member_id,
+        eventType: isFd ? 'fd_closed' : 'rd_matured',
+        title: isFd ? 'Fixed Deposit Closed' : 'RD Account Matured',
+        message: `Deposit account ${account.account_number} processed for ₹${Number(amount).toFixed(2)}.`,
+        idempotencyBase: `dep_close:${txnId}`,
+        deepLink: isFd ? '/member/fd' : '/member/rd',
+      });
+    });
+  }
 
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber, balance };
 }

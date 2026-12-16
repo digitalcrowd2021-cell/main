@@ -2,6 +2,7 @@ import { badRequest, notFound } from '../lib/http.js';
 import { hashPassword } from '../lib/auth.js';
 import { newId, orNull, today } from '../lib/util.js';
 import { defaultSocietyId, nextSeriesNumber, writeAudit } from './core.js';
+import { dispatchMemberEventNotification } from './notifications.js';
 import { createPendingMembershipFee } from './membership-fees.js';
 import { saveMemberPhoto, saveMemberSignature, deleteMemberPhoto, deleteMemberSignature } from '../lib/member-photos.js';
 
@@ -111,6 +112,17 @@ export async function createMember(tx, actor, payload, ip) {
     description: `Registered member ${memberNumber}`,
     newValue: auditFields,
     ip,
+  });
+
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId,
+      eventType: 'membership_approved',
+      title: 'Membership Approved',
+      message: `Welcome to Unity Credit! Your membership (${memberNumber}) is now active.`,
+      idempotencyBase: `mem_app:${memberId}`,
+      deepLink: '/member/profile',
+    });
   });
 
   return { id: memberId, member_number: memberNumber, membership_fee: membershipFee };

@@ -23,6 +23,12 @@ import {
   previewFundTransfer,
 } from '../services/fund-transfers.js';
 import { dispatchMemberEventNotification } from '../services/notifications.js';
+import {
+  getMemberQrCodes,
+  regenerateMemberQrCode,
+  resolveUnityQrPayload,
+  revokeMemberQrCode,
+} from '../services/qr-transfers.js';
 
 const router = Router();
 router.use(requireMemberAuth);
@@ -412,6 +418,8 @@ router.post(
         authorization_token: z.string().min(10).optional(),
         idempotency_key: z.string().min(4).max(120),
         description: z.string().max(250).optional(),
+        transfer_source: z.enum(['mobile', 'account', 'qr']).optional().default('mobile'),
+        qr_token_id: z.string().uuid().optional().nullable(),
       }),
       req.body,
     );
@@ -425,6 +433,8 @@ router.post(
       authorizationToken: data.authorization_token,
       idempotencyKey: data.idempotency_key,
       description: data.description,
+      transferSource: data.transfer_source,
+      qrTokenId: data.qr_token_id ?? null,
       ip: clientIp(req),
     });
 
@@ -590,6 +600,60 @@ router.post(
     });
 
     res.status(201).json({ ok: true, id, message: 'Dispute submitted for review' });
+  }),
+);
+
+/* ----------------------------------------------------------- QR Code Pay */
+
+router.get(
+  '/qr/my',
+  wrap(async (req, res) => {
+    const data = await getMemberQrCodes(req.member.society_id, req.member.id);
+    res.json(data);
+  }),
+);
+
+router.post(
+  '/qr/regenerate',
+  mpinLimiter,
+  wrap(async (req, res) => {
+    const { savings_account_id } = parse(
+      z.object({ savings_account_id: z.string().uuid() }),
+      req.body,
+    );
+    const data = await regenerateMemberQrCode(req.member.society_id, req.member, savings_account_id, clientIp(req));
+    res.json({ ok: true, ...data });
+  }),
+);
+
+router.post(
+  '/qr/revoke',
+  mpinLimiter,
+  wrap(async (req, res) => {
+    const { savings_account_id } = parse(
+      z.object({ savings_account_id: z.string().uuid() }),
+      req.body,
+    );
+    const data = await revokeMemberQrCode(req.member.society_id, req.member, savings_account_id, clientIp(req));
+    res.json(data);
+  }),
+);
+
+router.post(
+  '/qr/resolve',
+  transferLimiter,
+  wrap(async (req, res) => {
+    const { qr_payload, from_gallery } = parse(
+      z.object({
+        qr_payload: z.string().min(10).max(500),
+        from_gallery: z.boolean().optional().default(false),
+      }),
+      req.body,
+    );
+    const resolved = await resolveUnityQrPayload(req.member.society_id, req.member.id, qr_payload, {
+      fromGallery: from_gallery,
+    });
+    res.json(resolved);
   }),
 );
 

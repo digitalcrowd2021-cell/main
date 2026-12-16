@@ -143,10 +143,12 @@ export const memberTransferApi = {
     receiver_member_id: string;
     receiver_account_id: string;
     amount: number;
-    mpin?: string;
-    authorization_token?: string;
+    mpin?: string | undefined;
+    authorization_token?: string | undefined;
     idempotency_key: string;
-    description?: string;
+    description?: string | undefined;
+    transfer_source?: "mobile" | "account" | "qr" | undefined;
+    qr_token_id?: string | null | undefined;
   }) =>
     apiRequest<{ ok: boolean; transfer: MemberTransferItem; idempotent: boolean }>("/member/transfer/execute", {
       method: "POST",
@@ -180,17 +182,29 @@ export const memberTransferApi = {
       method: "DELETE",
       token: getMemberToken(),
     }),
-  notifications: () =>
-    apiRequest<
-      Array<{
-        id: string;
-        transfer_id: string | null;
-        title: string;
-        message: string;
-        is_read: number;
-        created_at: string;
-      }>
-    >("/member/notifications", { token: getMemberToken() }),
+  notifications: async () => {
+    const res = await apiRequest<
+      | Array<{
+          id: string;
+          transfer_id: string | null;
+          title: string;
+          message: string;
+          is_read: number | boolean;
+          created_at: string;
+        }>
+      | {
+          items: Array<{
+            id: string;
+            transfer_id: string | null;
+            title: string;
+            message: string;
+            is_read: number | boolean;
+            created_at: string;
+          }>;
+        }
+    >("/member/notifications", { token: getMemberToken() });
+    return Array.isArray(res) ? res : (res?.items ?? []);
+  },
   markNotificationRead: (id: string) =>
     apiRequest<{ ok: boolean }>(`/member/notifications/${encodeURIComponent(id)}/read`, {
       method: "POST",

@@ -26,6 +26,7 @@ import {
 import { useMemberSavings } from "@/hooks/use-member-portal";
 import { MpinDialog, type MpinDialogMode } from "@/components/member/mpin-dialog";
 import { TransferReceiptDialog } from "@/components/member/transfer-receipt-dialog";
+import { MyQrCodePanel, ScanAndPayPanel, type ResolvedQrReceiver } from "@/components/member/qr-transfer-panels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -56,6 +57,8 @@ function MemberFundTransferPage() {
 
   const [tab, setTab] = useState("transfer");
   const [searchType, setSearchType] = useState<"mobile" | "account">("mobile");
+  const [transferSource, setTransferSource] = useState<"mobile" | "account" | "qr">("mobile");
+  const [qrTokenId, setQrTokenId] = useState<string | null>(null);
   const [searchValue, setSearchValue] = useState("");
   const [recipient, setRecipient] = useState<RecipientLookup | null>(null);
   const [recipientConfirmed, setRecipientConfirmed] = useState(false);
@@ -220,6 +223,8 @@ function MemberFundTransferPage() {
         authorization_token: authToken,
         idempotency_key: idemKey,
         description: description.trim() || undefined,
+        transfer_source: transferSource,
+        qr_token_id: qrTokenId,
       });
 
       setTransferResult({ ok: true, transfer: res.transfer });
@@ -227,6 +232,8 @@ function MemberFundTransferPage() {
       setPreview(null);
       setAmount("");
       setDescription("");
+      setQrTokenId(null);
+      setTransferSource(searchType);
       await refreshAll();
       toast.success(`Transfer ${res.transfer.reference_number} successful!`);
     } catch (err) {
@@ -368,12 +375,37 @@ function MemberFundTransferPage() {
         )}
         <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-2xl bg-white p-1 border border-[#E5ECF6] sm:inline-flex sm:w-auto sm:flex-wrap">
           <TabsTrigger value="transfer" className="rounded-xl text-xs sm:text-sm">Transfer Money</TabsTrigger>
+          <TabsTrigger value="scan-pay" className="rounded-xl text-xs sm:text-sm">Scan &amp; Pay</TabsTrigger>
+          <TabsTrigger value="my-qr" className="rounded-xl text-xs sm:text-sm">My QR Code</TabsTrigger>
           <TabsTrigger value="beneficiaries" className="rounded-xl text-xs sm:text-sm">Beneficiaries ({beneficiaries.length})</TabsTrigger>
           <TabsTrigger value="history" className="rounded-xl text-xs sm:text-sm">History ({historyRows.length})</TabsTrigger>
           <TabsTrigger value="notifications" className="rounded-xl text-xs sm:text-sm">
             Alerts {unreadCount > 0 && <Badge className="ml-1.5 h-5 px-1.5">{unreadCount}</Badge>}
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="scan-pay" className="space-y-4">
+          <ScanAndPayPanel
+            onResolved={(r: ResolvedQrReceiver) => {
+              setRecipient({
+                member_id: r.member_id,
+                account_id: r.account_id,
+                member_name: r.full_name,
+                member_number: r.member_number,
+                masked_account_number: r.masked_account_number,
+              } as RecipientLookup);
+              setRecipientConfirmed(true);
+              setTransferSource("qr");
+              setQrTokenId(r.qr_token_id);
+              setPreview(null);
+              setTab("transfer");
+            }}
+          />
+        </TabsContent>
+
+        <TabsContent value="my-qr" className="space-y-4">
+          <MyQrCodePanel />
+        </TabsContent>
 
         <TabsContent value="transfer" className="space-y-4">
           {transferResult && (

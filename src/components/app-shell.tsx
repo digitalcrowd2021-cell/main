@@ -130,10 +130,11 @@ const NAV: NavGroup[] = [
       { label: "Roles & Permissions", to: "/roles", permission: ["roles", "view"] },
       { label: "Audit Logs", to: "/audit", permission: ["audit", "view"] },
       {
-  label: "Backup",
-  to: "/backup",
-  permission: ["backup", "view"],
-},
+        label: "Backup",
+        to: "/backup",
+        permission: ["backup", "view"],
+      },
+      { label: "Push Notifications", to: "/notifications", superAdminOnly: true },
     ],
   },
 ];

@@ -24,6 +24,7 @@ import { Route as AuthenticatedFormsRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedFundTransfersRouteImport } from './routes/_authenticated/fund-transfers'
 import { Route as AuthenticatedKycRouteImport } from './routes/_authenticated/kyc'
 import { Route as AuthenticatedMembershipFeesRouteImport } from './routes/_authenticated/membership-fees'
+import { Route as AuthenticatedNotificationsRouteImport } from './routes/_authenticated/notifications'
 import { Route as AuthenticatedRolesRouteImport } from './routes/_authenticated/roles'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedSocietyRouteImport } from './routes/_authenticated/society'
@@ -62,6 +63,7 @@ import { Route as MemberPortalFdRouteImport } from './routes/member/_portal/fd'
 import { Route as MemberPortalFundTransferRouteImport } from './routes/member/_portal/fund-transfer'
 import { Route as MemberPortalIdCardRouteImport } from './routes/member/_portal/id-card'
 import { Route as MemberPortalLoanRouteImport } from './routes/member/_portal/loan'
+import { Route as MemberPortalNotificationsRouteImport } from './routes/member/_portal/notifications'
 import { Route as MemberPortalPaymentHistoryRouteImport } from './routes/member/_portal/payment-history'
 import { Route as MemberPortalProfileRouteImport } from './routes/member/_portal/profile'
 import { Route as MemberPortalRdRouteImport } from './routes/member/_portal/rd'
@@ -143,6 +145,12 @@ const AuthenticatedMembershipFeesRoute =
   AuthenticatedMembershipFeesRouteImport.update({
     id: '/membership-fees',
     path: '/membership-fees',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedNotificationsRoute =
+  AuthenticatedNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedRolesRoute = AuthenticatedRolesRouteImport.update({
@@ -355,6 +363,12 @@ const MemberPortalLoanRoute = MemberPortalLoanRouteImport.update({
   path: '/loan',
   getParentRoute: () => MemberPortalRoute,
 } as any)
+const MemberPortalNotificationsRoute =
+  MemberPortalNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => MemberPortalRoute,
+  } as any)
 const MemberPortalPaymentHistoryRoute =
   MemberPortalPaymentHistoryRouteImport.update({
     id: '/payment-history',
@@ -402,6 +416,7 @@ export interface FileRoutesByFullPath {
   '/fund-transfers': typeof AuthenticatedFundTransfersRoute
   '/kyc': typeof AuthenticatedKycRoute
   '/membership-fees': typeof AuthenticatedMembershipFeesRoute
+  '/notifications': typeof AuthenticatedNotificationsRoute
   '/roles': typeof AuthenticatedRolesRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/society': typeof AuthenticatedSocietyRoute
@@ -433,6 +448,7 @@ export interface FileRoutesByFullPath {
   '/member/fund-transfer': typeof MemberPortalFundTransferRoute
   '/member/id-card': typeof MemberPortalIdCardRoute
   '/member/loan': typeof MemberPortalLoanRoute
+  '/member/notifications': typeof MemberPortalNotificationsRoute
   '/member/payment-history': typeof MemberPortalPaymentHistoryRoute
   '/member/profile': typeof MemberPortalProfileRoute
   '/member/rd': typeof MemberPortalRdRoute
@@ -462,6 +478,7 @@ export interface FileRoutesByTo {
   '/fund-transfers': typeof AuthenticatedFundTransfersRoute
   '/kyc': typeof AuthenticatedKycRoute
   '/membership-fees': typeof AuthenticatedMembershipFeesRoute
+  '/notifications': typeof AuthenticatedNotificationsRoute
   '/roles': typeof AuthenticatedRolesRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/society': typeof AuthenticatedSocietyRoute
@@ -493,6 +510,7 @@ export interface FileRoutesByTo {
   '/member/fund-transfer': typeof MemberPortalFundTransferRoute
   '/member/id-card': typeof MemberPortalIdCardRoute
   '/member/loan': typeof MemberPortalLoanRoute
+  '/member/notifications': typeof MemberPortalNotificationsRoute
   '/member/payment-history': typeof MemberPortalPaymentHistoryRoute
   '/member/profile': typeof MemberPortalProfileRoute
   '/member/rd': typeof MemberPortalRdRoute
@@ -524,6 +542,7 @@ export interface FileRoutesById {
   '/_authenticated/fund-transfers': typeof AuthenticatedFundTransfersRoute
   '/_authenticated/kyc': typeof AuthenticatedKycRoute
   '/_authenticated/membership-fees': typeof AuthenticatedMembershipFeesRoute
+  '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/_authenticated/roles': typeof AuthenticatedRolesRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/society': typeof AuthenticatedSocietyRoute
@@ -555,6 +574,7 @@ export interface FileRoutesById {
   '/member/_portal/fund-transfer': typeof MemberPortalFundTransferRoute
   '/member/_portal/id-card': typeof MemberPortalIdCardRoute
   '/member/_portal/loan': typeof MemberPortalLoanRoute
+  '/member/_portal/notifications': typeof MemberPortalNotificationsRoute
   '/member/_portal/payment-history': typeof MemberPortalPaymentHistoryRoute
   '/member/_portal/profile': typeof MemberPortalProfileRoute
   '/member/_portal/rd': typeof MemberPortalRdRoute
@@ -586,6 +606,7 @@ export interface FileRouteTypes {
     | '/fund-transfers'
     | '/kyc'
     | '/membership-fees'
+    | '/notifications'
     | '/roles'
     | '/settings'
     | '/society'
@@ -617,6 +638,7 @@ export interface FileRouteTypes {
     | '/member/fund-transfer'
     | '/member/id-card'
     | '/member/loan'
+    | '/member/notifications'
     | '/member/payment-history'
     | '/member/profile'
     | '/member/rd'
@@ -646,6 +668,7 @@ export interface FileRouteTypes {
     | '/fund-transfers'
     | '/kyc'
     | '/membership-fees'
+    | '/notifications'
     | '/roles'
     | '/settings'
     | '/society'
@@ -677,6 +700,7 @@ export interface FileRouteTypes {
     | '/member/fund-transfer'
     | '/member/id-card'
     | '/member/loan'
+    | '/member/notifications'
     | '/member/payment-history'
     | '/member/profile'
     | '/member/rd'
@@ -707,6 +731,7 @@ export interface FileRouteTypes {
     | '/_authenticated/fund-transfers'
     | '/_authenticated/kyc'
     | '/_authenticated/membership-fees'
+    | '/_authenticated/notifications'
     | '/_authenticated/roles'
     | '/_authenticated/settings'
     | '/_authenticated/society'
@@ -738,6 +763,7 @@ export interface FileRouteTypes {
     | '/member/_portal/fund-transfer'
     | '/member/_portal/id-card'
     | '/member/_portal/loan'
+    | '/member/_portal/notifications'
     | '/member/_portal/payment-history'
     | '/member/_portal/profile'
     | '/member/_portal/rd'
@@ -871,6 +897,13 @@ declare module '@tanstack/react-router' {
       path: '/membership-fees'
       fullPath: '/membership-fees'
       preLoaderRoute: typeof AuthenticatedMembershipFeesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/notifications': {
+      id: '/_authenticated/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof AuthenticatedNotificationsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/roles': {
@@ -1139,6 +1172,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MemberPortalLoanRouteImport
       parentRoute: typeof MemberPortalRoute
     }
+    '/member/_portal/notifications': {
+      id: '/member/_portal/notifications'
+      path: '/notifications'
+      fullPath: '/member/notifications'
+      preLoaderRoute: typeof MemberPortalNotificationsRouteImport
+      parentRoute: typeof MemberPortalRoute
+    }
     '/member/_portal/payment-history': {
       id: '/member/_portal/payment-history'
       path: '/payment-history'
@@ -1194,6 +1234,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedFundTransfersRoute: typeof AuthenticatedFundTransfersRoute
   AuthenticatedKycRoute: typeof AuthenticatedKycRoute
   AuthenticatedMembershipFeesRoute: typeof AuthenticatedMembershipFeesRoute
+  AuthenticatedNotificationsRoute: typeof AuthenticatedNotificationsRoute
   AuthenticatedRolesRoute: typeof AuthenticatedRolesRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedSocietyRoute: typeof AuthenticatedSocietyRoute
@@ -1236,6 +1277,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedFundTransfersRoute: AuthenticatedFundTransfersRoute,
   AuthenticatedKycRoute: AuthenticatedKycRoute,
   AuthenticatedMembershipFeesRoute: AuthenticatedMembershipFeesRoute,
+  AuthenticatedNotificationsRoute: AuthenticatedNotificationsRoute,
   AuthenticatedRolesRoute: AuthenticatedRolesRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedSocietyRoute: AuthenticatedSocietyRoute,
@@ -1280,6 +1322,7 @@ interface MemberPortalRouteChildren {
   MemberPortalFundTransferRoute: typeof MemberPortalFundTransferRoute
   MemberPortalIdCardRoute: typeof MemberPortalIdCardRoute
   MemberPortalLoanRoute: typeof MemberPortalLoanRoute
+  MemberPortalNotificationsRoute: typeof MemberPortalNotificationsRoute
   MemberPortalPaymentHistoryRoute: typeof MemberPortalPaymentHistoryRoute
   MemberPortalProfileRoute: typeof MemberPortalProfileRoute
   MemberPortalRdRoute: typeof MemberPortalRdRoute
@@ -1293,6 +1336,7 @@ const MemberPortalRouteChildren: MemberPortalRouteChildren = {
   MemberPortalFundTransferRoute: MemberPortalFundTransferRoute,
   MemberPortalIdCardRoute: MemberPortalIdCardRoute,
   MemberPortalLoanRoute: MemberPortalLoanRoute,
+  MemberPortalNotificationsRoute: MemberPortalNotificationsRoute,
   MemberPortalPaymentHistoryRoute: MemberPortalPaymentHistoryRoute,
   MemberPortalProfileRoute: MemberPortalProfileRoute,
   MemberPortalRdRoute: MemberPortalRdRoute,

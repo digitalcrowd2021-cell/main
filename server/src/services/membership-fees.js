@@ -1,6 +1,7 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { money, newId, orNull, today } from '../lib/util.js';
 import { defaultSocietyId, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { dispatchMemberEventNotification } from './notifications.js';
 
 export const MEMBERSHIP_FEE_AMOUNT = 100;
 export const ALLOWED_PAYMENT_MODES = new Set(['cash', 'upi', 'bank']);
@@ -324,6 +325,17 @@ export async function collectMembershipFee(
     ip,
   });
 
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: member.id,
+      eventType: 'membership_fee_paid',
+      title: 'Membership Fee Payment Successful',
+      message: `Membership fee of ₹${Number(MEMBERSHIP_FEE_AMOUNT).toFixed(2)} received. Receipt: ${receiptNumber}.`,
+      idempotencyBase: `mfee:${feeId}`,
+      deepLink: '/member/profile',
+    });
+  });
+
   return await tx.queryOne(`SELECT * FROM membership_fees WHERE id = ?`, [feeId]);
 }
 
@@ -355,6 +367,17 @@ export async function cancelMembershipFee(tx, actor, { feeId, reason }, ip) {
     oldValue: { payment_status: fee.payment_status },
     newValue: { payment_status: 'cancelled', cancellation_reason: reason.trim() },
     ip,
+  });
+
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: member.id,
+      eventType: 'membership_fee_paid',
+      title: 'Membership Fee Payment Successful',
+      message: `Membership fee of ₹${Number(MEMBERSHIP_FEE_AMOUNT).toFixed(2)} received. Receipt: ${receiptNumber}.`,
+      idempotencyBase: `mfee:${feeId}`,
+      deepLink: '/member/profile',
+    });
   });
 
   return await tx.queryOne(`SELECT * FROM membership_fees WHERE id = ?`, [feeId]);
@@ -396,6 +419,17 @@ export async function reverseMembershipFee(tx, actor, { feeId, reason, txnDate }
     oldValue: { payment_status: 'paid', receipt_number: fee.receipt_number, journal_entry_id: fee.journal_entry_id },
     newValue: { payment_status: 'reversed', reversal_journal_id: reversalJournalId, reversal_reason: reason.trim() },
     ip,
+  });
+
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: member.id,
+      eventType: 'membership_fee_paid',
+      title: 'Membership Fee Payment Successful',
+      message: `Membership fee of ₹${Number(MEMBERSHIP_FEE_AMOUNT).toFixed(2)} received. Receipt: ${receiptNumber}.`,
+      idempotencyBase: `mfee:${feeId}`,
+      deepLink: '/member/profile',
+    });
   });
 
   return await tx.queryOne(`SELECT * FROM membership_fees WHERE id = ?`, [feeId]);

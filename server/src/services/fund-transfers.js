@@ -292,6 +292,8 @@ export async function executeFundTransfer({
   authorizationToken,
   idempotencyKey,
   description,
+  transferSource = 'mobile',
+  qrTokenId = null,
   ip,
 }) {
   const idem = String(idempotencyKey || '').trim();
@@ -375,12 +377,14 @@ export async function executeFundTransfer({
         ? `${description.trim()} (${referenceNumber})`
         : `Internal Transfer ${referenceNumber}: ${senderMember.full_name} → ${receiverMember.full_name}`;
 
+      const safeSource = ['mobile', 'account', 'qr'].includes(transferSource) ? transferSource : 'mobile';
       await tx.execute(
         `INSERT INTO fund_transfers (
            id, society_id, reference_number, idempotency_key,
            sender_member_id, sender_account_id, receiver_member_id, receiver_account_id,
-           amount, fee_amount, total_debit, status, description, authorization_id, ip_address
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PROCESSING', ?, ?, ?)`,
+           amount, fee_amount, total_debit, status, description, authorization_id,
+           transfer_source, qr_token_id, ip_address
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PROCESSING', ?, ?, ?, ?, ?)`,
         [
           transferId,
           societyId,
@@ -395,6 +399,8 @@ export async function executeFundTransfer({
           totalDebit,
           narrationText,
           authId,
+          safeSource,
+          qrTokenId || null,
           ip,
         ],
       );
@@ -569,21 +575,24 @@ export async function executeFundTransfer({
   // Post-commit notifications: failure here must NEVER reverse the committed transfer
   if (postCommitNotifications) {
     const n = postCommitNotifications;
+    const isQr = transferSource === 'qr';
     void dispatchMemberEventNotification({
       memberId: n.senderMemberId,
       transferId: n.transferId,
-      eventType: 'transfer_debit',
-      title: `₹${n.totalDebit.toFixed(2)} Debited (${n.referenceNumber})`,
-      message: `₹${n.amount.toFixed(2)} transferred to ${n.receiverName} (${n.receiverMaskedAcct}). Ref: ${n.referenceNumber}. Available balance: ₹${n.senderNewBalance.toFixed(2)}.`,
+      eventType: isQr ? 'qr_transfer_sent' : 'transfer_sent',
+      title: isQr ? `QR Transfer Successful (${n.referenceNumber})` : `Money Sent Successfully (${n.referenceNumber})`,
+      message: `₹${n.amount.toFixed(2)} ${isQr ? 'paid via QR' : 'sent'} to ${n.receiverName} (${n.receiverMaskedAcct}). Ref: ${n.referenceNumber}. Balance: ₹${n.senderNewBalance.toFixed(2)}.`,
       idempotencyBase: `debit:${n.transferId}`,
+      deepLink: '/member/fund-transfer',
     });
     void dispatchMemberEventNotification({
       memberId: n.receiverMemberId,
       transferId: n.transferId,
-      eventType: 'transfer_credit',
-      title: `₹${n.amount.toFixed(2)} Credited (${n.referenceNumber})`,
-      message: `Received ₹${n.amount.toFixed(2)} from ${n.senderName} (${n.senderMaskedAcct}). Ref: ${n.referenceNumber}.`,
+      eventType: 'transfer_received',
+      title: `Money Received Successfully (${n.referenceNumber})`,
+      message: `₹${n.amount.toFixed(2)} received from ${n.senderName} (${n.senderMaskedAcct}). Ref: ${n.referenceNumber}.`,
       idempotencyBase: `credit:${n.transferId}`,
+      deepLink: '/member/fund-transfer',
     });
   }
 

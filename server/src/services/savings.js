@@ -2,6 +2,7 @@ import { checkLockedIdentity } from './withdrawal-verification.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, writeAudit } from './core.js';
+import { dispatchMemberEventNotification } from './notifications.js';
 
 /** open_savings_account() */
 export async function openSavingsAccount(tx, actor, payload, ip) {
@@ -226,6 +227,30 @@ export async function postSavingsTransaction(tx, actor, payload, ip = null) {
     });
   }
 
+  if (type === 'deposit' || type === 'withdrawal') {
+    setImmediate(() => {
+      void dispatchMemberEventNotification({
+        memberId: member.id,
+        eventType: type === 'deposit' ? 'savings_deposit' : 'savings_withdrawal',
+        title: type === 'deposit' ? 'Cash Deposit Successful' : 'Cash Withdrawal Successful',
+        message: `₹${Number(amount).toFixed(2)} ${type === 'deposit' ? 'deposited to' : 'withdrawn from'} Savings Account ${account.account_number}. Balance: ₹${Number(balance).toFixed(2)}.`,
+        idempotencyBase: `sav:${txnId}`,
+        deepLink: '/member/savings',
+      });
+    });
+  }
+
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: src.member_id,
+      eventType: 'savings_reversed',
+      title: 'Savings Transaction Reversed',
+      message: `Savings transaction ${src.receipt_number || src.txn_number} for ₹${Number(src.amount).toFixed(2)} has been reversed. Balance: ₹${Number(balance).toFixed(2)}.`,
+      idempotencyBase: `sav_rev:${txnId}`,
+      deepLink: '/member/savings',
+    });
+  });
+
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber, balance };
 }
 
@@ -310,6 +335,30 @@ export async function reverseSavingsTransaction(tx, actor, payload, ip) {
     oldValue: src,
     newValue: { reversal_txn: txnNumber, receipt_number: receiptNumber, reason, txn_date: date, balance_after: balance },
     ip,
+  });
+
+  if (type === 'deposit' || type === 'withdrawal') {
+    setImmediate(() => {
+      void dispatchMemberEventNotification({
+        memberId: member.id,
+        eventType: type === 'deposit' ? 'savings_deposit' : 'savings_withdrawal',
+        title: type === 'deposit' ? 'Cash Deposit Successful' : 'Cash Withdrawal Successful',
+        message: `₹${Number(amount).toFixed(2)} ${type === 'deposit' ? 'deposited to' : 'withdrawn from'} Savings Account ${account.account_number}. Balance: ₹${Number(balance).toFixed(2)}.`,
+        idempotencyBase: `sav:${txnId}`,
+        deepLink: '/member/savings',
+      });
+    });
+  }
+
+  setImmediate(() => {
+    void dispatchMemberEventNotification({
+      memberId: src.member_id,
+      eventType: 'savings_reversed',
+      title: 'Savings Transaction Reversed',
+      message: `Savings transaction ${src.receipt_number || src.txn_number} for ₹${Number(src.amount).toFixed(2)} has been reversed. Balance: ₹${Number(balance).toFixed(2)}.`,
+      idempotencyBase: `sav_rev:${txnId}`,
+      deepLink: '/member/savings',
+    });
   });
 
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber, balance };

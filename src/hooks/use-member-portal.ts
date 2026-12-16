@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { memberApi, memberLogout } from "@/lib/member-api";
+import { unregisterDevicePushToken } from "@/lib/push-notifications";
 
 /** Profile of the signed-in member (photo, KYC, nominees, society). */
 export function useMemberProfile() {
@@ -27,6 +28,7 @@ export function useMemberSignOut() {
 
 
   return async function signOutMember() {
+    await unregisterDevicePushToken();
     await queryClient.cancelQueries();
     queryClient.clear();
     await memberLogout();

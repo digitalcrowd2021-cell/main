@@ -1,6 +1,7 @@
 import { Router } from 'express';
-import { query, queryOne } from '../db.js';
-import { wrap } from '../lib/http.js';
+import { z } from 'zod';
+import { execute, query, queryOne } from '../db.js';
+import { parse, wrap } from '../lib/http.js';
 import { requireMemberAuth } from '../lib/member-auth.js';
 import { readMemberPhoto } from '../lib/member-photos.js';
 import { buildIdCardPayload, resolvePublicOrigin } from '../services/id-cards.js';
@@ -312,6 +313,126 @@ router.get(
       mode === 'download' ? `attachment; filename="${filename}"` : `inline; filename="${filename}"`,
     );
     res.send(pdfBytes);
+  }),
+);
+
+/* ------------------------------------------- Device Tokens & Notification Centre */
+
+router.post(
+  '/devices/register',
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        fcm_token: z.string().min(20).max(512),
+        platform: z.enum(['android', 'ios', 'web']).default('android'),
+        device_name: z.string().max(120).optional(),
+        app_version: z.string().max(40).optional(),
+      }),
+      req.body ?? {},
+    );
+
+    const existing = await queryOne(`SELECT id FROM member_device_tokens WHERE fcm_token = ? LIMIT 1`, [
+      data.fcm_token,
+    ]);
+    if (existing) {
+      await execute(
+        `UPDATE member_device_tokens
+            SET member_id = ?, platform = ?, device_name = COALESCE(?, device_name),
+                app_version = COALESCE(?, app_version), is_active = 1, last_seen_at = NOW(6), disabled_at = NULL
+          WHERE id = ?`,
+        [req.member.id, data.platform, data.device_name ?? null, data.app_version ?? null, existing.id],
+      );
+      return res.json({ ok: true, id: existing.id });
+    }
+
+    const id = newId();
+    await execute(
+      `INSERT INTO member_device_tokens (id, member_id, fcm_token, platform, device_name, app_version, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, 1)`,
+      [id, req.member.id, data.fcm_token, data.platform, data.device_name ?? null, data.app_version ?? null],
+    );
+    res.status(201).json({ ok: true, id });
+  }),
+);
+
+router.post(
+  '/devices/unregister',
+  wrap(async (req, res) => {
+    const data = parse(z.object({ fcm_token: z.string().min(10).max(512).optional() }), req.body ?? {});
+    if (data.fcm_token) {
+      await execute(
+        `UPDATE member_device_tokens SET is_active = 0, disabled_at = NOW(6)
+          WHERE member_id = ? AND fcm_token = ?`,
+        [req.member.id, data.fcm_token],
+      );
+    } else {
+      await execute(
+        `UPDATE member_device_tokens SET is_active = 0, disabled_at = NOW(6) WHERE member_id = ?`,
+        [req.member.id],
+      );
+    }
+    res.json({ ok: true });
+  }),
+);
+
+router.get(
+  '/notifications',
+  wrap(async (req, res) => {
+    const filter = typeof req.query.filter === 'string' ? req.query.filter : 'all';
+    const where = ['member_id = ?', "channel = 'in_app'"];
+    const params = [req.member.id];
+
+    if (filter === 'unread') {
+      where.push('is_read = 0');
+    } else if (['transaction', 'loan', 'deposit', 'general'].includes(filter)) {
+      where.push('category = ?');
+      params.push(filter);
+    }
+
+    const [items, unreadRow] = await Promise.all([
+      query(
+        `SELECT id, transfer_id, event_type, category, deep_link, title, message, is_read, read_at, created_at
+           FROM transaction_notifications
+          WHERE ${where.join(' AND ')}
+          ORDER BY created_at DESC
+          LIMIT 100`,
+        params,
+      ),
+      queryOne(
+        `SELECT COUNT(*) AS c FROM transaction_notifications
+          WHERE member_id = ? AND channel = 'in_app' AND is_read = 0`,
+        [req.member.id],
+      ),
+    ]);
+
+    res.json({
+      items: (items ?? []).map((r) => ({ ...r, is_read: !!r.is_read })),
+      unread_count: Number(unreadRow?.c ?? 0),
+    });
+  }),
+);
+
+router.post(
+  '/notifications/:id/read',
+  wrap(async (req, res) => {
+    await execute(
+      `UPDATE transaction_notifications SET is_read = 1, read_at = NOW(6)
+        WHERE id = ? AND member_id = ?`,
+      [req.params.id, req.member.id],
+    );
+    res.json({ ok: true });
+  }),
+);
+
+router.post(
+  '/notifications/read-all',
+  wrap(async (req, res) => {
+    await execute(
+      `UPDATE transaction_notifications SET is_read = 1, read_at = NOW(6)
+        WHERE member_id = ? AND channel = 'in_app' AND is_read = 0`,
+      [req.member.id],
+    );
+    res.json({ ok: true });
   }),
 );
 

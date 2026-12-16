@@ -27,6 +27,9 @@ import backupRoutes from "./routes/backup.routes.js";
 import expensesRoutes from './routes/expenses.routes.js';
 import walletRoutes from './routes/wallet.routes.js';
 import dateEditRoutes from './routes/date-edit.routes.js';
+import adminNotificationsRoutes from './routes/admin-notifications.routes.js';
+import { migrateNotificationsAndQr } from './services/migrate-notifications-qr.js';
+import { startEmiReminderScheduler } from './services/emi-reminder-scheduler.js';
 import membershipFeesRoutes, { membershipsFeeAliasRouter } from './routes/membership-fees.routes.js';
 import memberTransferRoutes from './routes/member-transfer.routes.js';
 import adminTransfersRoutes from './routes/admin-transfers.routes.js';
@@ -124,6 +127,7 @@ app.use('/api/expenses', expensesRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/accounting/wallet', walletRoutes);
 app.use('/api/date-edit', dateEditRoutes);
+app.use('/api/admin/notifications', adminNotificationsRoutes);
 app.use('/api/membership-fees', membershipFeesRoutes);
 app.use('/api/memberships', membershipsFeeAliasRouter);
 app.use('/api/admin', adminTransfersRoutes);
@@ -148,7 +152,9 @@ async function start() {
     try { await migrateSavingsVerification(); } catch (e) { console.error('[migrate] savings verification error:', e.message); }
     try { await migrateIdCards(); } catch (e) { console.error('[migrate] id cards error:', e.message); }
     try { await migrateWalletTransfers(); } catch (e) { console.error('[migrate] wallet transfers error:', e.message); }
+    try { await migrateNotificationsAndQr(); } catch (e) { console.error('[migrate] notifications & qr error:', e.message); }
     try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
+    try { startEmiReminderScheduler(); } catch (e) { console.error('[emi-scheduler] error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {
     console.error('[api] could not reach MySQL. Is XAMPP running and the database imported?');

@@ -355,6 +355,11 @@ router.get(
       where.push('ft.status = ?');
       params.push(status);
     }
+    const source = typeof req.query.source === 'string' ? req.query.source : null;
+    if (source && source !== 'all') {
+      where.push('ft.transfer_source = ?');
+      params.push(source);
+    }
     if (from) {
       where.push('DATE(ft.created_at) >= ?');
       params.push(from);
@@ -615,6 +620,9 @@ router.get(
             high_risk_threshold: Number(row.high_risk_threshold),
             min_balance_lock_enabled: row.min_balance_lock_enabled === undefined ? true : !!row.min_balance_lock_enabled,
             min_balance_lock_amount: Number(row.min_balance_lock_amount ?? 500),
+            qr_transfer_enabled: row.qr_transfer_enabled === undefined ? true : !!row.qr_transfer_enabled,
+            qr_generation_enabled: row.qr_generation_enabled === undefined ? true : !!row.qr_generation_enabled,
+            qr_gallery_scan_enabled: row.qr_gallery_scan_enabled === undefined ? true : !!row.qr_gallery_scan_enabled,
             currency: 'INR',
           }
         : null,
@@ -642,6 +650,9 @@ router.put(
         high_risk_threshold: z.coerce.number().min(1),
         min_balance_lock_enabled: z.boolean().optional().default(true),
         min_balance_lock_amount: z.coerce.number().min(0).optional().default(500),
+        qr_transfer_enabled: z.boolean().optional().default(true),
+        qr_generation_enabled: z.boolean().optional().default(true),
+        qr_gallery_scan_enabled: z.boolean().optional().default(true),
       }),
       req.body,
     );
@@ -672,6 +683,9 @@ router.put(
                 high_risk_threshold = ?,
                 min_balance_lock_enabled = ?,
                 min_balance_lock_amount = ?,
+                qr_transfer_enabled = ?,
+                qr_generation_enabled = ?,
+                qr_gallery_scan_enabled = ?,
                 updated_by = ?
           WHERE society_id = ?`,
         [
@@ -689,6 +703,9 @@ router.put(
           data.high_risk_threshold,
           data.min_balance_lock_enabled ? 1 : 0,
           data.min_balance_lock_amount,
+          data.qr_transfer_enabled ? 1 : 0,
+          data.qr_generation_enabled ? 1 : 0,
+          data.qr_gallery_scan_enabled ? 1 : 0,
           req.user.id,
           societyId,
         ],

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   LayoutDashboard,
@@ -30,6 +30,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { MemberAvatar } from "@/components/member/member-avatar";
 import { AppLockSetupDialog } from "@/components/member/app-lock-setup-dialog";
+import { NotificationPermissionPrompt } from "@/components/member/notification-permission-prompt";
+import { initPushListeners } from "@/lib/push-notifications";
 import { isAndroidNative, UnityAppLock, type AppLockStatus } from "@/lib/android-app-lock";
 import { useMemberProfile, useMemberSignOut } from "@/hooks/use-member-portal";
 import { memberTransferApi } from "@/lib/fund-transfers.functions";
@@ -43,6 +45,7 @@ const NAV = [
   { to: "/member/rd", label: "RD Account", shortLabel: "RD", icon: Repeat },
   { to: "/member/loan", label: "Loan", shortLabel: "Loan", icon: Banknote },
   { to: "/member/payment-history", label: "Payments", shortLabel: "Payments", icon: ReceiptText },
+  { to: "/member/notifications", label: "Notifications", shortLabel: "Alerts", icon: Bell },
   { to: "/member/id-card", label: "My ID Card", shortLabel: "ID Card", icon: IdCard },
   { to: "/member/profile", label: "My Profile", shortLabel: "Profile", icon: UserRound },
   { to: "/member/settings", label: "Settings", shortLabel: "Settings", icon: Settings },
@@ -55,7 +58,7 @@ const BOTTOM_TABS = [
   { to: "/member/fund-transfer", label: "Transfer", icon: ArrowLeftRight },
 ] as const;
 
-const MORE_PATHS = ["/member/payment-history", "/member/id-card", "/member/fd", "/member/rd", "/member/profile", "/member/settings"];
+const MORE_PATHS = ["/member/payment-history", "/member/notifications", "/member/id-card", "/member/fd", "/member/rd", "/member/profile", "/member/settings"];
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -78,6 +81,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(null);
   const [androidChecked, setAndroidChecked] = useState(() => !isAndroidNative());
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const profile = useMemberProfile();
   const signOut = useMemberSignOut();
@@ -88,6 +92,17 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
     enabled: Boolean(profile.data?.member?.id),
     staleTime: 60_000,
   });
+
+  useEffect(() => {
+    if (!profile.data?.member?.id) return;
+    void initPushListeners(
+      (path) => void navigate({ to: path as never }),
+      () => {
+        void queryClient.invalidateQueries({ queryKey: ["member-notifications"] });
+        void queryClient.invalidateQueries({ queryKey: ["member-notifications-center"] });
+      },
+    );
+  }, [profile.data?.member?.id, navigate, queryClient]);
 
   useEffect(() => {
     if (!isAndroidNative()) return;
@@ -133,7 +148,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   const societyShort = "Unity Co-operative Society";
   const firstName = member?.full_name ? String(member.full_name).trim().split(/\s+/)[0] : undefined;
   const pageTitle = getPageTitle(pathname, firstName);
-  const unreadCount = (notifQuery.data ?? []).filter((n) => !n.is_read).length;
+  const unreadCount = (Array.isArray(notifQuery.data) ? notifQuery.data : []).filter((n) => !n.is_read).length;
   const isMoreActive = MORE_PATHS.includes(pathname);
 
   if (!androidChecked || (profile.isLoading && !profile.data)) {
@@ -209,7 +224,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
               Member ID: {member?.member_number ?? "Member"}
             </span>
             <Link
-              to="/member/fund-transfer"
+              to="/member/notifications"
               aria-label={`Notifications (${unreadCount} unread)`}
               className="relative inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#D5DCE8] bg-white text-[#191B23] transition-colors hover:bg-[#F3F5FB]"
             >
@@ -245,7 +260,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
 
             <div className="flex items-center gap-2">
               <Link
-                to="/member/fund-transfer"
+                to="/member/notifications"
                 aria-label="Notifications"
                 className="relative grid size-10 place-items-center rounded-full border border-[#E2E8F0] bg-white text-[#0F2357] shadow-xs transition-colors hover:bg-slate-50"
               >
@@ -367,6 +382,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
           </SheetContent>
         </Sheet>
       </nav>
+      <NotificationPermissionPrompt />
     </div>
   );
 }

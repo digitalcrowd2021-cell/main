@@ -1,6 +1,7 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { dispatchMemberEventNotification } from './notifications.js';
 
 async function ensureShareAccount(tx, memberId, societyId, shareValue, date) {
   const existing = await tx.queryOne('SELECT * FROM share_accounts WHERE member_id = ? LIMIT 1', [memberId]);
@@ -210,6 +211,19 @@ export async function recordShareTransaction(tx, actor, payload, ip) {
     newValue: payload,
     ip,
   });
+
+  if (type === 'purchase') {
+    setImmediate(() => {
+      void dispatchMemberEventNotification({
+        memberId: account.member_id,
+        eventType: 'share_purchased',
+        title: 'Share Purchase Successful',
+        message: `Share purchase of ₹${Number(amount).toFixed(2)} (${count} shares) credited to ${account.account_number}.`,
+        idempotencyBase: `share:${txnId}`,
+        deepLink: '/member/dashboard',
+      });
+    });
+  }
 
   return {
     id: txnId,
