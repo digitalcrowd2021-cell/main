@@ -291,7 +291,9 @@ export async function processNotificationQueue({ limit = 25, customSenders = nul
       );
       sent += 1;
     } catch (err) {
-      const errorMessage = row.channel === 'push' ? (err.code || getFcmStatus().reason || (err.permanent ? 'Device inactive' : 'FCM request failed')) : String(err.message).slice(0, 500);
+      const errorMessage = row.channel === 'push'
+        ? (err.code || (err.permanent ? 'Device inactive' : getFcmStatus().reason || 'FCM request failed'))
+        : String(err.message).slice(0, 500);
       if (row.channel === 'push') console.warn('[push] delivery attempt failed', row.id, errorMessage);
       const exhausted = err.permanent || nextAttempt >= Number(row.max_attempts || 5);
       const backoffSeconds = Math.min(3600, 30 * Math.pow(2, nextAttempt - 1));

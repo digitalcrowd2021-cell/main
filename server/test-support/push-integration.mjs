@@ -1,27 +1,26 @@
-// Use an empty schema-only copy in a disposable local MariaDB instance.
+// Run with node test-support/push-integration.mjs from server. Uses a disposable local schema.
 // Never send notifications or run this against the member database.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { config } from '../src/config.js';
-import { pool, execute, query, queryOne, transaction } from '../src/db.js';
-import { migrateNotificationsAndQr } from '../src/services/migrate-notifications-qr.js';
-import { registerPushDevice } from '../src/services/push-devices.js';
-import { buildFcmMessage, getFcmStatus } from '../src/services/fcm.js';
-import { dispatchMemberEventNotification, processNotificationQueue } from '../src/services/notifications.js';
-import { postSavingsTransaction } from '../src/services/savings.js';
-import { getIstNow, runReminderCycle } from '../src/services/emi-reminder-scheduler.js';
-import { logoutMember } from '../src/lib/member-sessions.js';
-import { hashRefreshToken } from '../src/lib/refresh-tokens.js';
+import { createFixture } from './member-fixture.js';
 
-assert.equal(config.db.database, 'unity_push_test');
-assert.equal(config.db.host, '127.0.0.1');
-assert.equal(config.db.port, Number(process.env.UC_TEST_PORT));
-assert.ok(config.db.port >= 35000);
 for (const key of ['FIREBASE_SERVICE_ACCOUNT_PATH', 'FIREBASE_SERVICE_ACCOUNT_JSON', 'GOOGLE_APPLICATION_CREDENTIALS',
   'WHATSAPP_API_URL', 'SMS_API_URL', 'EMAIL_WEBHOOK_URL', 'EMAIL_PROVIDER', 'SMS_PROVIDER', 'WHATSAPP_PROVIDER']) {
   delete process.env[key];
 }
+
+const fixture = await createFixture(0, { schemaOnly: true });
+const { execute, query, queryOne, transaction } = fixture.db;
+const { migrateNotificationsAndQr } = await import('../src/services/migrate-notifications-qr.js');
+const { registerPushDevice } = await import('../src/services/push-devices.js');
+const { buildFcmMessage, getFcmStatus } = await import('../src/services/fcm.js');
+const { dispatchMemberEventNotification, processNotificationQueue } = await import('../src/services/notifications.js');
+const { postSavingsTransaction } = await import('../src/services/savings.js');
+const { getIstNow, runReminderCycle } = await import('../src/services/emi-reminder-scheduler.js');
+const { logoutMember } = await import('../src/lib/member-sessions.js');
+const { hashRefreshToken } = await import('../src/lib/refresh-tokens.js');
+
 assert.equal(getFcmStatus().configured, false);
 const member = randomUUID(), other = randomUUID(), society = randomUUID(), account = randomUUID();
 const actor = { id: randomUUID(), society_id: society };
@@ -138,5 +137,5 @@ try {
   await assert.rejects(registerPushDevice(member, session, original));
   console.log('PASS concurrent queue claims and device-specific logout');
 } finally {
-  await pool.end();
+  await fixture.close();
 }

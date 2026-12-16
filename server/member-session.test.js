@@ -115,6 +115,30 @@ test('replay revokes descendants and outstanding access, unrelated device surviv
   assert.equal((await me(other)).status, 200);
 });
 
+test('device registration and notification reads are bound to the authenticated member', async () => {
+  const first = await login();
+  const other = await login(1);
+  const data = { platform: 'android', fcm_token: crypto.randomUUID(), member_id: fixture.accounts[1].id };
+  const register = '/member/devices/register';
+  assert.equal((await call(register, data)).status, 401);
+  const response = await call(register, data, first.token);
+  assert.equal(response.status, 200);
+  assert.equal((await call(register, data, first.token)).data.id, response.data.id);
+  const device = () => fixture.db.queryOne('SELECT member_id, is_active FROM member_device_tokens WHERE id = ?', [response.data.id]);
+  assert.equal((await device()).member_id, fixture.accounts[0].id);
+  const id = crypto.randomUUID();
+  await fixture.db.execute(
+    "INSERT INTO transaction_notifications(id,member_id,channel,title,message,deep_link) VALUES (?,?,'in_app','Test','Test','/member/fd')",
+    [id, fixture.accounts[0].id],
+  );
+  const read = '/member/notifications/' + id + '/read';
+  assert.equal((await call(read, {}, other.token)).status, 404);
+  assert.equal((await call(read, {}, first.token)).data.deep_link, '/member/fd');
+  assert.equal((await call('/member/notifications', undefined, first.token)).data.unread_count, 0);
+  assert.equal((await call('/member-auth/logout', {}, null, first.cookie)).status, 200);
+  assert.equal((await device()).is_active, 0);
+});
+
 test('logout invalidates both credentials', async () => {
   const s = await login();
   const p = await proof(s);

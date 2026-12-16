@@ -16,6 +16,8 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.firebase.messaging.CommonNotificationBuilder;
+import com.google.firebase.messaging.NotificationParams;
 import com.google.firebase.messaging.RemoteMessage;
 
 import java.util.UUID;
@@ -56,10 +58,17 @@ public class UnityPushTest {
         extras.putString("gcm.n.title", "Unity Credit");
         extras.putString("gcm.n.body", "Local notification display test");
         extras.putString("gcm.n.android_channel_id", "fund_transfers");
+        extras.putString("gcm.n.icon", "ic_stat_unity");
+        extras.putString("gcm.n.color", "#1D4ED8");
         extras.putString("gcm.n.tag", tag);
         extras.putString("gcm.n.visibility", "0");
         extras.putString("google.message_id", id);
         extras.putString("notification_id", id);
+        // Compare the icon selected by the Firebase SDK with the device's posted notification.
+        Notification built = CommonNotificationBuilder.createNotificationInfo(
+            context, context, new NotificationParams(extras), "fund_transfers", new Bundle()
+        ).notificationBuilder.build();
+        assertEquals(R.drawable.ic_stat_unity, built.getSmallIcon().getResId());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
                 Object plugin = activity.getBridge().getPlugin("PushNotifications").getInstance();

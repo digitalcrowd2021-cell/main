@@ -192,7 +192,7 @@ router.get(
       total: Number(countRow?.c ?? 0),
       page,
       pageSize,
-      items: rows ?? [],
+      items: rows.map((row) => row.channel === 'push' ? { ...row, recipient_address: null } : row),
     });
   }),
 );

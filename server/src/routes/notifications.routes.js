@@ -74,7 +74,7 @@ router.get(
       total: Number(countRow?.c ?? 0),
       page,
       pageSize,
-      rows,
+      rows: rows.map((row) => row.channel === 'push' ? { ...row, recipient_address: null } : row),
       stats: {
         total: Number(statsRow?.total ?? 0),
         pending: Number(statsRow?.pending ?? 0),

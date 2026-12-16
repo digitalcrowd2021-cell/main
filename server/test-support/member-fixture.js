@@ -6,7 +6,7 @@ import { config } from '../src/config.js';
 
 // Run in a dedicated Node process. Copy table definitions only. Never seed,
 // migrate, or write to the configured database.
-export async function createFixture(port = 0) {
+export async function createFixture(port = 0, { schemaOnly = false } = {}) {
   if (!['localhost', '127.0.0.1'].includes(config.db.host)) throw Error('Local MySQL required');
   const source = config.db.database;
   const name = 'unity_auth_test_' + crypto.randomBytes(8).toString('hex');
@@ -41,6 +41,11 @@ export async function createFixture(port = 0) {
       'member_mpin',
       'fund_transfers',
       'transaction_notifications',
+      'member_device_tokens',
+      'member_qr_codes',
+      'notification_settings',
+      'notification_templates',
+      'scheduled_reminders',
       'loan_applications',
       'loan_products',
       'member_beneficiaries',
@@ -49,6 +54,7 @@ export async function createFixture(port = 0) {
       'deposit_accounts',
       'deposit_products',
     ];
+    if (schemaOnly) tables.push('journal_entries', 'journal_lines', 'numbering_series', 'account_heads', 'loan_schedules', 'deposit_transactions');
     for (const table of tables) await admin.query('CREATE TABLE ??.?? LIKE ??.??', [name, table, source, table]);
     config.db.database = name;
     config.jwt.memberSecret = crypto.randomBytes(32).toString('hex');
@@ -58,6 +64,9 @@ export async function createFixture(port = 0) {
     const { migrateMemberSessions } = await import('../src/services/migrate-production-modules.js');
     await migrateMemberSessions();
     await migrateMemberSessions();
+    const { migrateNotificationsAndQr } = await import('../src/services/migrate-notifications-qr.js');
+    await migrateNotificationsAndQr();
+    if (schemaOnly) return { db, close };
     const { hashPassword, requireAuth } = await import('../src/lib/auth.js');
     const { errorHandler } = await import('../src/lib/http.js');
     const society = crypto.randomUUID();
