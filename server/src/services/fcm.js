@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import admin from 'firebase-admin';
+import { cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getMessaging } from 'firebase-admin/messaging';
 import { execute } from '../db.js';
 
 let initialized = false;
@@ -11,8 +12,9 @@ function initFirebaseAdmin() {
   initialized = true;
 
   try {
-    if (admin.apps.length > 0) {
-      projectId = admin.apps[0]?.options?.projectId ?? null;
+    const existingApps = getApps();
+    if (existingApps.length > 0) {
+      projectId = existingApps[0]?.options?.projectId ?? null;
       return true;
     }
 
@@ -31,8 +33,8 @@ function initFirebaseAdmin() {
     }
 
     projectId = serviceAccount.project_id ?? null;
-    admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
+    initializeApp({
+      credential: cert(serviceAccount),
     });
     return true;
   } catch (err) {
@@ -65,7 +67,7 @@ export async function sendFcmPush({
   }
 
   try {
-    const messageId = await admin.messaging().send({
+    const messageId = await getMessaging().send({
       token,
       notification: {
         title: String(title).slice(0, 180),
