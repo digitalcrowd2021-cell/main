@@ -2,7 +2,7 @@ import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Banknote, Receipt, ArrowRight, IdCard, Loader2, RefreshCw } from "lucide-react";
+import { CheckCircle2, Banknote, Receipt, ArrowRight, IdCard, Loader2, RefreshCw, PieChart } from "lucide-react";
 import { toast } from "sonner";
 import { createMember } from "@/lib/members.functions";
 import { staffIdCardApi } from "@/lib/id-cards.functions";
@@ -223,6 +223,13 @@ function NewMember() {
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" onClick={handleOpenReceipt}>
                       <Receipt className="mr-1.5 size-4" /> View / Print Receipt
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => navigate({ to: "/shares" })}
+                    >
+                      <PieChart className="mr-1.5 size-4" /> Shares
                     </Button>
                     <Button
                       type="button"

@@ -45,6 +45,7 @@ import { migrateProductionModules } from './services/migrate-production-modules.
 import { migrateCaUpgrade } from './services/migrate-ca-upgrade.js';
 import { migrateSavingsVerification } from './services/migrate-savings-verification.js';
 import { migrateIdCards } from './services/migrate-id-cards.js';
+import { migrateWalletTransfers } from './services/migrate-wallet-transfers.js';
 import { startNotificationWorker } from './services/notifications.js';
 import { initializeBackupScheduler } from './services/backup.service.js';
 
@@ -70,6 +71,7 @@ app.use('/api/backups/restore', express.json({ limit: '50mb' }));
 app.use('/api/backup/restore', express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
 app.use('/api/backups/restore', express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
 app.use(['/api/members/create', '/api/members/photo/upload', '/api/members/signature/upload'], express.json({ limit: '6mb' }));
+app.use(['/api/wallet/transfers', '/api/accounting/wallet/transfers'], express.json({ limit: '4mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.text({ limit: '2mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
 app.use('/api', (req, res, next) => {
@@ -145,6 +147,7 @@ async function start() {
     try { await migrateCaUpgrade(); } catch (e) { console.error('[migrate] ca upgrade error:', e.message); }
     try { await migrateSavingsVerification(); } catch (e) { console.error('[migrate] savings verification error:', e.message); }
     try { await migrateIdCards(); } catch (e) { console.error('[migrate] id cards error:', e.message); }
+    try { await migrateWalletTransfers(); } catch (e) { console.error('[migrate] wallet transfers error:', e.message); }
     try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {

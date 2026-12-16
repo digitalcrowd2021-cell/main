@@ -10,6 +10,8 @@ export const num = (value, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
+
+
 export const today = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
@@ -24,11 +26,18 @@ export function addMonths(isoDate, months) {
   return target.toISOString().slice(0, 10);
 }
 
+
 export const dateOnly = (value) => (value ? String(value).slice(0, 10) : value);
+
+
+
 
 export const blank = (value) => value === undefined || value === null || value === '';
 
+
 export const orNull = (value) => (blank(value) ? null : value);
+
+
 
 /** MySQL JSON columns come back as objects already; normalise anyway. */
 export function parseJson(value) {
@@ -41,14 +50,24 @@ export function parseJson(value) {
   }
 }
 
+
+
 export const toJson = (value) => (value === undefined || value === null ? null : JSON.stringify(value));
 
-/** cash_or_bank_code() from the old Postgres schema. */
-export const cashOrBankCode = (mode) => (mode === 'bank' ? '1010' : '1000');
+
+/** cash_or_bank_code() from the old Postgres schema. Non-cash digital/bank modes route to 1010 (Bank Account). */
+export const cashOrBankCode = (mode) => {
+  const m = String(mode || '').toLowerCase();
+  return ['bank', 'upi', 'neft', 'rtgs', 'imps', 'cheque', 'online'].includes(m) ? '1010' : '1000';
+};
+
+
 
 /** deposit_liability_code() from the old Postgres schema. */
 export const depositLiabilityCode = (type) =>
   type === 'fixed' ? '2200' : type === 'recurring' ? '2300' : '2100';
+
+
 
 export const clientIp = (req) =>
   req.headers['cf-connecting-ip']?.toString().trim() ||
@@ -56,3 +75,8 @@ export const clientIp = (req) =>
   req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() ||
   req.socket?.remoteAddress ||
   null;
+
+
+
+
+  
