@@ -5,6 +5,7 @@ import { parse, wrap, badRequest, notFound } from '../lib/http.js';
 import { requireAnyPermission } from '../lib/auth.js';
 import { clientIp, newId, money, today, cashOrBankCode } from '../lib/util.js';
 import { defaultSocietyId, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from '../services/core.js';
+import { assertSufficientLiquidBalance, getLiquidBalances } from '../services/accounting-balance.js';
 
 const router = Router();
 
@@ -43,7 +44,7 @@ router.get(
   }),
 );
 
-/** Get current Cash in Hand and Bank balances */
+/** Get current Cash in Hand and Bank balances from centralized accounting balance service */
 router.get(
   '/cash-balance',
   requireAnyPermission([
@@ -51,22 +52,9 @@ router.get(
     ['accounting', 'view'],
   ]),
   wrap(async (_req, res) => {
-    const cashRow = await queryOne(
-      `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
-         FROM journal_lines jl
-         JOIN account_heads ah ON ah.id = jl.account_id
-        WHERE ah.code = '1000' OR ah.is_cash = 1`,
-    );
-    const bankRow = await queryOne(
-      `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
-         FROM journal_lines jl
-         JOIN account_heads ah ON ah.id = jl.account_id
-        WHERE ah.code = '1010' OR ah.is_bank = 1`,
-    );
-    res.json({
-      cash: money(cashRow?.balance ?? 0),
-      bank: money(bankRow?.balance ?? 0),
-    });
+    const societyId = await defaultSocietyId({ queryOne });
+    const { cash, bank } = await getLiquidBalances(null, societyId);
+    res.json({ cash, bank });
   }),
 );
 
@@ -147,13 +135,9 @@ router.post(
       }
     }
 
-    // Current cash in hand
-    const cashRow = await queryOne(
-      `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
-         FROM journal_lines jl
-         JOIN account_heads ah ON ah.id = jl.account_id
-        WHERE ah.code = '1000' OR ah.is_cash = 1`,
-    );
+    // Current Cash in Hand and Bank balances from centralized accounting balance service
+    const societyId = await defaultSocietyId({ queryOne });
+    const liquid = await getLiquidBalances(null, societyId);
 
     res.json({
       items: rows.map((r) => ({
@@ -167,7 +151,8 @@ router.post(
         cashTotal: money(cashTotal),
         bankTotal: money(bankTotal),
         count: rows.length,
-        availableCash: money(cashRow?.balance ?? 0),
+        availableCash: liquid.cash,
+        availableBank: liquid.bank,
       },
     });
   }),
@@ -200,30 +185,13 @@ router.post(
       if (!expenseHead) throw notFound('Expense account head not found');
       if (!expenseHead.is_active) throw badRequest('Selected expense account head is deactivated');
 
-      // Cash in hand balance check
-      if (payload.payment_mode === 'cash') {
-        const cashHead = await tx.queryOne(
-          `SELECT id, code, name
-             FROM account_heads
-            WHERE society_id = ? AND (code = '1000' OR is_cash = 1)
-            LIMIT 1`,
-          [societyId],
-        );
-        if (!cashHead) throw badRequest('Cash in Hand account head (1000) not configured');
-
-        const balanceRow = await tx.queryOne(
-          `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
-             FROM journal_lines jl
-            WHERE jl.account_id = ?`,
-          [cashHead.id],
-        );
-        const availableCash = money(balanceRow?.balance ?? 0);
-        if (availableCash < amount) {
-          throw badRequest(
-            `Insufficient cash in hand. Available ₹${availableCash.toFixed(2)}, required ₹${amount.toFixed(2)}. Entry blocked.`,
-          );
-        }
-      }
+      // Atomic balance validation & row lock (FOR UPDATE) for BOTH Cash in Hand and Bank Account
+      const { head: paymentHead } = await assertSufficientLiquidBalance(
+        tx,
+        societyId,
+        payload.payment_mode,
+        amount,
+      );
 
       // Generate voucher number from 'expense' series
       const voucherNumber = await nextSeriesNumber(tx, societyId, 'expense');
@@ -232,8 +200,8 @@ router.post(
       // Bill / Reference number: auto-generate as REF-<voucherNumber> if omitted or blank
       const refNo = payload.reference_no?.trim() ? payload.reference_no.trim() : `REF-${voucherNumber}`;
 
-      // Double-entry journal: Expense account is debited, Cash or Bank is credited.
-      const paymentCode = cashOrBankCode(payload.payment_mode);
+      // Double-entry journal: Expense account is debited, selected Cash or Bank head is credited.
+      const paymentCode = paymentHead.code || cashOrBankCode(payload.payment_mode);
       const narration = payload.remarks?.trim()
         ? `${payload.remarks} (${payload.paid_to ? `Paid to: ${payload.paid_to}` : `Voucher: ${voucherNumber}`})`
         : `Expense: ${expenseHead.name} (${voucherNumber}${payload.paid_to ? ` - Paid to: ${payload.paid_to}` : ''})`;
