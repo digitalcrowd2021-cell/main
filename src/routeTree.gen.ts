@@ -28,6 +28,7 @@ import { Route as AuthenticatedRolesRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedSocietyRouteImport } from './routes/_authenticated/society'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
+import { Route as AuthenticatedWallettowallettransferRouteImport } from './routes/_authenticated/wallettowallettransfer'
 import { Route as MemberPortalRouteImport } from './routes/member/_portal'
 import { Route as MemberForgotPasswordRouteImport } from './routes/member/forgot-password'
 import { Route as MemberLoginRouteImport } from './routes/member/login'
@@ -164,6 +165,12 @@ const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedWallettowallettransferRoute =
+  AuthenticatedWallettowallettransferRouteImport.update({
+    id: '/wallettowallettransfer',
+    path: '/wallettowallettransfer',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const MemberPortalRoute = MemberPortalRouteImport.update({
   id: '/member/_portal',
   path: '/member',
@@ -399,6 +406,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AuthenticatedSettingsRoute
   '/society': typeof AuthenticatedSocietyRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
   '/member': typeof MemberPortalRouteWithChildren
   '/member/forgot-password': typeof MemberForgotPasswordRoute
   '/member/login': typeof MemberLoginRoute
@@ -458,6 +466,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AuthenticatedSettingsRoute
   '/society': typeof AuthenticatedSocietyRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
   '/member': typeof MemberPortalRouteWithChildren
   '/member/forgot-password': typeof MemberForgotPasswordRoute
   '/member/login': typeof MemberLoginRoute
@@ -519,6 +528,7 @@ export interface FileRoutesById {
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/society': typeof AuthenticatedSocietyRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
+  '/_authenticated/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
   '/member/_portal': typeof MemberPortalRouteWithChildren
   '/member/forgot-password': typeof MemberForgotPasswordRoute
   '/member/login': typeof MemberLoginRoute
@@ -580,6 +590,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/society'
     | '/users'
+    | '/wallettowallettransfer'
     | '/member'
     | '/member/forgot-password'
     | '/member/login'
@@ -639,6 +650,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/society'
     | '/users'
+    | '/wallettowallettransfer'
     | '/member'
     | '/member/forgot-password'
     | '/member/login'
@@ -699,6 +711,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings'
     | '/_authenticated/society'
     | '/_authenticated/users'
+    | '/_authenticated/wallettowallettransfer'
     | '/member/_portal'
     | '/member/forgot-password'
     | '/member/login'
@@ -886,6 +899,13 @@ declare module '@tanstack/react-router' {
       path: '/users'
       fullPath: '/users'
       preLoaderRoute: typeof AuthenticatedUsersRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/wallettowallettransfer': {
+      id: '/_authenticated/wallettowallettransfer'
+      path: '/wallettowallettransfer'
+      fullPath: '/wallettowallettransfer'
+      preLoaderRoute: typeof AuthenticatedWallettowallettransferRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/member/_portal': {
@@ -1178,6 +1198,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedSocietyRoute: typeof AuthenticatedSocietyRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
+  AuthenticatedWallettowallettransferRoute: typeof AuthenticatedWallettowallettransferRoute
   AuthenticatedAccountingCorrectionsRoute: typeof AuthenticatedAccountingCorrectionsRoute
   AuthenticatedAccountingJournalRoute: typeof AuthenticatedAccountingJournalRoute
   AuthenticatedAccountingWalletRoute: typeof AuthenticatedAccountingWalletRoute
@@ -1219,6 +1240,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedSocietyRoute: AuthenticatedSocietyRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
+  AuthenticatedWallettowallettransferRoute:
+    AuthenticatedWallettowallettransferRoute,
   AuthenticatedAccountingCorrectionsRoute:
     AuthenticatedAccountingCorrectionsRoute,
   AuthenticatedAccountingJournalRoute: AuthenticatedAccountingJournalRoute,

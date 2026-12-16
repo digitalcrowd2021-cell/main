@@ -15,6 +15,8 @@ import {
   Layers,
 } from "lucide-react";
 import { getWalletSummary, type WalletSummaryResponse } from "@/lib/wallet.functions";
+import { WalletTransferDialog } from "@/components/wallet/wallet-transfer-dialog";
+import { WalletTransferHistory } from "@/components/wallet/wallet-transfer-history";
 import { useSession } from "@/hooks/use-session";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
@@ -43,12 +45,16 @@ export const Route = createFileRoute("/_authenticated/accounting/wallet")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  component: () => (
+  component: AccountingWalletPage,
+});
+
+export function AccountingWalletPage() {
+  return (
     <PermissionGate module="accounting" action="view">
       <WalletPage />
     </PermissionGate>
-  ),
-});
+  );
+}
 
 function getTodayString() {
   const d = new Date();
@@ -59,8 +65,9 @@ function getTodayString() {
 }
 
 function WalletPage() {
-  const { session } = useSession();
+  const { session, can } = useSession();
   const [selectedDate, setSelectedDate] = useState<string>(getTodayString());
+  const [transferMode, setTransferMode] = useState<"wallet_to_bank" | "bank_to_wallet" | null>(null);
 
   const fetchSummary = useServerFn(getWalletSummary);
   const { data, isLoading, isFetching, refetch } = useQuery({
@@ -83,6 +90,10 @@ function WalletPage() {
   };
 
   const transactions = summary?.transactions ?? [];
+  const cashAccount = summary?.cash_account ?? null;
+  const bankAccounts = summary?.bank_accounts ?? [];
+  const canCreateTransfer = can("accounting", "create");
+  const canReverseTransfer = can("accounting", "edit") || can("accounting", "approve");
 
   function handlePrint() {
     if (!summary) return;
@@ -101,6 +112,28 @@ function WalletPage() {
         description="Liquid cash and bank balances across all financial years, plus detailed daily inflow and expenditure registers."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {canCreateTransfer && (
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => setTransferMode("wallet_to_bank")}
+                  disabled={isLoading}
+                  className="gap-2 bg-blue-600 text-white hover:bg-blue-700"
+                >
+                  <Landmark className="size-4" />
+                  Wallet to Bank Transfer
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => setTransferMode("bank_to_wallet")}
+                  disabled={isLoading}
+                  className="gap-2 bg-emerald-600 text-white hover:bg-emerald-700"
+                >
+                  <Banknote className="size-4" />
+                  Bank to Wallet Transfer
+                </Button>
+              </>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -190,6 +223,26 @@ function WalletPage() {
             </CardContent>
           </Card>
         </div>
+
+        {bankAccounts.length > 1 && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {bankAccounts.map((b) => (
+              <Card key={b.id} className="border-blue-200/50 bg-blue-50/30">
+                <CardContent className="flex items-center justify-between p-3.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-muted-foreground">
+                      {b.code} · {b.name}
+                    </p>
+                    <p className="mt-0.5 text-base font-bold text-blue-700 tabular-nums">
+                      {formatCurrency(b.balance)}
+                    </p>
+                  </div>
+                  <Landmark className="size-4 shrink-0 text-blue-600" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* TODAY ROW: Date picker + inflow / expenditure / net */}
@@ -302,6 +355,26 @@ function WalletPage() {
             </CardContent>
           </Card>
         </div>
+
+        {bankAccounts.length > 1 && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {bankAccounts.map((b) => (
+              <Card key={b.id} className="border-blue-200/50 bg-blue-50/30">
+                <CardContent className="flex items-center justify-between p-3.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-muted-foreground">
+                      {b.code} · {b.name}
+                    </p>
+                    <p className="mt-0.5 text-base font-bold text-blue-700 tabular-nums">
+                      {formatCurrency(b.balance)}
+                    </p>
+                  </div>
+                  <Landmark className="size-4 shrink-0 text-blue-600" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* BELOW: Short list of today's cash and bank transactions */}
@@ -379,6 +452,21 @@ function WalletPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Cash & Bank Transfer History (Contra Vouchers) */}
+      <WalletTransferHistory bankAccounts={bankAccounts} canReverse={canReverseTransfer} />
+
+      {transferMode && (
+        <WalletTransferDialog
+          open={Boolean(transferMode)}
+          onOpenChange={(o) => {
+            if (!o) setTransferMode(null);
+          }}
+          mode={transferMode}
+          cashAccount={cashAccount}
+          bankAccounts={bankAccounts}
+        />
+      )}
     </div>
   );
 }
