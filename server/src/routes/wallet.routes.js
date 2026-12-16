@@ -1,8 +1,21 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../db.js';
+import { query, queryOne, transaction } from '../db.js';
 import { parse, wrap } from '../lib/http.js';
 import { requirePermission } from '../lib/auth.js';
+import { clientIp } from '../lib/util.js';
+import { defaultSocietyId, writeAudit } from '../services/core.js';
+import { getLiquidBalances } from '../services/accounting-balance.js';
+import { generateContraVoucherPdfBuffer } from '../lib/contra-voucher-pdf.js';
+import {
+  assertCanCreateTransfer,
+  assertCanReverseTransfer,
+  createWalletBankTransfer,
+  getWalletBankTransferById,
+  listCashAndBankAccounts,
+  listWalletBankTransfers,
+  reverseWalletBankTransfer,
+} from '../services/wallet-transfers.js';
 
 const router = Router();
 
@@ -24,30 +37,15 @@ router.post(
     );
     const selectedDate = data.date || todayStr;
 
-    // 1. Life-to-date balance on accounts 1000 (Cash) and 1010 (Bank)
-    const balancesRaw = await query(
-      `SELECT ah.code, ah.name,
-              COALESCE(SUM(CASE WHEN je.id IS NOT NULL THEN jl.debit ELSE 0 END), 0) AS total_debit,
-              COALESCE(SUM(CASE WHEN je.id IS NOT NULL THEN jl.credit ELSE 0 END), 0) AS total_credit,
-              COALESCE(SUM(CASE WHEN je.id IS NOT NULL THEN (jl.debit - jl.credit) ELSE 0 END), 0) AS balance
-         FROM account_heads ah
-         LEFT JOIN journal_lines jl ON jl.account_id = ah.id
-         LEFT JOIN journal_entries je ON je.id = jl.entry_id
-               AND je.is_reversal = 0
-               AND je.module <> 'fund_transfer'
-               AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)
-        WHERE ah.code IN ('1000', '1010')
-        GROUP BY ah.id, ah.code, ah.name`,
-    );
-
-    let cashAvailable = 0;
-    let bankAvailable = 0;
-    for (const row of balancesRaw) {
-      const net = Number(row.balance || 0);
-      if (row.code === '1000') cashAvailable = net;
-      if (row.code === '1010') bankAvailable = net;
-    }
-    const totalAvailable = cashAvailable + bankAvailable;
+    // 1. Life-to-date balance on accounts 1000 (Cash) and 1010 (Bank) + account heads
+    const societyId = req.user?.society_id || (await defaultSocietyId({ queryOne }));
+    const [liquid, { cash_account, bank_accounts }] = await Promise.all([
+      getLiquidBalances(null, societyId),
+      listCashAndBankAccounts(null, societyId),
+    ]);
+    const cashAvailable = liquid.cash;
+    const bankAvailable = liquid.bank;
+    const totalAvailable = liquid.total;
 
     // 2. Selected date inflow (debits) and outflow (credits) across Cash (1000) & Bank accounts
     const allIds = [cash_account?.id, ...bank_accounts.map((b) => b.id)].filter(Boolean);
