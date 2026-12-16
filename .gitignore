@@ -46,3 +46,10 @@ server/backups/
 # Private member documents and schema snapshots
 uploads/
 savings-schema-*.sql
+
+# Android signing keys & certificates (never commit secrets)
+android/signing/
+*.jks
+*.keystore
+*.pem
+*.der

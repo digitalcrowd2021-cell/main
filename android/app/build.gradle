@@ -8,8 +8,8 @@ android {
         applicationId "com.unitycredit.member"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "1.2"
+        versionCode 5
+        versionName "1.4"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         aaptOptions {
@@ -22,9 +22,9 @@ android {
     // Release signing configuration
     signingConfigs {
         release {
-            storeFile file(System.getProperty("user.home") + "/unitycredit-release-key.jks")
+            storeFile file(System.getenv("UNITYCREDIT_KEYSTORE_PATH") ?: "../signing/upload-keystore.jks")
             storePassword System.getenv("UNITYCREDIT_KEYSTORE_PASSWORD")
-            keyAlias "unitycredit"
+            keyAlias System.getenv("UNITYCREDIT_KEY_ALIAS") ?: "upload"
             keyPassword System.getenv("UNITYCREDIT_KEY_PASSWORD")
         }
     }
