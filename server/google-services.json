@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "605119794190",
+    "project_id": "unity-13156",
+    "storage_bucket": "unity-13156.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:605119794190:android:5cdda71ca0d43b6c71805f",
+        "android_client_info": {
+          "package_name": "com.unitycredit.member"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyChzSDgliypJ5refycN3Nm9dLChouEYdVI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
