@@ -8,7 +8,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useSession } from "@/hooks/use-session";
 import { formatDate } from "@/lib/format";
-import { GENDERS, INDIAN_STATES, KYC_STATUSES, MEMBER_STATUSES, RELATIONSHIPS } from "@/lib/constants";
+import { GENDERS, KYC_STATUSES, MEMBER_STATUSES, RELATIONSHIPS } from "@/lib/constants";
+import { MemberPicker } from "@/components/member-picker";
+import { AddressRegionFields } from "@/components/address-region-fields";
 import { memberSchema, type MemberFormValues } from "@/lib/schemas";
 import { ImageCropUpload } from "@/components/image-crop-upload";
 import { toast } from "sonner";
@@ -58,7 +60,9 @@ export function MemberForm({
   onSubmit,
   busy,
   mode = "create",
+  memberId,
 }: {
+  memberId?: string;
   initial: MemberFormValues;
   submitLabel: string;
   onSubmit: (values: MemberFormValues, feeMeta?: MembershipFeeFormMeta) => void | Promise<void>;
@@ -66,7 +70,7 @@ export function MemberForm({
   /** On "create" Aadhaar and a portal password are mandatory. */
   mode?: "create" | "edit";
 }) {
-  const { session } = useSession();
+  const { session, can } = useSession();
   const [values, setValues] = useState<MemberFormValues>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [feeMeta, setFeeMeta] = useState<MembershipFeeFormMeta>({
@@ -160,6 +164,17 @@ export function MemberForm({
           <Field label="Occupation">
             <Input value={values.occupation ?? ""} onChange={(e) => set({ occupation: e.target.value })} />
           </Field>
+          {can("members", "view") && (
+            <Field label="Introducer" error={errors["introducer_id"]}>
+              <MemberPicker
+                value={values.introducer_id ?? ""}
+                excludeIds={memberId ? [memberId] : []}
+                placeholder="Search introducer by name, ID, mobile or savings account"
+                clearLabel="No Introducer"
+                onChange={(id) => set({ introducer_id: id || null })}
+              />
+            </Field>
+          )}
           <Field label="Date of joining">
             <Input type="date" value={values.joined_date ?? ""} onChange={(e) => set({ joined_date: e.target.value })} />
           </Field>
@@ -190,21 +205,7 @@ export function MemberForm({
           <Field label="City / Village">
             <Input value={values.city ?? ""} onChange={(e) => set({ city: e.target.value })} />
           </Field>
-          <Field label="District">
-            <Input value={values.district ?? ""} onChange={(e) => set({ district: e.target.value })} />
-          </Field>
-          <Field label="State">
-            <select
-              className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-              value={values.state ?? ""}
-              onChange={(e) => set({ state: e.target.value })}
-            >
-              <option value="">Select state</option>
-              {INDIAN_STATES.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </Field>
+          <AddressRegionFields state={values.state ?? ""} district={values.district ?? ""} onChange={set} />
           <Field label="PIN code" error={errors["pincode"]}>
             <Input maxLength={6} inputMode="numeric" value={values.pincode ?? ""} onChange={(e) => set({ pincode: e.target.value })} />
           </Field>

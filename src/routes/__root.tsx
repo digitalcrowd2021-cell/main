@@ -133,8 +133,7 @@ function RootComponent() {
 
     const is401Error = (err: unknown) => {
       if (!err || typeof err !== "object") return false;
-      const status = (err as { status?: number }).status;
-      if (status === 401) return true;
+      if ((err as { details?: { code?: string } }).details?.code === "STAFF_RENEW") return true;
       const msg = String((err as { message?: unknown }).message ?? "");
       return /session expired|unauthorized/i.test(msg);
     };

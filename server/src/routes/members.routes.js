@@ -2,10 +2,10 @@ import { revokeMemberSessions } from '../lib/member-sessions.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
-import { parse, wrap, notFound, forbidden } from '../lib/http.js';
+import { parse, wrap, notFound, forbidden, badRequest } from '../lib/http.js';
 import { requirePermission, hasPermission, hashPassword } from '../lib/auth.js';
 import { clientIp, newId, orNull } from '../lib/util.js';
-import { changeMedia, createMember as createMemberSvc } from '../services/members.js';
+import { changeMedia, createMember as createMemberSvc, validateIntroducer } from '../services/members.js';
 import { resolveSociety } from '../lib/society-scope.js';
 import { readMemberPhoto, readMemberSignature } from '../lib/member-photos.js';
 import { writeAudit } from '../services/core.js';
@@ -14,17 +14,16 @@ import {
   buildIdCardPayload,
   ensureMemberIdCard,
   regenerateMemberIdCard,
-  resolvePublicOrigin,
   revokeMemberQrToken,
 } from '../services/id-cards.js';
-import { generateIdCardPdfBuffer } from '../lib/id-card-pdf.js';
+import { generateIdCardPdfBuffer, generateIdCardSheets, MEMBERS_PER_SHEET } from '../lib/id-card-pdf.js';
 
 const router = Router();
 router.use(resolveSociety);
 
 async function scopedMember(req, id, tx) {
-  const sql = 'SELECT * FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL';
-  const args = [id, req.user.society_id];
+  const sql = 'SELECT * FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL AND (? IS NULL OR branch_id=?)';
+  const args = [id, req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null];
   const row = tx ? await tx.queryOne(sql + ' FOR UPDATE', args) : await queryOne(sql, args);
   if (!row) throw notFound('Member not found');
   return row;
@@ -51,6 +50,7 @@ const memberFilterSchema = z.object({
 });
 
 const memberSchema = z.object({
+  introducer_id: z.string().uuid().nullish(),
   full_name: z.string().min(1),
   guardian_name: z.string().optional().nullable(),
   date_of_birth: z.string().optional().nullable(),
@@ -106,6 +106,10 @@ router.post(
 
     const where = ['m.deleted_at IS NULL', 'm.society_id = ?'];
     const params = [req.user.society_id];
+    if (req.user.branch_id) {
+      where.push('m.branch_id=?');
+      params.push(req.user.branch_id);
+    }
     if (data.search) {
       const term = `%${data.search.trim()}%`;
       where.push(`(
@@ -141,27 +145,32 @@ router.post(
       ),
       query(
         `SELECT m.id, m.member_number, m.full_name, m.guardian_name, m.mobile, m.city,
-                m.status, m.joined_date, m.created_at,
+                m.status, m.joined_date, m.created_at, m.photo_url,
                 (m.password_hash IS NOT NULL AND m.password_hash <> '') AS has_portal_password,
                 k.kyc_status AS kyc_status,
-                (SELECT sa.account_number FROM savings_accounts sa WHERE sa.member_id = m.id ORDER BY sa.created_at DESC LIMIT 1) AS primary_account,
+                (SELECT sa.account_number FROM savings_accounts sa WHERE sa.member_id = m.id
+                  ORDER BY (sa.account_number LIKE ?) DESC, sa.created_at DESC LIMIT 1) AS primary_account,
                 (SELECT COUNT(*) FROM member_nominees n WHERE n.member_id = m.id) AS nominee_count
            FROM members m
            LEFT JOIN member_kyc k ON k.member_id = m.id
            ${whereSql}
            ORDER BY m.${sortBy} ${sortDir}
            LIMIT ? OFFSET ?`,
-        [...params, data.pageSize, from],
+        [`%${data.search?.trim() ?? ''}%`, ...params, data.pageSize, from],
       ),
     ]);
 
     const total = Number(countRow?.c ?? 0);
-    const items = rows.map((row) => ({
-      ...row,
-      has_portal_password: !!row.has_portal_password,
-      kyc_status: row.kyc_status ?? 'pending',
-      nominee_count: Number(row.nominee_count ?? 0),
-    }));
+    const items = await Promise.all(
+      rows.map(async ({ photo_url, ...row }) => ({
+        ...row,
+        has_portal_password: !!row.has_portal_password,
+        kyc_status: row.kyc_status ?? 'pending',
+        nominee_count: Number(row.nominee_count ?? 0),
+        has_photo: Boolean(photo_url),
+        photo_data_url: photo_url ? await readMemberPhoto(photo_url).catch(() => null) : null,
+      })),
+    );
 
     res.json({ items, total, page: data.page, pageSize: data.pageSize });
   }),
@@ -176,6 +185,10 @@ router.post(
     if (!row) throw notFound('Member not found');
     const { password_hash, signature_url, photo_url, ...member } = row;
     member.has_portal_password = !!password_hash;
+    member.introducer = row.introducer_id ? await queryOne(
+      'SELECT id, full_name, member_number FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL AND (? IS NULL OR branch_id=?)',
+      [row.introducer_id, row.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null],
+    ) : null;
 
     const [kyc, nominees, documents] = await Promise.all([
       queryOne('SELECT * FROM member_kyc WHERE member_id = ?', [data.id]),
@@ -217,13 +230,14 @@ router.post(
     const data = parse(memberSchema, req.body);
     if (data.society_id && data.society_id !== req.user.society_id) throw forbidden('Invalid society');
     data.society_id = req.user.society_id;
+    if (req.user.branch_id) data.branch_id = req.user.branch_id;
     const result = await transaction((tx) => createMemberSvc(tx, req.user, data, clientIp(req)));
 
     let idCard = null;
     let idCardError = null;
     try {
       await transaction((tx) => ensureMemberIdCard(tx, req.user, result.id, { ip: clientIp(req) }));
-      idCard = await buildIdCardPayload(result.id, { origin: resolvePublicOrigin(req) });
+      idCard = await buildIdCardPayload(result.id);
     } catch (err) {
       idCardError = err instanceof Error ? err.message : 'Could not automatically generate ID card';
       console.error('[id-card] auto-generation failed for member', result.id, idCardError);
@@ -248,8 +262,10 @@ router.post(
     await transaction(async (tx) => {
       const before = await scopedMember(req, data.id, tx);
       if (!before) throw notFound('Member not found');
+      const introducer = member.introducer_id === undefined || member.introducer_id === before.introducer_id
+        ? before.introducer_id
+        : await validateIntroducer(tx, before.society_id, before.id, member.introducer_id);
 
-      const { badRequest } = await import('../lib/http.js');
       const existingAadhaar = await tx.queryOne('SELECT aadhaar_number FROM member_kyc WHERE member_id = ?', [data.id]);
       // A masked form (staff without kyc:manage) sends no Aadhaar — keep the stored one.
       const submitted = String(kyc?.aadhaar_number ?? '').replace(/\s+/g, '');
@@ -268,7 +284,7 @@ router.post(
 
       await tx.execute(
         `UPDATE members SET full_name=?, guardian_name=?, date_of_birth=?, gender=?, mobile=?, email=?, address=?,
-            city=?, district=?, state=?, pincode=?, occupation=?, status=?, joined_date=?, remarks=?
+            city=?, district=?, state=?, pincode=?, occupation=?, status=?, joined_date=?, remarks=?, introducer_id=?
           WHERE id=?`,
         [
           member.full_name,
@@ -286,6 +302,7 @@ router.post(
           member.status || 'active',
           orNull(member.joined_date),
           orNull(member.remarks),
+          introducer,
           data.id,
         ],
       );
@@ -354,7 +371,7 @@ router.post(
         action: 'update',
         module: 'members',
         recordId: data.id,
-        description: `Updated member ${before.member_number}`,
+        description: `Updated member ${before.member_number}${before.introducer_id !== introducer ? ' (introducer changed)' : ''}`,
         oldValue: { ...before, password_hash: undefined, photo_url: undefined, signature_url: undefined },
         newValue: { ...data.values, password: undefined, photo_data_url: undefined, signature_data_url: undefined },
         ip: clientIp(req),
@@ -378,7 +395,8 @@ router.post(
     );
 
     await transaction(async (tx) => {
-      const before = await tx.queryOne('SELECT member_number, status FROM members WHERE id = ?', [data.id]);
+      const { member_number, status } = await scopedMember(req, data.id, tx);
+      const before = { member_number, status };
       await tx.execute('UPDATE members SET status = ? WHERE id = ?', [data.status, data.id]);
       if (data.status !== 'active') await revokeMemberSessions(tx, data.id);
       await writeAudit(tx, req.user, {
@@ -409,6 +427,7 @@ router.post(
     );
 
     await transaction(async (tx) => {
+      await scopedMember(req, data.memberId, tx);
       const existing = await tx.queryOne('SELECT id FROM member_kyc WHERE member_id = ?', [data.memberId]);
       if (existing) {
         await tx.execute(
@@ -458,9 +477,9 @@ router.post(
     const term = `%${data.term.trim()}%`;
     const members = await query(
       `SELECT id, member_number, full_name, mobile, status FROM members
-        WHERE society_id = ? AND deleted_at IS NULL AND (full_name LIKE ? OR member_number LIKE ? OR mobile LIKE ?)
+        WHERE society_id = ? AND deleted_at IS NULL AND (? IS NULL OR branch_id=?) AND (full_name LIKE ? OR member_number LIKE ? OR mobile LIKE ?)
         LIMIT 8`,
-      [req.user.society_id, term, term, term],
+      [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null, term, term, term],
     );
     res.json({ members: members ?? [] });
   }),
@@ -482,8 +501,7 @@ router.post(
     );
 
     await transaction(async (tx) => {
-      const member = await tx.queryOne('SELECT id, member_number FROM members WHERE id = ?', [data.id]);
-      if (!member) throw notFound('Member not found');
+      const member = await scopedMember(req, data.id, tx);
       await tx.execute('UPDATE members SET password_hash = ?, must_change_password = ?, portal_failed_attempts = 0, portal_locked_until = NULL WHERE id = ?', [
         await hashPassword(data.password),
         data.must_change_password ? 1 : 0,
@@ -511,14 +529,14 @@ router.post(
 router.post(
   '/password-requests',
   requirePermission('members', 'view'),
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
     const rows = await query(
       `SELECT r.*, m.member_number, m.full_name, m.mobile
          FROM member_password_resets r
          JOIN members m ON m.id = r.member_id
-        WHERE r.status = 'pending'
+        WHERE r.status = 'pending' AND m.society_id=? AND (? IS NULL OR m.branch_id=?)
         ORDER BY r.created_at DESC
-        LIMIT 200`,
+        LIMIT 200`, [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null],
     );
     res.json(rows);
   }),
@@ -530,6 +548,9 @@ router.post(
   wrap(async (req, res) => {
     const data = parse(z.object({ id: z.string().min(1), note: z.string().optional() }), req.body);
     await transaction(async (tx) => {
+      const request = await tx.queryOne("SELECT member_id FROM member_password_resets WHERE id=? AND status='pending' FOR UPDATE", [data.id]);
+      if (!request) throw notFound('Pending request not found');
+      await scopedMember(req, request.member_id, tx);
       await tx.execute(
         `UPDATE member_password_resets SET status = 'rejected', note = ?, handled_by = ?, handled_at = NOW(6) WHERE id = ?`,
         [orNull(data.note), req.user.id, data.id],
@@ -635,13 +656,60 @@ router.get(
 
 /* --------------------------------------------------- membership ID cards */
 
+router.post(
+  '/id-cards/pdf',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const options = parse(z.object({
+      ids: z.array(z.string().uuid().toLowerCase()).min(1).max(100),
+      layout: z.enum(['paired', 'separate']).optional(),
+      perPage: z.number().int().min(1).max(10).default(MEMBERS_PER_SHEET),
+      sides: z.enum(['front', 'back', 'both']).default('both'),
+      flip: z.enum(['long', 'short']).default('long'),
+      guides: z.boolean().default(true),
+      mode: z.enum(['preview', 'download', 'print']),
+    }), req.body);
+    if (options.layout === 'paired' && (options.perPage !== MEMBERS_PER_SHEET || options.sides !== 'both')) {
+      throw badRequest('Side-by-side printing requires both sides and four members per sheet');
+    }
+    const { ids, mode } = options;
+    if (new Set(ids).size !== ids.length) throw badRequest('Select each member only once');
+    const members = await query(
+      `SELECT m.id, m.member_number, c.id AS card_id FROM members m
+       LEFT JOIN member_id_cards c ON c.member_id = m.id AND c.society_id = m.society_id
+         AND c.status = 'active' AND c.revoked_at IS NULL
+       WHERE m.id IN (?) AND m.society_id = ? AND m.deleted_at IS NULL AND (? IS NULL OR m.branch_id=?)`,
+      [ids, req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null],
+    );
+    if (members.length !== ids.length) throw notFound('One or more members are unavailable');
+    const missing = members.filter((member) => !member.card_id);
+    if (missing.length) {
+      throw badRequest('Generate an active ID card first for ' + missing.map((m) => m.member_number).join(', '));
+    }
+    const bytes = await generateIdCardSheets(ids, async (id) => {
+      const payload = await buildIdCardPayload(id);
+      if (!payload.card || payload.card.id !== members.find((m) => m.id === id)?.card_id) {
+        throw badRequest('The card changed during preparation. Please refresh the preview.');
+      }
+      return payload;
+    }, options);
+    await transaction((tx) => writeAudit(tx, req.user, {
+      action: `id_cards_${mode}`, module: 'members', recordId: ids[0],
+      description: `A4 ID card ${mode} for ${ids.length} members`, newValue: options, ip: clientIp(req),
+    }));
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Content-Disposition', `${mode === 'download' ? 'attachment' : 'inline'}; filename="Unity_ID_Cards_A4.pdf"`);
+    res.type('application/pdf').send(bytes);
+  }),
+);
+
 router.get(
   '/:id/id-card',
   requirePermission('members', 'view'),
   wrap(async (req, res) => {
     const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
     await scopedMember(req, id);
-    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    const payload = await buildIdCardPayload(id);
     res.json(payload);
   }),
 );
@@ -653,7 +721,7 @@ router.post(
     const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
     await scopedMember(req, id);
     await transaction((tx) => ensureMemberIdCard(tx, req.user, id, { ip: clientIp(req) }));
-    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    const payload = await buildIdCardPayload(id);
     res.json(payload);
   }),
 );
@@ -678,7 +746,7 @@ router.post(
         ip: clientIp(req),
       }),
     );
-    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    const payload = await buildIdCardPayload(id);
     res.json(payload);
   }),
 );
@@ -694,7 +762,7 @@ router.post(
       req.body ?? {},
     );
     await transaction((tx) => revokeMemberQrToken(tx, req.user, id, reason, clientIp(req)));
-    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    const payload = await buildIdCardPayload(id);
     res.json(payload);
   }),
 );
@@ -705,15 +773,18 @@ router.get(
   wrap(async (req, res) => {
     const { id } = parse(z.object({ id: z.string().uuid('Invalid member ID') }), req.params);
     await scopedMember(req, id);
-    const { mode } = parse(
-      z.object({ mode: z.enum(['preview', 'download', 'print']).default('download') }),
+    const { mode, sides } = parse(
+      z.object({
+        mode: z.enum(['preview', 'download', 'print']).default('download'),
+        sides: z.enum(['front', 'back', 'both']).default('both'),
+      }),
       req.query ?? {},
     );
-    const payload = await buildIdCardPayload(id, { origin: resolvePublicOrigin(req) });
+    const payload = await buildIdCardPayload(id);
     if (!payload.generated) {
       throw notFound('Membership ID Card has not been generated for this member yet');
     }
-    const pdfBytes = await generateIdCardPdfBuffer(payload);
+    const pdfBytes = await generateIdCardPdfBuffer(payload, sides);
 
     await transaction((tx) =>
       writeAudit(tx, req.user, {

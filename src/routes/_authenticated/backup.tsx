@@ -219,11 +219,8 @@ function BackupPage() {
           ? { filename: selectedBackupFilename, confirm: "RESTORE" }
           : { sql: uploadedSqlContent, filename: uploadedFileName, confirm: "RESTORE" };
 
-      try {
-        return await submitRestore({ data: payload });
-      } catch {
-        return await api.post("/backup/restore", payload);
-      }
+      // A lost response does not tell us whether the restore already ran.
+      return submitRestore({ data: payload });
     },
     onSuccess: (res) => {
       toast.success(res.message || "Database restored successfully!");
@@ -653,7 +650,7 @@ function BackupPage() {
               Restore Database (Super Admin Only)
             </DialogTitle>
             <DialogDescription>
-              Restoring rolls back all tables and records to the state in the backup.
+              Restore replaces current data with a matching, verified server backup. Users must sign in again and register for push notifications.
             </DialogDescription>
           </DialogHeader>
 
@@ -664,7 +661,7 @@ function BackupPage() {
                 Automatic Safety Backup Included
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Before the restore starts, the system automatically saves a safety backup (`pre_restore_safety_...sql`) of the current live database.
+                After staging checks pass, the system saves a safety backup of the current database before replacing any rows.
               </p>
             </div>
 
@@ -727,7 +724,7 @@ function BackupPage() {
                     {uploadedFileName ? uploadedFileName : "Click to select a .sql file from your PC"}
                   </p>
                   <p className="text-[10px] text-muted-foreground mt-0.5">
-                    {uploadedSqlContent ? `${(uploadedSqlContent.length / 1024).toFixed(1)} KB loaded` : "Must be a valid MySQL SQL dump"}
+                    {uploadedSqlContent ? `${(uploadedSqlContent.length / 1024).toFixed(1)} KB loaded` : "Must match a verified backup on this server, including its filename"}
                   </p>
                 </div>
               </div>

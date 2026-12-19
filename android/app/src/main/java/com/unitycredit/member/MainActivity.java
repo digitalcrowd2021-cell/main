@@ -31,13 +31,17 @@ public class MainActivity extends BridgeActivity {
         UnityPushGuardPlugin.ensureFirebaseInitialized(this);
         registerPlugin(UnityAppLockPlugin.class);
         registerPlugin(UnityCameraPlugin.class);
+        registerPlugin(UnityCardPdfPlugin.class);
         registerPlugin(UnityPushGuardPlugin.class);
+        registerPlugin(UnityNavigationPlugin.class);
+        registerPlugin(UnityAppUpdatePlugin.class);
         // Capacitor appends initialPlugins after plugins discovered from assets.
         initialPlugins.add(GuardedPushNotificationsPlugin.class);
         super.onCreate(savedInstanceState);
 
         if (getBridge() != null) {
             getBridge().getWebView().setWebChromeClient(new UnityCameraChromeClient(getBridge()));
+            getBridge().getWebView().setOverScrollMode(View.OVER_SCROLL_NEVER);
         }
         installNativeStartupGate();
 
@@ -46,6 +50,9 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void handleOnBackPressed() {
                 if (UnityAppLockPlugin.isCurrentlyLocked()) {
+                    return;
+                }
+                if (UnityNavigationPlugin.dispatchBackToWeb()) {
                     return;
                 }
                 setEnabled(false);

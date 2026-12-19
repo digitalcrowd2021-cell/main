@@ -1,12 +1,15 @@
+import { trialBalance, cashBankBook } from '../services/accounting-reports.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
 import { requirePermission } from '../lib/auth.js';
 import { badRequest, notFound, parse, wrap } from '../lib/http.js';
 import { cashOrBankCode, clientIp, money, newId, today } from '../lib/util.js';
-import { defaultSocietyId, postJournal, writeAudit } from '../services/core.js';
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
+import { postJournal, writeAudit } from '../services/core.js';
 
 const router = Router();
+router.use(resolveSociety, requireSocietyBooks);
 
 function prevYearRange(from, to) {
   const f = new Date(`${from}T00:00:00Z`);
@@ -15,8 +18,6 @@ function prevYearRange(from, to) {
   t.setUTCFullYear(t.getUTCFullYear() - 1);
   return { prevFrom: f.toISOString().slice(0, 10), prevTo: t.toISOString().slice(0, 10) };
 }
-
-const ACTIVE_JE_FILTER = `je.is_reversal = 0 AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)`;
 
 /* ----------------------------------------------------- 1. Profit & Loss */
 router.post(
@@ -27,31 +28,42 @@ router.post(
     const { prevFrom, prevTo } = prevYearRange(data.from, data.to);
 
     const [heads, currRows, prevRows, unearnedHead, upfrontDisbs] = await Promise.all([
-      query(`SELECT id, code, name, account_type FROM account_heads WHERE account_type IN ('income','expense') ORDER BY code`),
+      query(`SELECT id, code, name, account_type FROM account_heads WHERE society_id = ? AND account_type IN ('income','expense') ORDER BY code`, [req.user.society_id]),
       query(
         `SELECT jl.account_id, COALESCE(SUM(jl.debit),0) AS debit, COALESCE(SUM(jl.credit),0) AS credit
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE je.entry_date >= ? AND je.entry_date <= ? AND ${ACTIVE_JE_FILTER}
+          WHERE je.society_id = ? AND je.entry_date >= ? AND je.entry_date <= ?
           GROUP BY jl.account_id`,
-        [data.from, data.to],
+        [req.user.society_id, data.from, data.to],
       ),
       query(
         `SELECT jl.account_id, COALESCE(SUM(jl.debit),0) AS debit, COALESCE(SUM(jl.credit),0) AS credit
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE je.entry_date >= ? AND je.entry_date <= ? AND ${ACTIVE_JE_FILTER}
+          WHERE je.society_id = ? AND je.entry_date >= ? AND je.entry_date <= ?
           GROUP BY jl.account_id`,
-        [prevFrom, prevTo],
+        [req.user.society_id, prevFrom, prevTo],
       ),
-      queryOne(`SELECT id, code, name FROM account_heads WHERE code = '2410' LIMIT 1`),
+      queryOne(
+        `SELECT h.id, h.name,
+                SUM(CASE WHEN je.entry_date <= ? THEN jl.credit-jl.debit ELSE 0 END) AS closing,
+                SUM(CASE WHEN je.entry_date <= ? THEN jl.credit-jl.debit ELSE 0 END) AS previous
+           FROM account_heads h
+           LEFT JOIN journal_lines jl ON jl.account_id = h.id
+           LEFT JOIN journal_entries je ON je.id = jl.entry_id AND je.society_id = h.society_id
+          WHERE h.society_id = ? AND h.code = '2410'
+          GROUP BY h.id, h.name`,
+        [data.to, prevTo, req.user.society_id],
+      ),
       query(
         `SELECT txn_date, upfront_interest_amount, interest_period_days
            FROM loan_disbursements
-          WHERE upfront_interest_enabled = 1
+          WHERE society_id = ? AND upfront_interest_enabled = 1
             AND upfront_interest_amount > 0
             AND interest_destination_code = '2410'
             AND status = 'completed'`,
+        [req.user.society_id],
       ),
     ]);
 
@@ -66,8 +78,8 @@ router.post(
     if (unearnedHead) {
       const cu = currMap.get(unearnedHead.id);
       const pu = prevMap.get(unearnedHead.id);
-      unearnedPeriodBalance = money(Math.max(0, Number(cu?.credit ?? 0) - Number(cu?.debit ?? 0)));
-      prevUnearnedPeriodBalance = money(Math.max(0, Number(pu?.credit ?? 0) - Number(pu?.debit ?? 0)));
+      unearnedPeriodBalance = money(unearnedHead.closing);
+      prevUnearnedPeriodBalance = money(unearnedHead.previous);
       unearnedTransferredOut = money(Number(cu?.debit ?? 0));
       prevUnearnedTransferredOut = money(Number(pu?.debit ?? 0));
     }
@@ -91,10 +103,10 @@ router.post(
 
     // Cap eligible upfront interest at remaining un-transferred 2410 balance to prevent double-counting
     const eligibleUnearnedInterest = money(
-      Math.min(unearnedPeriodBalance, Math.max(0, calcEligibleUpfront(data.from, data.to) - unearnedTransferredOut)),
+      Math.min(Math.max(0, unearnedPeriodBalance), Math.max(0, calcEligibleUpfront(data.from, data.to) - unearnedTransferredOut)),
     );
     const prevEligibleUnearnedInterest = money(
-      Math.min(prevUnearnedPeriodBalance, Math.max(0, calcEligibleUpfront(prevFrom, prevTo) - prevUnearnedTransferredOut)),
+      Math.min(Math.max(0, prevUnearnedPeriodBalance), Math.max(0, calcEligibleUpfront(prevFrom, prevTo) - prevUnearnedTransferredOut)),
     );
 
     const income = [];
@@ -104,7 +116,6 @@ router.post(
     let prevTotalIncome = 0;
     let prevTotalExpenses = 0;
     let earnedLoanInterest = 0;
-    let prevEarnedLoanInterest = 0;
 
     for (const h of heads) {
       const c = currMap.get(h.id);
@@ -114,7 +125,6 @@ router.post(
         const prevAmt = money(Number(p?.credit ?? 0) - Number(p?.debit ?? 0));
         if (h.code === '4000') {
           earnedLoanInterest = money(earnedLoanInterest + amt);
-          prevEarnedLoanInterest = money(prevEarnedLoanInterest + prevAmt);
         }
         totalIncome = money(totalIncome + amt);
         prevTotalIncome = money(prevTotalIncome + prevAmt);
@@ -128,19 +138,8 @@ router.post(
       }
     }
 
-    // Add Unearned Loan Interest (2410) as a separate disclosed income line (recognizing eligible period portion)
-    income.push({
-      code: '2410',
-      name: 'Unearned Loan Interest (Eligible Recognized)',
-      current: eligibleUnearnedInterest,
-      previous: prevEligibleUnearnedInterest,
-      ledgerBalance: unearnedPeriodBalance,
-      prevLedgerBalance: prevUnearnedPeriodBalance,
-    });
-    totalIncome = money(totalIncome + eligibleUnearnedInterest);
-    prevTotalIncome = money(prevTotalIncome + prevEligibleUnearnedInterest);
-
-    const otherIncome = money(Math.max(0, totalIncome - earnedLoanInterest - eligibleUnearnedInterest));
+    // Keep the time-based estimate separate. Only posted income enters P&L.
+    const otherIncome = money(totalIncome - earnedLoanInterest);
 
     res.json({
       from: data.from,
@@ -153,10 +152,10 @@ router.post(
         accountCode: '2410',
         accountName: unearnedHead?.name ?? 'Unearned Interest Liability',
         periodLedgerBalance: unearnedPeriodBalance,
-        eligibleRecognized: eligibleUnearnedInterest,
-        deferredRemaining: money(Math.max(0, unearnedPeriodBalance - eligibleUnearnedInterest)),
+        estimatedEligible: eligibleUnearnedInterest,
+        deferredRemaining: unearnedPeriodBalance,
         prevPeriodLedgerBalance: prevUnearnedPeriodBalance,
-        prevEligibleRecognized: prevEligibleUnearnedInterest,
+        prevEstimatedEligible: prevEligibleUnearnedInterest,
       },
       totals: {
         earnedLoanInterest,
@@ -183,14 +182,14 @@ router.post(
     const asOf = data.asOf || today();
 
     const [heads, rows] = await Promise.all([
-      query(`SELECT id, code, name, account_type FROM account_heads ORDER BY code`),
+      query(`SELECT id, code, name, account_type FROM account_heads WHERE society_id = ? ORDER BY code`, [req.user.society_id]),
       query(
         `SELECT jl.account_id, COALESCE(SUM(jl.debit),0) AS debit, COALESCE(SUM(jl.credit),0) AS credit
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE je.entry_date <= ? AND ${ACTIVE_JE_FILTER}
+          WHERE je.society_id = ? AND je.entry_date <= ?
           GROUP BY jl.account_id`,
-        [asOf],
+        [req.user.society_id, asOf],
       ),
     ]);
     const aggMap = new Map(rows.map((r) => [r.account_id, r]));
@@ -259,67 +258,7 @@ router.post(
   requirePermission('ca_audit', 'view'),
   wrap(async (req, res) => {
     const data = parse(z.object({ from: z.string(), to: z.string() }), req.body);
-    const [heads, openingRows, periodRows] = await Promise.all([
-      query(`SELECT id, code, name, account_type FROM account_heads ORDER BY code`),
-      query(
-        `SELECT jl.account_id, COALESCE(SUM(jl.debit),0) AS debit, COALESCE(SUM(jl.credit),0) AS credit
-           FROM journal_lines jl
-           JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE je.entry_date < ? AND ${ACTIVE_JE_FILTER}
-          GROUP BY jl.account_id`,
-        [data.from],
-      ),
-      query(
-        `SELECT jl.account_id, COALESCE(SUM(jl.debit),0) AS debit, COALESCE(SUM(jl.credit),0) AS credit
-           FROM journal_lines jl
-           JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE je.entry_date >= ? AND je.entry_date <= ? AND ${ACTIVE_JE_FILTER}
-          GROUP BY jl.account_id`,
-        [data.from, data.to],
-      ),
-    ]);
-
-    const openMap = new Map(openingRows.map((r) => [r.account_id, r]));
-    const perMap = new Map(periodRows.map((r) => [r.account_id, r]));
-
-    const rows = heads
-      .map((h) => {
-        const o = openMap.get(h.id);
-        const p = perMap.get(h.id);
-        const openNet = money(Number(o?.debit ?? 0) - Number(o?.credit ?? 0));
-        const openDr = openNet > 0 ? openNet : 0;
-        const openCr = openNet < 0 ? -openNet : 0;
-        const perDr = money(Number(p?.debit ?? 0));
-        const perCr = money(Number(p?.credit ?? 0));
-        const closeNet = money(openNet + perDr - perCr);
-        return {
-          id: h.id,
-          code: h.code,
-          name: h.name,
-          account_type: h.account_type,
-          opening_debit: openDr,
-          opening_credit: openCr,
-          period_debit: perDr,
-          period_credit: perCr,
-          closing_debit: closeNet > 0 ? closeNet : 0,
-          closing_credit: closeNet < 0 ? -closeNet : 0,
-        };
-      })
-      .filter((r) => r.opening_debit || r.opening_credit || r.period_debit || r.period_credit || r.closing_debit || r.closing_credit);
-
-    const totals = rows.reduce(
-      (a, r) => ({
-        opening_debit: money(a.opening_debit + r.opening_debit),
-        opening_credit: money(a.opening_credit + r.opening_credit),
-        period_debit: money(a.period_debit + r.period_debit),
-        period_credit: money(a.period_credit + r.period_credit),
-        closing_debit: money(a.closing_debit + r.closing_debit),
-        closing_credit: money(a.closing_credit + r.closing_credit),
-      }),
-      { opening_debit: 0, opening_credit: 0, period_debit: 0, period_credit: 0, closing_debit: 0, closing_credit: 0 },
-    );
-
-    res.json({ from: data.from, to: data.to, rows, totals });
+    res.json(await trialBalance(req.user.society_id, data));
   }),
 );
 
@@ -332,7 +271,7 @@ router.post(
       z.object({ accountCode: z.string().default('1000'), from: z.string(), to: z.string() }),
       req.body,
     );
-    const head = await queryOne(`SELECT * FROM account_heads WHERE code = ? LIMIT 1`, [data.accountCode]);
+    const head = await queryOne(`SELECT * FROM account_heads WHERE society_id = ? AND code = ? LIMIT 1`, [req.user.society_id, data.accountCode]);
     if (!head) throw notFound(`Account head ${data.accountCode} not found`);
 
     const [openRow, lines] = await Promise.all([
@@ -340,8 +279,8 @@ router.post(
         `SELECT COALESCE(SUM(jl.debit - jl.credit), 0) AS net
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE jl.account_id = ? AND je.entry_date < ? AND ${ACTIVE_JE_FILTER}`,
-        [head.id, data.from],
+          WHERE je.society_id = ? AND jl.account_id = ? AND je.entry_date < ?`,
+        [req.user.society_id, head.id, data.from],
       ),
       query(
         `SELECT jl.id, jl.debit, jl.credit, jl.narration, jl.member_id,
@@ -349,11 +288,10 @@ router.post(
                 je.module, je.reference_id, m.member_number, m.full_name AS member_name
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
-           LEFT JOIN members m ON m.id = jl.member_id
-          WHERE jl.account_id = ? AND je.entry_date >= ? AND je.entry_date <= ? AND ${ACTIVE_JE_FILTER}
-          ORDER BY je.entry_date ASC, je.created_at ASC, jl.id ASC
-          LIMIT 2000`,
-        [head.id, data.from, data.to],
+           LEFT JOIN members m ON m.id = jl.member_id AND m.society_id = je.society_id
+          WHERE je.society_id = ? AND jl.account_id = ? AND je.entry_date >= ? AND je.entry_date <= ?
+          ORDER BY je.entry_date ASC, je.created_at ASC, jl.id ASC`,
+        [req.user.society_id, head.id, data.from, data.to],
       ),
     ]);
 
@@ -394,18 +332,18 @@ router.post(
     const entry = await queryOne(
       `SELECT je.*, u.full_name AS created_by_name
          FROM journal_entries je
-         LEFT JOIN users u ON u.id = je.created_by
-        WHERE je.id = ? LIMIT 1`,
-      [data.entryId],
+         LEFT JOIN users u ON u.id = je.created_by AND u.society_id = je.society_id
+        WHERE je.society_id = ? AND je.id = ? LIMIT 1`,
+      [req.user.society_id, data.entryId],
     );
     if (!entry) throw notFound('Journal entry not found');
     const lines = await query(
       `SELECT jl.*, ah.code, ah.name AS account_name, ah.account_type, m.member_number, m.full_name AS member_name
          FROM journal_lines jl
          JOIN account_heads ah ON ah.id = jl.account_id
-         LEFT JOIN members m ON m.id = jl.member_id
-        WHERE jl.entry_id = ? ORDER BY jl.id ASC`,
-      [data.entryId],
+         LEFT JOIN members m ON m.id = jl.member_id AND m.society_id = ah.society_id
+        WHERE ah.society_id = ? AND jl.entry_id = ? ORDER BY jl.id ASC`,
+      [req.user.society_id, data.entryId],
     );
     res.json({ entry, lines });
   }),
@@ -417,63 +355,10 @@ router.post(
   requirePermission('ca_audit', 'view'),
   wrap(async (req, res) => {
     const data = parse(
-      z.object({ book: z.enum(['cash', 'bank']).default('cash'), from: z.string(), to: z.string() }),
+      z.object({ accountId: z.string().uuid().optional(), book: z.enum(['cash', 'bank']).default('cash'), from: z.string(), to: z.string() }),
       req.body,
     );
-    const code = data.book === 'bank' ? '1010' : '1000';
-    const head = await queryOne(`SELECT * FROM account_heads WHERE code = ? LIMIT 1`, [code]);
-    if (!head) return res.json({ head: null, openingBalance: 0, closingBalance: 0, rows: [], totalReceipts: 0, totalPayments: 0 });
-
-    const [openRow, rows] = await Promise.all([
-      queryOne(
-        `SELECT COALESCE(SUM(jl.debit - jl.credit), 0) AS net
-           FROM journal_lines jl
-           JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE jl.account_id = ? AND je.entry_date < ? AND ${ACTIVE_JE_FILTER}`,
-        [head.id, data.from],
-      ),
-      query(
-        `SELECT jl.id, jl.debit, jl.credit, jl.narration, je.id AS entry_id, je.voucher_number, je.entry_date, je.narration AS entry_narration, je.module, je.reference_id
-           FROM journal_lines jl
-           JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE jl.account_id = ? AND je.entry_date >= ? AND je.entry_date <= ? AND ${ACTIVE_JE_FILTER}
-          ORDER BY je.entry_date ASC, je.created_at ASC
-          LIMIT 2000`,
-        [head.id, data.from, data.to],
-      ),
-    ]);
-
-    let running = money(openRow?.net ?? 0);
-    let totalReceipts = 0;
-    let totalPayments = 0;
-    const items = rows.map((r) => {
-      const rec = money(r.debit);
-      const pay = money(r.credit);
-      totalReceipts = money(totalReceipts + rec);
-      totalPayments = money(totalPayments + pay);
-      running = money(running + rec - pay);
-      return {
-        id: r.id,
-        entry_id: r.entry_id,
-        date: r.entry_date,
-        voucher_number: r.voucher_number,
-        module: r.module,
-        reference_id: r.reference_id,
-        narration: r.narration || r.entry_narration || '—',
-        receipt: rec,
-        payment: pay,
-        balance: running,
-      };
-    });
-
-    res.json({
-      head,
-      openingBalance: money(openRow?.net ?? 0),
-      closingBalance: running,
-      totalReceipts,
-      totalPayments,
-      rows: items,
-    });
+    res.json(await cashBankBook(req.user.society_id, data));
   }),
 );
 
@@ -503,23 +388,27 @@ router.post(
            JOIN members m ON m.id = la.member_id
            JOIN loan_products lp ON lp.id = la.product_id
            LEFT JOIN loan_schedules ls ON ls.application_id = la.id AND ls.status <> 'paid'
-          WHERE la.status IN ('partially_disbursed', 'disbursed', 'active')
+          WHERE la.society_id = ? AND m.society_id = la.society_id AND lp.society_id = la.society_id AND la.status IN ('partially_disbursed', 'disbursed', 'active')
           GROUP BY la.id, la.application_number, la.status, la.approved_amount, la.disbursed_amount, m.member_number, m.full_name, lp.name
           ORDER BY la.application_number ASC`,
+        [req.user.society_id],
       ),
       query(
         `SELECT sa.id, sa.account_number, sa.balance, sa.status, m.member_number, m.full_name
            FROM savings_accounts sa
            JOIN members m ON m.id = sa.member_id
+          WHERE m.society_id = ?
           ORDER BY m.member_number ASC`,
+        [req.user.society_id],
       ),
       query(
         `SELECT da.id, da.account_number, da.deposit_type, da.principal_amount, da.balance, da.interest_rate,
                 da.opened_date, da.maturity_date, da.maturity_amount, da.status, m.member_number, m.full_name
            FROM deposit_accounts da
            JOIN members m ON m.id = da.member_id
-          WHERE da.deposit_type = 'fixed'
+          WHERE da.society_id = ? AND m.society_id = da.society_id AND da.deposit_type = 'fixed'
           ORDER BY da.opened_date DESC`,
+        [req.user.society_id],
       ),
       query(
         `SELECT ls.id, ls.installment_no, ls.due_date, ls.total_due, ls.paid_amount,
@@ -528,18 +417,18 @@ router.post(
            FROM loan_schedules ls
            JOIN loan_applications la ON la.id = ls.application_id
            JOIN members m ON m.id = la.member_id
-          WHERE ls.status IN ('pending','partial','overdue') AND ls.due_date < ? AND (ls.total_due - ls.paid_amount) > 0
+          WHERE la.society_id = ? AND m.society_id = la.society_id AND ls.status IN ('pending','partial','overdue') AND ls.due_date < ? AND (ls.total_due - ls.paid_amount) > 0
           ORDER BY ls.due_date ASC LIMIT 500`,
-        [today()],
+        [req.user.society_id, today()],
       ),
       query(
         `SELECT je.id, je.voucher_number, je.entry_date, je.module, je.reference_id, je.amount, je.narration, je.is_reversal,
                 u.full_name AS created_by_name
            FROM journal_entries je
-           LEFT JOIN users u ON u.id = je.created_by
-          WHERE je.entry_date >= ? AND je.entry_date <= ?
-          ORDER BY je.entry_date DESC, je.created_at DESC LIMIT 500`,
-        [data.from, data.to],
+           LEFT JOIN users u ON u.id = je.created_by AND u.society_id = je.society_id
+          WHERE je.society_id = ? AND je.entry_date >= ? AND je.entry_date <= ?
+          ORDER BY je.entry_date DESC, je.created_at DESC, je.id DESC`,
+        [req.user.society_id, data.from, data.to],
       ),
       query(
         `SELECT je.id, je.voucher_number, je.entry_date, je.module,
@@ -547,8 +436,10 @@ router.post(
                 COALESCE(SUM(jl.credit), 0) AS total_credit
            FROM journal_entries je
            LEFT JOIN journal_lines jl ON jl.entry_id = je.id
+          WHERE je.society_id = ?
           GROUP BY je.id, je.voucher_number, je.entry_date, je.module
          HAVING ABS(total_debit - total_credit) > 0.005`,
+        [req.user.society_id],
       ),
       query(
         `SELECT jl.id, jl.debit, jl.credit, jl.narration, ah.code, ah.name AS account_name,
@@ -556,15 +447,17 @@ router.post(
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
            JOIN account_heads ah ON ah.id = jl.account_id
-          WHERE ah.code IN ('5700', '4210') AND ${ACTIVE_JE_FILTER}
+          WHERE je.society_id = ? AND ah.society_id = je.society_id AND ah.code IN ('5700', '4210')
           ORDER BY je.entry_date DESC, je.created_at DESC`,
+        [req.user.society_id],
       ),
       queryOne(
         `SELECT COALESCE(SUM(jl.credit - jl.debit), 0) AS gl_balance
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
            JOIN account_heads ah ON ah.id = jl.account_id
-          WHERE ah.code = '2000' AND ${ACTIVE_JE_FILTER}`,
+          WHERE je.society_id = ? AND ah.society_id = je.society_id AND ah.code = '2000'`,
+        [req.user.society_id],
       ),
     ]);
 
@@ -613,7 +506,7 @@ router.post(
       req.body,
     );
     const result = await transaction(async (tx) => {
-      const societyId = await defaultSocietyId(tx);
+      const societyId = req.user.society_id;
       const date = data.entry_date || today();
       const cbCode = cashOrBankCode(data.payment_mode);
       const lines =
@@ -651,12 +544,14 @@ router.post(
 router.get(
   '/period-locks',
   requirePermission('ca_audit', 'view'),
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
     const rows = await query(
       `SELECT fpl.*, u.full_name AS locked_by_name
          FROM financial_period_locks fpl
-         LEFT JOIN users u ON u.id = fpl.locked_by
+         LEFT JOIN users u ON u.id = fpl.locked_by AND u.society_id = fpl.society_id
+        WHERE fpl.society_id = ?
         ORDER BY fpl.created_at DESC LIMIT 20`,
+      [req.user.society_id],
     );
     res.json(rows);
   }),
@@ -675,7 +570,7 @@ router.post(
       req.body,
     );
     await transaction(async (tx) => {
-      const societyId = await defaultSocietyId(tx);
+      const societyId = req.user.society_id;
       const id = newId();
       await tx.execute(`UPDATE financial_period_locks SET is_active = 0 WHERE society_id = ?`, [societyId]);
       if (data.is_active) {

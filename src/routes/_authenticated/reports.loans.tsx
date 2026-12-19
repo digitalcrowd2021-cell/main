@@ -109,7 +109,7 @@ export function LoanReports({ exportModule = "reports" }: { exportModule?: strin
 
     <ReportFilters period={period} onChange={setPeriod} fyStart={fyStart} />
 
-    <Stagger className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
+    <Stagger className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-6">
       <StatCard label="Applications" value={portfolio.applications} format={formatNumber} icon={FileStack} hint={`${formatNumber(portfolio.approved)} approved · Req ${formatCurrency(portfolio.requested ?? 0)}`} />
       <StatCard label="Approved loan" value={portfolio.sanctioned} format={formatCurrency} hint={`Remaining ${formatCurrency(portfolio.remaining_disbursement ?? 0)}`} />
       <StatCard label="Actual disbursed" value={portfolio.disbursed ?? 0} format={formatCurrency} tone="success" hint="Completed disbursements only" />
@@ -118,7 +118,7 @@ export function LoanReports({ exportModule = "reports" }: { exportModule?: strin
       <StatCard label="Overdue" value={portfolio.overdue} format={formatCurrency} tone="danger" icon={TriangleAlert} hint={`${formatNumber(portfolio.defaulters)} defaulters`} />
     </Stagger>
 
-    <div className="grid gap-6 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <FadeIn>
         <Card>
           <CardHeader><CardTitle>Overdue aging</CardTitle></CardHeader>
@@ -138,7 +138,7 @@ export function LoanReports({ exportModule = "reports" }: { exportModule?: strin
 
       <FadeIn delay={0.08}>
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
             <CardTitle>At-risk members</CardTitle>
             <ExportActions module={exportModule} reportTitle="At-risk Members & Defaulters" fileName="at-risk-members" range={periodLabel(period, true)} columns={riskColumns} rows={atRisk} />
           </CardHeader>
@@ -147,7 +147,7 @@ export function LoanReports({ exportModule = "reports" }: { exportModule?: strin
               <Users className="size-4" /> {formatNumber(portfolio.defaulters)} members with overdue installments as of {formatDate(period.to)}
             </div>
             {atRisk.slice(0, 8).map((r) => (
-              <div key={`${r.loan}-${r.member_number}`} className="flex items-center justify-between gap-3 border-b pb-2 text-sm last:border-0">
+              <div key={`${r.loan}-${r.member_number}`} className="flex items-center flex-wrap justify-between gap-3 border-b pb-2 text-sm [overflow-wrap:anywhere] last:border-0">
                 <div>
                   <p className="font-medium">{r.member} <span className="text-xs text-muted-foreground">{r.member_number}</span></p>
                   <p className="text-xs text-muted-foreground">{r.loan} · {r.installments} installment(s) · {formatNumber(r.days)} days</p>
@@ -163,7 +163,7 @@ export function LoanReports({ exportModule = "reports" }: { exportModule?: strin
 
     <FadeIn delay={0.1}>
       <Card className="mt-6">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
           <CardTitle>Loan sanction vs disbursement ledger</CardTitle>
           <ExportActions module={exportModule} reportTitle="Loan Disbursement Summary" fileName="loan-disbursement-summary" range={periodLabel(period, true)} columns={portfolioColumns} rows={applications} />
         </CardHeader>

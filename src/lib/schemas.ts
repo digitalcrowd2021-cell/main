@@ -14,6 +14,7 @@ export const nomineeSchema = z.object({
 });
 
 export const memberSchema = z.object({
+  introducer_id: z.string().uuid().nullish(),
   full_name: z.string().min(3, "Full name is required"),
   guardian_name: z.string().optional().or(z.literal("")),
   date_of_birth: z.string().optional().or(z.literal("")),

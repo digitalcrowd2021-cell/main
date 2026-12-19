@@ -10,6 +10,7 @@ import { TransactionDialog, type SavingsAccountRow } from "./savings.index";
 import { useSession } from "@/hooks/use-session";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { ReversalDialog } from "@/components/reversal-dialog";
+import { SuperAdminCorrectButton } from "@/components/correction-centre-modal";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,6 +55,7 @@ type Txn = {
   is_reversed?: boolean;
   reversal_of?: string | null;
   reversal_reason?: string | null;
+  is_revised?: boolean | number;
 };
 
 function StatementPage() {
@@ -80,14 +82,19 @@ function StatementPage() {
 
   const columns: ExportColumn<Txn>[] = [
     { header: "Date", value: (r) => formatDate(r.txn_date) },
-    { header: "Receipt", value: (r) => r.receipt_number || r.txn_number },
-    { header: "Type", value: (r) => r.txn_type },
+    { header: "Receipt / Reference", value: (r) => r.receipt_number || r.txn_number },
+    { header: "Type", value: (r) => formatSavingsTxnType(r.txn_type) },
     { header: "Narration", value: (r) => r.narration },
     { header: "Amount", value: (r) => r.amount },
     { header: "Balance", value: (r) => r.balance_after },
   ];
 
-  const isCredit = (t: string) => ["deposit", "interest", "transfer_in"].includes(t);
+  const isCredit = (t: string) => ["deposit", "interest", "transfer_in", "reversal_credit", "adjustment_credit", "principal_correction_credit"].includes(t);
+  const formatSavingsTxnType = (t: string) => {
+    if (t.startsWith("principal_correction")) return "Principal Correction";
+    if (t.startsWith("adjustment_")) return "Accounting Adjustment";
+    return t.replace(/_/g, " ");
+  };
 
   return (
     <>
@@ -101,6 +108,9 @@ function StatementPage() {
                 <ArrowLeft className="mr-1.5 size-4" /> Savings
               </Link>
             </Button>
+            {account && (
+              <SuperAdminCorrectButton target={{ module: "savings", record_id: account.id, record_ref: account.account_number, title: `Savings ${account.account_number}` }} />
+            )}
             <Select value={fyIndex} onValueChange={setFyIndex}>
               <SelectTrigger className="w-40">
                 <SelectValue />
@@ -201,7 +211,7 @@ function StatementPage() {
                 <thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
                   <tr>
                     <th className="p-3 text-left">Date</th>
-                    <th className="p-3 text-left">Receipt</th>
+                    <th className="p-3 text-left">Receipt / Reference</th>
                     <th className="p-3 text-left">Particulars</th>
                     <th className="p-3 text-right">Withdrawal</th>
                     <th className="p-3 text-right">Deposit</th>
@@ -215,19 +225,29 @@ function StatementPage() {
                       <td className="p-3">{formatDate(t.txn_date)}</td>
                       <td className="p-3 font-medium">
                         {t.receipt_number || t.txn_number}
-                        {t.is_reversed && (
+                        {Boolean(t.is_reversed) && (
                           <Badge variant="destructive" className="ml-2 text-[10px]">
                             reversed
                           </Badge>
                         )}
-                        {t.reversal_of && (
+                        {Boolean(t.reversal_of) && (
                           <Badge variant="outline" className="ml-2 text-[10px]">
                             correction
                           </Badge>
                         )}
+                        {t.receipt_number?.startsWith("COR-") && (
+                          <Badge variant="secondary" className="ml-2 text-[10px]">
+                            adjustment
+                          </Badge>
+                        )}
+                        {Boolean(t.is_revised) && (
+                          <Badge variant="secondary" className="ml-2 text-[10px]">
+                            Revised Receipt
+                          </Badge>
+                        )}
                       </td>
                       <td className={`p-3 capitalize ${t.is_reversed ? "line-through opacity-60" : ""}`}>
-                        {t.narration ?? t.txn_type.replace("_", " ")}
+                        {t.narration ?? formatSavingsTxnType(t.txn_type)}
                       </td>
                       <td className="p-3 text-right tabular-nums text-destructive">
                         {isCredit(t.txn_type) ? "" : formatCurrency(t.amount)}
@@ -238,6 +258,12 @@ function StatementPage() {
                       <td className="p-3 text-right font-medium tabular-nums">{formatCurrency(t.balance_after)}</td>
                       <td className="p-3 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          {account && !t.is_reversed && (
+                            <SuperAdminCorrectButton
+                              label="Edit"
+                              target={{ module: "savings_txn", record_id: t.id, record_ref: t.receipt_number || t.txn_number, title: `${t.receipt_number || t.txn_number} (${account.account_number})` }}
+                            />
+                          )}
                           {account && !t.is_reversed && (
                             <Button
                               variant="ghost"

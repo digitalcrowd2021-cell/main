@@ -6,15 +6,15 @@ import { nextSeriesNumber, writeAudit } from './core.js';
 export async function collectionExpectedTotals(db, societyId, date) {
   const rows = await db.query(
     `SELECT payment_mode, amount FROM savings_transactions
-       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0
+       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0 AND consolidated_into_txn_id IS NULL
          AND txn_type IN ('deposit','interest') AND payment_mode <> 'transfer'
      UNION ALL
      SELECT payment_mode, amount FROM deposit_transactions
-       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0
+       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0 AND consolidated_into_txn_id IS NULL
          AND txn_type IN ('opening','collection','installment','deposit')
      UNION ALL
      SELECT payment_mode, amount FROM loan_repayments
-       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0`,
+       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0 AND consolidated_into_txn_id IS NULL`,
     [societyId, date, societyId, date, societyId, date],
   );
 
@@ -38,6 +38,8 @@ export async function saveCollectionReconciliation(tx, actor, payload, ip) {
   const status = payload.status || 'saved';
   if (!['open', 'saved', 'closed'].includes(status)) throw badRequest(`Unknown batch status ${status}`);
 
+  if (payload.collector_id && !await tx.queryOne('SELECT id FROM users WHERE id=? AND society_id=? AND is_active=1',
+    [payload.collector_id, societyId])) throw badRequest('Invalid collector');
   const expected = await collectionExpectedTotals(tx, societyId, date);
   const countedCash = money(payload.counted_cash ?? 0);
   const countedBank = money(payload.counted_bank ?? 0);

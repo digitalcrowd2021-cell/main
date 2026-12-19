@@ -4,7 +4,7 @@ import { query, queryOne, execute, transaction } from '../db.js';
 import { badRequest, parse, wrap, notFound } from '../lib/http.js';
 import { requirePermission, requireAnyPermission } from '../lib/auth.js';
 import { clientIp, money, newId } from '../lib/util.js';
-import { defaultSocietyId } from '../services/core.js';
+import { resolveSociety } from '../lib/society-scope.js';
 import {
   computeRepaymentAllocation,
   confirmLoanTerms,
@@ -18,8 +18,26 @@ import {
 import { addDaysIso, buildScheduleRows, computeMaturityDate, toIsoDate } from '../services/loan-math.js';
 import { addMonths } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
+import { buildLoanDocumentationData, generateLoanDocumentationPdf } from '../services/loan-documentation-pdf.js';
 
 const router = Router();
+router.use(resolveSociety);
+
+const scopeParams = req => [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null];
+const loanScope = 'la.society_id=? AND m.society_id=la.society_id AND (? IS NULL OR m.branch_id=?)';
+
+async function requireApplication(req, id) {
+  const found = await queryOne(
+    `SELECT la.id FROM loan_applications la JOIN members m ON m.id=la.member_id
+      WHERE la.id=? AND ${loanScope}`, [id, ...scopeParams(req)]);
+  if (!found) throw notFound('Loan application not found');
+}
+
+async function requireMember(req, id) {
+  if (!await queryOne(
+    'SELECT id FROM members WHERE id=? AND society_id=? AND (? IS NULL OR branch_id=?) AND deleted_at IS NULL',
+    [id, ...scopeParams(req)])) throw notFound('Member not found');
+}
 
 const loanProductSchema = z.object({
   code: z.string().min(1, 'Code is required'),
@@ -80,8 +98,8 @@ const loanApplicationSchema = z.object({
 router.post(
   '/products/list',
   requirePermission('loans', 'view'),
-  wrap(async (_req, res) => {
-    const rows = await query('SELECT * FROM loan_products ORDER BY code');
+  wrap(async (req, res) => {
+    const rows = await query('SELECT * FROM loan_products WHERE society_id=? ORDER BY code', [req.user.society_id]);
     res.json(rows);
   }),
 );
@@ -92,7 +110,7 @@ router.post(
   wrap(async (req, res) => {
     const data = parse(z.object({ id: z.string().uuid().optional(), values: loanProductSchema }), req.body);
     if (data.id) {
-      const existing = await queryOne('SELECT id FROM loan_products WHERE id = ?', [data.id]);
+      const existing = await queryOne('SELECT id FROM loan_products WHERE id = ? AND society_id=?', [data.id, req.user.society_id]);
       if (!existing) throw notFound('Loan product not found');
       const v = data.values;
       await execute(
@@ -105,7 +123,7 @@ router.post(
       );
       return res.json({ ok: true });
     }
-    const societyId = await defaultSocietyId({ queryOne });
+    const societyId = req.user.society_id;
     const v = data.values;
     await execute(
       `INSERT INTO loan_products (id, society_id, code, name, interest_method, interest_rate, repayment_frequency, interest_period,
@@ -127,8 +145,8 @@ router.post(
   requirePermission('loans', 'view'),
   wrap(async (req, res) => {
     const data = parse(z.object({ status: z.string().optional(), search: z.string().optional() }), req.body ?? {});
-    const where = [];
-    const params = [];
+    const where = [loanScope];
+    const params = scopeParams(req);
     if (data.status && data.status !== 'all') {
       where.push('la.status = ?');
       params.push(data.status);
@@ -142,7 +160,7 @@ router.post(
               lp.code AS product_code, lp.name AS product_name
          FROM loan_applications la
          JOIN members m ON m.id = la.member_id
-         JOIN loan_products lp ON lp.id = la.product_id
+         JOIN loan_products lp ON lp.id = la.product_id AND lp.society_id=la.society_id
          LEFT JOIN (
            SELECT application_id,
                   SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS completed_total,
@@ -204,9 +222,9 @@ router.post(
               lp.code AS product_code, lp.name AS product_name, lp.interest_method AS product_interest_method
          FROM loan_applications la
          JOIN members m ON m.id = la.member_id
-         JOIN loan_products lp ON lp.id = la.product_id
-        WHERE la.id = ?`,
-      [data.id],
+         JOIN loan_products lp ON lp.id = la.product_id AND lp.society_id=la.society_id
+        WHERE la.id = ? AND ${loanScope}`,
+      [data.id, ...scopeParams(req)],
     );
     if (!application) throw notFound('Loan application not found');
 
@@ -275,6 +293,13 @@ router.post(
   requirePermission('loans', 'create'),
   wrap(async (req, res) => {
     const data = parse(loanApplicationSchema, req.body);
+    await requireMember(req, data.member_id);
+    for (const guarantor of data.guarantors) {
+      if (guarantor.member_id) await requireMember(req, guarantor.member_id);
+    }
+    if (!await queryOne('SELECT id FROM loan_products WHERE id=? AND society_id=?', [data.product_id, req.user.society_id])) {
+      throw notFound('Loan product not found');
+    }
     const result = await transaction((tx) => createLoanApplication(tx, req.user, data, clientIp(req)));
     res.json(result);
   }),
@@ -296,6 +321,7 @@ router.post(
       }),
       req.body,
     );
+    await requireApplication(req, data.application_id);
     const result = await transaction((tx) => decideLoanApplication(tx, req.user, data, clientIp(req)));
     res.json(result);
   }),
@@ -306,6 +332,7 @@ router.post(
   requirePermission('loans', 'approve'),
   wrap(async (req, res) => {
     const data = parse(z.object({ application_id: z.string().uuid() }), req.body);
+    await requireApplication(req, data.application_id);
     const result = await transaction((tx) => confirmLoanTerms(tx, req.user, data, clientIp(req)));
     res.json(result);
   }),
@@ -354,13 +381,13 @@ router.get(
     ['loans', 'view'],
     ['ca_audit', 'view'],
   ]),
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
     const apps = await query(
       `SELECT la.*, m.member_number, m.full_name
          FROM loan_applications la
          JOIN members m ON m.id = la.member_id
-        WHERE la.status IN ('approved', 'partially_disbursed', 'disbursed', 'active')
-        ORDER BY la.created_at DESC`,
+        WHERE ${loanScope} AND la.status IN ('approved', 'partially_disbursed', 'disbursed', 'active')
+        ORDER BY la.created_at DESC`, scopeParams(req),
     );
 
     const diagnostics = [];
@@ -454,6 +481,7 @@ router.post(
   requirePermission('loans', 'approve'),
   wrap(async (req, res) => {
     const data = parse(z.object({ application_id: z.string().uuid() }), req.body);
+    await requireApplication(req, data.application_id);
     const app = await queryOne(`SELECT * FROM loan_applications WHERE id = ? LIMIT 1`, [data.application_id]);
     if (!app) throw notFound('Loan application not found');
     const [existingSched, disbRow] = await Promise.all([
@@ -549,6 +577,7 @@ router.post(
   requirePermission('loans', 'approve'),
   wrap(async (req, res) => {
     const data = parse(z.object({ application_id: z.string().uuid(), reason: z.string().min(5) }), req.body);
+    await requireApplication(req, data.application_id);
     const result = await transaction(async (tx) => {
       const app = await tx.queryOne(`SELECT * FROM loan_applications WHERE id = ? FOR UPDATE`, [data.application_id]);
       if (!app) throw notFound('Loan application not found');
@@ -731,6 +760,7 @@ router.post(
       }),
       req.body,
     );
+    await requireApplication(req, data.application_id);
     const result = await transaction((tx) => disburseLoan(tx, req.user, data, clientIp(req)));
     res.json(result);
   }),
@@ -752,6 +782,9 @@ router.post(
       }),
       req.body,
     );
+    const linked = await queryOne('SELECT application_id FROM loan_disbursements WHERE id=?', [data.disbursement_id]);
+    if (!linked) throw notFound('Loan record not found');
+    await requireApplication(req, linked.application_id);
     const result = await transaction((tx) => resolveLoanDisbursement(tx, req.user, data, clientIp(req)));
     res.json(result);
   }),
@@ -779,6 +812,7 @@ router.post(
       }),
       req.body,
     );
+    await requireApplication(req, data.application_id);
     const result = await transaction((tx) => recordLoanRepayment(tx, req.user, data, clientIp(req)));
     res.json(result);
   }),
@@ -789,15 +823,16 @@ router.post(
   requirePermission('loans', 'view'),
   wrap(async (req, res) => {
     const data = parse(z.object({ member_id: z.string().uuid() }), req.body);
+    await requireMember(req, data.member_id);
     const todayIso = new Date().toISOString().slice(0, 10);
     const apps = await query(
       `SELECT la.*, lp.code AS product_code, lp.name AS product_name
          FROM loan_applications la
-         JOIN loan_products lp ON lp.id = la.product_id
-        WHERE la.member_id = ?
+         JOIN loan_products lp ON lp.id = la.product_id AND lp.society_id=la.society_id
+        WHERE la.member_id = ? AND la.society_id=?
           AND la.status IN ('partially_disbursed', 'disbursed', 'active')
         ORDER BY la.created_at DESC`,
-      [data.member_id],
+      [data.member_id, req.user.society_id],
     );
     if (apps.length === 0) return res.json([]);
 
@@ -884,6 +919,7 @@ router.post(
       }),
       req.body,
     );
+    await requireApplication(req, data.application_id);
     const schedules = await query(
       `SELECT * FROM loan_schedules WHERE application_id = ? AND status <> 'paid' ORDER BY installment_no ASC`,
       [data.application_id],
@@ -920,8 +956,8 @@ router.post(
       }),
       req.body ?? {},
     );
-    const where = [];
-    const params = [];
+    const where = [loanScope];
+    const params = scopeParams(req);
     if (data.application_id) {
       where.push('lr.application_id = ?');
       params.push(data.application_id);
@@ -975,8 +1011,8 @@ router.post(
                 WHERE ls.application_id = lr.application_id AND ls.status <> 'paid') AS remaining_outstanding
          FROM loan_repayments lr
          JOIN members m ON m.id = lr.member_id
-         JOIN loan_applications la ON la.id = lr.application_id
-         JOIN loan_products lp ON lp.id = la.product_id
+         JOIN loan_applications la ON la.id = lr.application_id AND lr.society_id=la.society_id AND lr.member_id=la.member_id
+         JOIN loan_products lp ON lp.id = la.product_id AND lp.society_id=la.society_id
          LEFT JOIN users u ON u.id = lr.created_by
          LEFT JOIN journal_entries je ON je.id = lr.journal_entry_id
          ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
@@ -999,12 +1035,13 @@ router.post(
 router.post(
   '/repayments/collectors',
   requirePermission('loans', 'view'),
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
     const rows = await query(
       `SELECT DISTINCT u.id, COALESCE(u.full_name, u.email) AS name
          FROM loan_repayments lr
-         JOIN users u ON u.id = lr.created_by
-        ORDER BY name ASC`,
+         JOIN users u ON u.id=lr.created_by AND u.society_id=lr.society_id
+         JOIN members m ON m.id=lr.member_id AND m.society_id=lr.society_id
+        WHERE lr.society_id=? AND (? IS NULL OR m.branch_id=?) ORDER BY name ASC`, scopeParams(req),
     );
     res.json(rows);
   }),
@@ -1026,13 +1063,13 @@ router.post(
               s.state AS society_state, s.registration_number AS society_reg_no, s.contact_number AS society_contact
          FROM loan_repayments lr
          JOIN members m ON m.id = lr.member_id
-         JOIN loan_applications la ON la.id = lr.application_id
-         JOIN loan_products lp ON lp.id = la.product_id
+         JOIN loan_applications la ON la.id = lr.application_id AND lr.society_id=la.society_id AND lr.member_id=la.member_id
+         JOIN loan_products lp ON lp.id = la.product_id AND lp.society_id=la.society_id
          JOIN societies s ON s.id = lr.society_id
          LEFT JOIN users u ON u.id = lr.created_by
          LEFT JOIN journal_entries je ON je.id = lr.journal_entry_id
-        WHERE lr.id = ?`,
-      [data.repayment_id],
+        WHERE lr.id = ? AND ${loanScope}`,
+      [data.repayment_id, ...scopeParams(req)],
     );
     if (!row) throw notFound('Loan repayment transaction not found');
     if (row.is_reversed) {
@@ -1092,6 +1129,9 @@ router.post(
   requirePermission('loans', 'create'),
   wrap(async (req, res) => {
     const data = parse(z.object({ id: z.string().uuid(), is_received: z.boolean() }), req.body);
+    const linked = await queryOne('SELECT application_id FROM loan_documents WHERE id=?', [data.id]);
+    if (!linked) throw notFound('Loan record not found');
+    await requireApplication(req, linked.application_id);
     await execute('UPDATE loan_documents SET is_received = ? WHERE id = ?', [data.is_received ? 1 : 0, data.id]);
     res.json({ ok: true });
   }),
@@ -1115,8 +1155,8 @@ router.post(
                 m.member_number, m.full_name, lp.code AS product_code, lp.name AS product_name
            FROM loan_applications la
            JOIN members m ON m.id = la.member_id
-           JOIN loan_products lp ON lp.id = la.product_id
-          ORDER BY la.created_at DESC`,
+           JOIN loan_products lp ON lp.id = la.product_id AND lp.society_id=la.society_id
+          WHERE ${loanScope} ORDER BY la.created_at DESC`, scopeParams(req),
       ),
       query(
         `SELECT application_id,
@@ -1124,15 +1164,16 @@ router.post(
                 COALESCE(SUM(interest_component), 0) AS interest_collected,
                 COALESCE(SUM(penalty_component), 0) AS penalty_collected
            FROM loan_repayments
-          WHERE is_reversed = 0 AND txn_date >= ? AND txn_date <= ?
+          WHERE society_id=? AND is_reversed = 0 AND txn_date >= ? AND txn_date <= ?
           GROUP BY application_id`,
-        [from, to],
+        [req.user.society_id, from, to],
       ),
       query(
         `SELECT application_id,
                 COALESCE(SUM(interest), 0) AS total_interest_scheduled
-           FROM loan_schedules
-          GROUP BY application_id`,
+           FROM loan_schedules WHERE application_id IN (
+             SELECT la.id FROM loan_applications la JOIN members m ON m.id=la.member_id WHERE ${loanScope})
+          GROUP BY application_id`, scopeParams(req),
       ),
     ]);
 
@@ -1198,6 +1239,57 @@ router.post(
       },
       loans: loanRows,
     });
+  }),
+);
+
+router.get(
+  '/documents/blank/pdf',
+  requireAnyPermission([['loans', 'view'], ['loans', 'print']]),
+  wrap(async (req, res) => {
+    const disposition = req.query.disposition === 'attachment' ? 'attachment' : 'inline';
+    const actionName = String(req.query.action || (disposition === 'attachment' ? 'download' : 'preview'));
+    const pdfBytes = await generateLoanDocumentationPdf(null, 'blank');
+    await transaction((tx) =>
+      writeAudit(tx, req.user, {
+        action: `loan_documents_blank_${actionName}`,
+        module: 'loans',
+        recordId: null,
+        description: `Generated blank 3-page Loan Documentation PDF (${actionName})`,
+        ip: clientIp(req),
+      }),
+    );
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${disposition}; filename="Unity_Loan_Documents_Blank.pdf"`);
+    res.send(pdfBytes);
+  }),
+);
+
+router.get(
+  '/:id/documents/pdf',
+  requireAnyPermission([['loans', 'view'], ['loans', 'print']]),
+  wrap(async (req, res) => {
+    const mode = req.query.mode === 'blank' ? 'blank' : 'prefilled';
+    const disposition = req.query.disposition === 'attachment' ? 'attachment' : 'inline';
+    const actionName = String(req.query.action || (disposition === 'attachment' ? 'download' : 'preview'));
+    let data = null;
+    let fileName = 'Unity_Loan_Documents_Blank.pdf';
+    if (mode === 'prefilled') {
+      data = await buildLoanDocumentationData(req.params.id, req.user.society_id, req.user.branch_id ?? null);
+      fileName = `Unity_Loan_Documents_${data.loanRef || req.params.id}.pdf`;
+    }
+    const pdfBytes = await generateLoanDocumentationPdf(data, mode);
+    await transaction((tx) =>
+      writeAudit(tx, req.user, {
+        action: `loan_documents_${mode}_${actionName}`,
+        module: 'loans',
+        recordId: req.params.id,
+        description: `Generated ${mode} 3-page Loan Documentation PDF (${actionName})`,
+        ip: clientIp(req),
+      }),
+    );
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${disposition}; filename="${fileName}"`);
+    res.send(pdfBytes);
   }),
 );
 

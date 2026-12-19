@@ -166,6 +166,10 @@ const destinations = new Set([
   "/member/profile",
 ]);
 
+export function notificationDestination(link?: string | null) {
+  return link && destinations.has(link) ? link : "/member/notifications";
+}
+
 async function openPendingTap() {
   if (!pendingTap || !getMemberToken() || signingOut || opening) return;
   const id = pendingTap;
@@ -182,7 +186,7 @@ async function openPendingTap() {
     if (!getMemberToken() || member !== memberId || signingOut) return;
     void dismissReadPush(id);
     refresh();
-    navigate(item.deep_link && destinations.has(item.deep_link) ? item.deep_link : "/member/notifications");
+    navigate(notificationDestination(item.deep_link));
   } catch {
     if (!getMemberToken() && !signingOut && member === memberId) pendingTap ??= id;
     else if (getMemberToken() && member === memberId && !signingOut) navigate("/member/notifications");

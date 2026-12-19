@@ -49,6 +49,7 @@ function CaAuditPortalPage() {
   const [to, setTo] = useState(years[0]?.end ?? "2027-03-31");
   const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
   const [glCode, setGlCode] = useState("1000");
+  const [cbAccount, setCbAccount] = useState("");
   const [cbBook, setCbBook] = useState<"cash" | "bank">("cash");
   const [tab, setTab] = useState("pnl");
   const [voucherEntryId, setVoucherEntryId] = useState<string | null>(null);
@@ -81,8 +82,8 @@ function CaAuditPortalPage() {
     enabled: tab === "gl",
   });
   const cbQuery = useQuery({
-    queryKey: ["ca-cb", cbBook, from, to],
-    queryFn: () => caAuditApi.cashBankBook(cbBook, from, to),
+    queryKey: ["ca-cb", cbBook, from, to, cbAccount],
+    queryFn: () => caAuditApi.cashBankBook(cbBook, from, to, cbAccount || undefined),
     enabled: tab === "cashbook",
   });
   const auditQuery = useQuery({
@@ -139,7 +140,7 @@ function CaAuditPortalPage() {
       } else {
         exportToPdf(meta, cols, rows);
       }
-      void caAuditApi.logActivity(name, kind === "print" ? "print" : "export", kind.toUpperCase()).catch(() => {});
+      void caAuditApi.logActivity(name, "export", kind.toUpperCase()).catch(() => {});
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Export failed");
     }
@@ -288,10 +289,10 @@ function CaAuditPortalPage() {
                   <p className="text-xs text-muted-foreground">Account 4000</p>
                 </div>
                 <div className="rounded-md border p-3">
-                  <p className="text-xs text-muted-foreground">Unearned Loan Interest</p>
+                  <p className="text-xs text-muted-foreground">Estimated interest excluded from profit</p>
                   <p className="text-base font-semibold tabular-nums text-primary">{formatCurrency(pnlQuery.data?.totals?.eligibleUnearnedInterest ?? 0)}</p>
                   <p className="text-xs text-muted-foreground">
-                    2410 Ledger: {formatCurrency(pnlQuery.data?.unearnedInterest?.periodLedgerBalance ?? 0)}
+                    2410 closing liability {formatCurrency(pnlQuery.data?.unearnedInterest?.periodLedgerBalance ?? 0)}
                   </p>
                 </div>
                 <div className="rounded-md border p-3">
@@ -720,14 +721,21 @@ function CaAuditPortalPage() {
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <CardTitle className="text-base">{cbBook === "cash" ? "Cash Book (1000)" : "Bank Book (1010)"}</CardTitle>
+                <CardTitle className="text-base">{cbBook === "cash" ? "Cash Book" : "Bank Book"}</CardTitle>
                 <select
                   className="h-9 rounded-md border bg-background px-3 text-sm"
                   value={cbBook}
-                  onChange={(e) => setCbBook(e.target.value as "cash" | "bank")}
+                  onChange={(e) => { setCbAccount(""); setCbBook(e.target.value as "cash" | "bank"); }}
                 >
-                  <option value="cash">Cash Book (1000)</option>
-                  <option value="bank">Bank Book (1010)</option>
+                  <option value="cash">Cash Book</option>
+                  <option value="bank">Bank Book</option>
+                </select>
+                <select aria-label="Book account" className="h-9 max-w-full rounded-md border bg-background px-3 text-sm"
+                  value={cbAccount} onChange={e => setCbAccount(e.target.value)}>
+                  <option value="">All accounts</option>
+                  {(cbQuery.data?.heads ?? []).map((head: any) => (
+                    <option key={head.id} value={head.id}>{head.code} {head.name}</option>
+                  ))}
                 </select>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -743,13 +751,14 @@ function CaAuditPortalPage() {
                     variant="outline"
                     onClick={() =>
                       void doExport(`${cbBook}-book`, "csv", [
-                        { header: "Date", value: (r: any) => r.entry_date },
+                        { header: "Date", value: (r: any) => r.date },
                         { header: "Voucher", value: (r: any) => r.voucher_number },
-                        { header: "Particulars", value: (r: any) => r.narration || r.entry_narration || "" },
-                        { header: "Receipt (Dr)", value: (r: any) => r.debit },
-                        { header: "Payment (Cr)", value: (r: any) => r.credit },
-                        { header: "Balance", value: (r: any) => r.running_balance },
-                      ], cbQuery.data?.entries ?? [])
+                        { header: "Account", value: (r: any) => `${r.account.code} ${r.account.name}` },
+                        { header: "Particulars", value: (r: any) => r.narration || "" },
+                        { header: "Receipt (Dr)", value: (r: any) => r.receipt },
+                        { header: "Payment (Cr)", value: (r: any) => r.payment },
+                        { header: "Balance", value: (r: any) => r.balance },
+                      ], cbQuery.data?.rows ?? [])
                     }
                   >
                     <FileSpreadsheet className="mr-1.5 size-4" /> CSV
@@ -759,13 +768,14 @@ function CaAuditPortalPage() {
                     variant="outline"
                     onClick={() =>
                       void doExport(`${cbBook}-book`, "pdf", [
-                        { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                        { header: "Date", value: (r: any) => formatDate(r.date) },
                         { header: "Voucher", value: (r: any) => r.voucher_number },
-                        { header: "Particulars", value: (r: any) => r.narration || r.entry_narration || "" },
-                        { header: "Receipt (Dr)", value: (r: any) => formatCurrency(r.debit) },
-                        { header: "Payment (Cr)", value: (r: any) => formatCurrency(r.credit) },
-                        { header: "Balance", value: (r: any) => formatCurrency(r.running_balance) },
-                      ], cbQuery.data?.entries ?? [])
+                        { header: "Account", value: (r: any) => `${r.account.code} ${r.account.name}` },
+                        { header: "Particulars", value: (r: any) => r.narration || "" },
+                        { header: "Receipt (Dr)", value: (r: any) => formatCurrency(r.receipt) },
+                        { header: "Payment (Cr)", value: (r: any) => formatCurrency(r.payment) },
+                        { header: "Balance", value: (r: any) => formatCurrency(r.balance) },
+                      ], cbQuery.data?.rows ?? [])
                     }
                   >
                     <Download className="mr-1.5 size-4" /> PDF
@@ -775,13 +785,14 @@ function CaAuditPortalPage() {
                     variant="outline"
                     onClick={() =>
                       void doExport(`${cbBook}-book`, "print", [
-                        { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                        { header: "Date", value: (r: any) => formatDate(r.date) },
                         { header: "Voucher", value: (r: any) => r.voucher_number },
-                        { header: "Particulars", value: (r: any) => r.narration || r.entry_narration || "" },
-                        { header: "Receipt (Dr)", value: (r: any) => formatCurrency(r.debit) },
-                        { header: "Payment (Cr)", value: (r: any) => formatCurrency(r.credit) },
-                        { header: "Balance", value: (r: any) => formatCurrency(r.running_balance) },
-                      ], cbQuery.data?.entries ?? [])
+                        { header: "Account", value: (r: any) => `${r.account.code} ${r.account.name}` },
+                        { header: "Particulars", value: (r: any) => r.narration || "" },
+                        { header: "Receipt (Dr)", value: (r: any) => formatCurrency(r.receipt) },
+                        { header: "Payment (Cr)", value: (r: any) => formatCurrency(r.payment) },
+                        { header: "Balance", value: (r: any) => formatCurrency(r.balance) },
+                      ], cbQuery.data?.rows ?? [])
                     }
                   >
                     <Printer className="mr-1.5 size-4" /> Print
@@ -795,6 +806,7 @@ function CaAuditPortalPage() {
                   <tr>
                     <th className="p-2.5 text-left">Date</th>
                     <th className="p-2.5 text-left">Voucher</th>
+                    <th className="p-2.5 text-left">Account</th>
                     <th className="p-2.5 text-left">Particulars</th>
                     <th className="p-2.5 text-right">Receipt (Dr)</th>
                     <th className="p-2.5 text-right">Payment (Cr)</th>
@@ -806,6 +818,7 @@ function CaAuditPortalPage() {
                     <tr key={r.id} className="border-t">
                       <td className="p-2.5">{formatDate(r.date)}</td>
                       <td className="p-2.5 font-mono text-xs">{r.voucher_number}</td>
+                      <td className="p-2.5">{r.account.code} {r.account.name}</td>
                       <td className="p-2.5">{r.narration}</td>
                       <td className="p-2.5 text-right tabular-nums text-success">{r.receipt ? formatCurrency(r.receipt) : "—"}</td>
                       <td className="p-2.5 text-right tabular-nums text-destructive">{r.payment ? formatCurrency(r.payment) : "—"}</td>

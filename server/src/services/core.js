@@ -1,6 +1,12 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { newId, money, toJson } from '../lib/util.js';
 
+export function formatSeriesNumber(prefix, num, padding) {
+  const pad = Math.max(1, Number(padding || 6));
+  const n = Math.max(1, Math.trunc(Number(num || 1)));
+  return `${String(prefix ?? '')}${String(n).padStart(pad, '0')}`;
+}
+
 /** next_series_number(): locks the series row and returns the next formatted number, self-healing against pre-existing rows. */
 export async function nextSeriesNumber(tx, societyId, seriesKey) {
   let row = await tx.queryOne(
@@ -9,6 +15,7 @@ export async function nextSeriesNumber(tx, societyId, seriesKey) {
   );
   if (!row) {
     const DEFAULTS = {
+      correction: { label: 'Correction Reference', prefix: 'COR-', padding: 6 },
       expense: { label: 'Expense Voucher', prefix: 'EXP-', padding: 4 },
       journal: { label: 'Journal Voucher', prefix: 'JV/', padding: 6 },
       member: { label: 'Member Number', prefix: 'MEM-', padding: 6 },
@@ -51,6 +58,7 @@ export async function nextSeriesNumber(tx, societyId, seriesKey) {
 
   // Auto-heal against pre-existing rows in target tables
   const SERIES_TARGETS = {
+    correction: { table: 'correction_history', col: 'correction_number', hasSociety: true },
     journal: { table: 'journal_entries', col: 'voucher_number', hasSociety: true },
     expense: { table: 'expenses', col: 'voucher_number', hasSociety: true },
     savings_txn: { table: 'savings_transactions', col: 'txn_number', hasSociety: true },
@@ -69,9 +77,33 @@ export async function nextSeriesNumber(tx, societyId, seriesKey) {
   };
 
   const target = SERIES_TARGETS[seriesKey];
-  if (target) {
+  if (seriesKey === 'receipt') {
+    const receiptTables = [
+      'savings_transactions',
+      'deposit_transactions',
+      'loan_repayments',
+      'share_transactions',
+      'membership_fees',
+    ];
     while (true) {
-      const candidate = `${row.prefix}${String(nextNum).padStart(row.padding, '0')}`;
+      const candidate = formatSeriesNumber(row.prefix, nextNum, row.padding);
+      let taken = false;
+      for (const tbl of receiptTables) {
+        const exists = await tx.queryOne(
+          `SELECT 1 FROM ${tbl} WHERE society_id = ? AND receipt_number = ? LIMIT 1`,
+          [societyId, candidate],
+        );
+        if (exists) {
+          taken = true;
+          break;
+        }
+      }
+      if (!taken) break;
+      nextNum++;
+    }
+  } else if (target) {
+    while (true) {
+      const candidate = formatSeriesNumber(row.prefix, nextNum, row.padding);
       const sql = target.hasSociety
         ? `SELECT 1 FROM ${target.table} WHERE society_id = ? AND ${target.col} = ? LIMIT 1`
         : `SELECT 1 FROM ${target.table} WHERE ${target.col} = ? LIMIT 1`;
@@ -83,7 +115,7 @@ export async function nextSeriesNumber(tx, societyId, seriesKey) {
   }
 
   await tx.execute('UPDATE numbering_series SET next_number = ? WHERE id = ?', [nextNum + 1, row.id]);
-  return `${row.prefix}${String(nextNum).padStart(row.padding, '0')}`;
+  return formatSeriesNumber(row.prefix, nextNum, row.padding);
 }
 
 /** The society the app operates on (single-society deployment). */
@@ -113,21 +145,25 @@ export async function writeAudit(tx, actor, entry) {
   );
 }
 
-/**
- * post_journal(): double-entry posting. Debits must equal credits.
- * `lines` = [{ code, debit, credit, member_id?, narration? }]
- */
-export async function postJournal(tx, actorId, { societyId, entryDate, narration, module, referenceId, lines }) {
+export async function assertPeriodUnlocked(tx, societyId, entryDate) {
+  const date = new Date(entryDate + 'T00:00:00Z');
+  if (!societyId || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== entryDate) {
+    throw badRequest('A society and valid posting date are required');
+  }
   const lockRow = await tx.queryOne(
     `SELECT lock_until_date, reason FROM financial_period_locks
       WHERE society_id = ? AND is_active = 1 AND lock_until_date >= ?
-      ORDER BY lock_until_date DESC LIMIT 1`,
+      ORDER BY lock_until_date DESC LIMIT 1 LOCK IN SHARE MODE`,
     [societyId, entryDate],
-  ).catch(() => null);
+  );
   if (lockRow) {
     throw badRequest(`Financial period locked through ${lockRow.lock_until_date}${lockRow.reason ? ` (${lockRow.reason})` : ''}`);
   }
+}
 
+/** Double-entry posting. Debits must equal credits. */
+export async function postJournal(tx, actorId, { societyId, entryDate, narration, module, referenceId, lines }) {
+  await assertPeriodUnlocked(tx, societyId, entryDate);
   let debit = 0;
   let credit = 0;
   for (const line of lines) {
@@ -162,10 +198,28 @@ export async function postJournal(tx, actorId, { societyId, entryDate, narration
 }
 
 /** reverse_journal(): balanced contra entry against an existing voucher. */
-export async function reverseJournal(tx, actorId, entryId, entryDate, narration) {
-  const src = await tx.queryOne('SELECT * FROM journal_entries WHERE id = ?', [entryId]);
-  if (!src) return null;
+export async function reverseJournal(tx, actor, entryId, entryDate, narration) {
+  if (!actor?.society_id) throw badRequest('A society is required to reverse a journal');
+  const src = await tx.queryOne(
+    'SELECT * FROM journal_entries WHERE id = ? AND society_id = ? FOR UPDATE',
+    [entryId, actor.society_id],
+  );
+  if (!src) throw notFound('Original journal not found');
+  await assertPeriodUnlocked(tx, src.society_id, entryDate);
+  const prior = await tx.queryOne('SELECT id FROM journal_entries WHERE reversal_of = ? LIMIT 1 FOR UPDATE', [entryId]);
+  if (src.is_reversal || prior) throw badRequest('This journal cannot be reversed again');
 
+  const lines = await tx.query(
+    `SELECT jl.*, ah.society_id FROM journal_lines jl
+       LEFT JOIN account_heads ah ON ah.id = jl.account_id WHERE jl.entry_id = ? FOR UPDATE`,
+    [src.id],
+  );
+  const debit = money(lines.reduce((sum, line) => sum + Number(line.debit), 0));
+  const credit = money(lines.reduce((sum, line) => sum + Number(line.credit), 0));
+  if (lines.length < 2 || debit !== credit || debit !== money(src.amount) ||
+      lines.some(line => line.society_id !== actor.society_id)) {
+    throw badRequest('Original journal lines do not reconcile. Review before reversal.');
+  }
   const voucher = await nextSeriesNumber(tx, src.society_id, 'journal');
   const newEntryId = newId();
   await tx.execute(
@@ -180,12 +234,11 @@ export async function reverseJournal(tx, actorId, entryId, entryDate, narration)
       src.module,
       src.reference_id,
       src.amount,
-      actorId ?? null,
+      actor.id ?? null,
       src.id,
     ],
   );
 
-  const lines = await tx.query('SELECT * FROM journal_lines WHERE entry_id = ?', [src.id]);
   for (const line of lines) {
     await tx.execute(
       `INSERT INTO journal_lines (id, entry_id, account_id, member_id, debit, credit, narration)

@@ -1,9 +1,10 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
 import { badRequest, forbidden, notFound, parse, wrap } from '../lib/http.js';
-import { clientIp, dateOnly, parseJson } from '../lib/util.js';
-import { writeAudit } from '../services/core.js';
+import { clientIp, dateOnly, newId, parseJson } from '../lib/util.js';
+import { assertPeriodUnlocked, nextSeriesNumber, writeAudit } from '../services/core.js';
 
 const router = Router();
 
@@ -19,6 +20,8 @@ router.use((req, _res, next) => {
   next();
 });
 
+router.use(resolveSociety, requireSocietyBooks);
+
 const RECORD_TYPES = {
   member_joined: {
     label: 'Member Registration',
@@ -30,7 +33,7 @@ const RECORD_TYPES = {
       SELECT m.id, m.joined_date AS current_date_val, m.member_number AS ref_no,
              m.full_name AS member_name, m.member_number AS account_number
         FROM members m
-       WHERE m.id = ? AND m.deleted_at IS NULL
+       WHERE m.id = ? AND m.society_id = ? AND m.deleted_at IS NULL
        FOR UPDATE`,
   },
   savings_txn: {
@@ -40,13 +43,13 @@ const RECORD_TYPES = {
     dateCol: 'txn_date',
     checkClosedBatch: true,
     fetchSql: `
-      SELECT st.id, st.txn_date AS current_date_val,
+      SELECT st.id, st.journal_entry_id, st.txn_date AS current_date_val,
              COALESCE(st.receipt_number, st.txn_number) AS ref_no,
              m.full_name AS member_name, sa.account_number
         FROM savings_transactions st
         JOIN members m ON m.id = st.member_id
         JOIN savings_accounts sa ON sa.id = st.savings_account_id
-       WHERE st.id = ?
+       WHERE st.id = ? AND st.society_id = ?
        FOR UPDATE`,
   },
   deposit_account_opened: {
@@ -60,7 +63,7 @@ const RECORD_TYPES = {
              m.full_name AS member_name, da.account_number
         FROM deposit_accounts da
         JOIN members m ON m.id = da.member_id
-       WHERE da.id = ?
+       WHERE da.id = ? AND da.society_id = ?
        FOR UPDATE`,
   },
   deposit_txn: {
@@ -70,13 +73,13 @@ const RECORD_TYPES = {
     dateCol: 'txn_date',
     checkClosedBatch: true,
     fetchSql: `
-      SELECT dt.id, dt.txn_date AS current_date_val,
+      SELECT dt.id, dt.journal_entry_id, dt.txn_date AS current_date_val,
              COALESCE(dt.receipt_number, dt.txn_number) AS ref_no,
              m.full_name AS member_name, da.account_number
         FROM deposit_transactions dt
         JOIN members m ON m.id = dt.member_id
         JOIN deposit_accounts da ON da.id = dt.deposit_account_id
-       WHERE dt.id = ?
+       WHERE dt.id = ? AND dt.society_id = ?
        FOR UPDATE`,
   },
   share_txn: {
@@ -86,12 +89,12 @@ const RECORD_TYPES = {
     dateCol: 'txn_date',
     checkClosedBatch: false,
     fetchSql: `
-      SELECT st.id, st.txn_date AS current_date_val, st.txn_number AS ref_no,
+      SELECT st.id, st.journal_entry_id, st.txn_date AS current_date_val, st.txn_number AS ref_no,
              m.full_name AS member_name, sa.account_number
         FROM share_transactions st
         JOIN members m ON m.id = st.member_id
         JOIN share_accounts sa ON sa.id = st.share_account_id
-       WHERE st.id = ?
+       WHERE st.id = ? AND st.society_id = ?
        FOR UPDATE`,
   },
   share_certificate: {
@@ -106,7 +109,7 @@ const RECORD_TYPES = {
         FROM share_certificates sc
         JOIN members m ON m.id = sc.member_id
         JOIN share_accounts sa ON sa.id = sc.share_account_id
-       WHERE sc.id = ?
+       WHERE sc.id = ? AND sc.society_id = ?
        FOR UPDATE`,
   },
   loan_application: {
@@ -120,7 +123,7 @@ const RECORD_TYPES = {
              m.full_name AS member_name, la.application_number AS account_number
         FROM loan_applications la
         JOIN members m ON m.id = la.member_id
-       WHERE la.id = ?
+       WHERE la.id = ? AND la.society_id = ?
        FOR UPDATE`,
   },
   loan_disbursement: {
@@ -130,12 +133,12 @@ const RECORD_TYPES = {
     dateCol: 'txn_date',
     checkClosedBatch: false,
     fetchSql: `
-      SELECT ld.id, ld.txn_date AS current_date_val, ld.disbursement_number AS ref_no,
+      SELECT ld.id, ld.journal_entry_id, ld.txn_date AS current_date_val, ld.disbursement_number AS ref_no,
              m.full_name AS member_name, la.application_number AS account_number
         FROM loan_disbursements ld
         JOIN loan_applications la ON la.id = ld.application_id
         JOIN members m ON m.id = ld.member_id
-       WHERE ld.id = ?
+       WHERE ld.id = ? AND ld.society_id = ?
        FOR UPDATE`,
   },
   loan_repayment: {
@@ -145,13 +148,13 @@ const RECORD_TYPES = {
     dateCol: 'txn_date',
     checkClosedBatch: true,
     fetchSql: `
-      SELECT lr.id, lr.txn_date AS current_date_val,
+      SELECT lr.id, lr.journal_entry_id, lr.txn_date AS current_date_val,
              COALESCE(lr.receipt_number, lr.txn_number) AS ref_no,
              m.full_name AS member_name, la.application_number AS account_number
         FROM loan_repayments lr
         JOIN loan_applications la ON la.id = lr.application_id
         JOIN members m ON m.id = lr.member_id
-       WHERE lr.id = ?
+       WHERE lr.id = ? AND lr.society_id = ?
        FOR UPDATE`,
   },
   membership_fee: {
@@ -161,11 +164,11 @@ const RECORD_TYPES = {
     dateCol: 'collection_date',
     checkClosedBatch: false,
     fetchSql: `
-      SELECT mf.id, mf.collection_date AS current_date_val, mf.receipt_number AS ref_no,
+      SELECT mf.id, mf.journal_entry_id, mf.collection_date AS current_date_val, mf.receipt_number AS ref_no,
              m.full_name AS member_name, m.member_number AS account_number
         FROM membership_fees mf
         JOIN members m ON m.id = mf.member_id
-       WHERE mf.id = ?
+       WHERE mf.id = ? AND mf.society_id = ?
        FOR UPDATE`,
   },
   expense: {
@@ -175,10 +178,10 @@ const RECORD_TYPES = {
     dateCol: 'expense_date',
     checkClosedBatch: false,
     fetchSql: `
-      SELECT e.id, e.expense_date AS current_date_val, e.voucher_number AS ref_no,
-             COALESCE(e.payee_name, e.title) AS member_name, e.voucher_number AS account_number
+      SELECT e.id, e.journal_entry_id, e.expense_date AS current_date_val, e.voucher_number AS ref_no,
+             e.paid_to AS member_name, e.voucher_number AS account_number
         FROM expenses e
-       WHERE e.id = ?
+       WHERE e.id = ? AND e.society_id = ?
        FOR UPDATE`,
   },
 };
@@ -218,7 +221,7 @@ router.post(
     const result = await transaction(async (tx) => {
       let row;
       try {
-        row = await tx.queryOne(cfg.fetchSql, [data.recordId]);
+        row = await tx.queryOne(cfg.fetchSql, [data.recordId, req.user.society_id]);
       } catch (err) {
         if (err?.code === 'ER_NO_SUCH_TABLE') {
           throw badRequest(`Module table ${cfg.table} is not initialized in this database.`);
@@ -233,14 +236,29 @@ router.post(
         throw badRequest('New date must be different from the existing date');
       }
 
+      const societyId = req.user.society_id;
+      if (data.recordType !== 'member_joined') {
+        if (oldDate) await assertPeriodUnlocked(tx, societyId, oldDate);
+        await assertPeriodUnlocked(tx, societyId, data.newDate);
+      }
+      if (row.journal_entry_id) {
+        const entry = await tx.queryOne(
+          'SELECT entry_date FROM journal_entries WHERE society_id=? AND id=? FOR UPDATE',
+          [societyId, row.journal_entry_id],
+        );
+        if (!entry || dateOnly(entry.entry_date) !== data.newDate) {
+          throw badRequest('The new date must match the linked journal posting date.');
+        }
+      }
+
       // Enforce closed collection batch / reconciliation restrictions
       if (cfg.checkClosedBatch) {
         const closedBatch = await tx.queryOne(
           `SELECT batch_number, collection_date
              FROM collection_batches
-            WHERE collection_date IN (?, ?) AND status = 'closed'
+            WHERE society_id = ? AND collection_date IN (?, ?) AND status = 'closed'
             LIMIT 1`,
-          [oldDate || data.newDate, data.newDate],
+          [societyId, oldDate || data.newDate, data.newDate],
         );
         if (closedBatch) {
           throw badRequest(
@@ -256,7 +274,10 @@ router.post(
       ]);
 
       // Mandatory immutable audit history in audit_logs
+      const correctionNumber = await nextSeriesNumber(tx, societyId, 'correction');
       const meta = {
+        society_id: societyId,
+        correction_number: correctionNumber,
         record_type: data.recordType,
         record_label: cfg.label,
         record_id: data.recordId,
@@ -266,6 +287,16 @@ router.post(
         date_column: cfg.dateCol,
       };
 
+      await tx.execute(
+        `INSERT INTO correction_history
+          (id, society_id, correction_number, module, action_type, record_id, record_ref, original_values,
+           corrected_values, reason, super_admin_id, super_admin_name, ip_address, status)
+         VALUES (?, ?, ?, ?, 'date_edit', ?, ?, ?, ?, ?, ?, ?, ?, 'applied')`,
+        [newId(), societyId, correctionNumber, cfg.module, data.recordId, meta.reference,
+          JSON.stringify({ record_type: data.recordType, [cfg.dateCol]: oldDate }),
+          JSON.stringify({ record_type: data.recordType, [cfg.dateCol]: data.newDate }),
+          data.reason, req.user.id, req.user.full_name, clientIp(req)],
+      );
       await writeAudit(tx, req.user, {
         action: 'date_edit',
         module: cfg.module,
@@ -306,7 +337,9 @@ router.post(
     );
 
     const where = [`a.action = 'date_edit'`];
-    const params = [];
+    where.push(`COALESCE(JSON_UNQUOTE(JSON_EXTRACT(a.new_value, '$.society_id')),
+      (SELECT u.society_id FROM users u WHERE u.id=a.user_id)) = ?`);
+    const params = [req.user.society_id];
 
     if (data.from) {
       where.push('a.created_at >= ?');
@@ -349,8 +382,8 @@ router.post(
       `SELECT DISTINCT u.id, u.full_name, u.email
          FROM users u
          JOIN user_roles ur ON ur.user_id = u.id
-        WHERE ur.role_code = 'super_admin'
-        ORDER BY u.full_name`,
+        WHERE ur.role_code = 'super_admin' AND u.society_id = ?
+        ORDER BY u.full_name`, [req.user.society_id],
     );
 
     const items = (rows ?? []).map((r) => {

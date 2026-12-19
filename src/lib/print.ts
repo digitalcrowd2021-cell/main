@@ -430,7 +430,7 @@ ${header(society, "Loan Statement & Repayment Schedule", `Application ${applicat
 <div class="grid">
   <div class="field"><b>Borrower</b><span>${esc(member.full_name)} (${esc(member.member_number)})</span></div>
   <div class="field"><b>Product</b><span>${esc(product ? `${product.code} — ${product.name}` : "—")}</span></div>
-  <div class="field"><b>Interest</b><span>${esc(application.interest_rate)}% (${esc(application.interest_period ?? "annual")} · ${esc(application.interest_method)} · ${esc((application.day_count_convention ?? "actual_365").replace("_", "/").toUpperCase())})</span></div>
+  ${showInterest ? `<div class="field"><b>Interest</b><span>${esc(application.interest_rate)}% (${esc(application.interest_period ?? "annual")} · ${esc(application.interest_method)} · ${esc((application.day_count_convention ?? "actual_365").replace("_", "/").toUpperCase())})</span></div>` : `<div class="field"><b>Total Repayment</b><span>${esc(formatCurrency(totals.t))}</span></div>`}
   <div class="field"><b>Tenure & Frequency</b><span>${esc(formatLoanTenure(application.tenure_months, application.tenure_days))} · ${esc((application.repayment_frequency ?? "monthly").toUpperCase())}</span></div>
   <div class="field"><b>Maturity Date</b><span>${esc(formatDate(application.maturity_date || computeLoanMaturityDate(application.disbursed_date || application.applied_date, application.tenure_months, application.tenure_days)))}</span></div>
   <div class="field"><b>Total Paid / Outstanding</b><span>${esc(formatCurrency(totals.paid))} / ${esc(formatCurrency(totalOutstanding))}</span></div>
@@ -466,7 +466,7 @@ ${
 }
 <h3>Instalment schedule</h3>
 <table>
-  <thead><tr><th>EMI No.</th><th>EMI Date</th><th class="num">Opening Balance</th><th class="num">Principal</th><th class="num">Interest</th><th class="num">EMI Amount</th><th class="num">Paid Amount</th><th class="num">Closing Balance</th><th>Status</th></tr></thead>
+  <thead><tr><th>EMI No.</th><th>EMI Date</th><th class="num">Opening Balance</th><th class="num">Principal</th>${showInterest ? '<th class="num">Interest</th>' : ""}<th class="num">EMI Amount</th><th class="num">Paid Amount</th><th class="num">Closing Balance</th><th>Status</th></tr></thead>
   <tbody>${schedule
     .map(
       (r) => {
@@ -484,7 +484,7 @@ ${
         return `<tr><td>${r.installment_no}</td><td>${esc(formatDate(r.due_date))}</td>
       <td class="num">${esc(formatCurrency(opening))}</td>
       <td class="num">${esc(formatCurrency(r.principal))}</td>
-      <td class="num">${esc(formatCurrency(r.interest))}</td>
+      ${showInterest ? `<td class="num">${esc(formatCurrency(r.interest))}</td>` : ""}
       <td class="num">${esc(formatCurrency(r.total_due))}</td>
       <td class="num">${esc(formatCurrency(r.paid_amount ?? 0))}</td>
       <td class="num">${esc(formatCurrency(r.outstanding))}</td>
@@ -492,7 +492,7 @@ ${
       },
     )
     .join("")}</tbody>
-  <tfoot><tr><td colspan="3">Totals</td><td class="num">${esc(formatCurrency(totals.p))}</td><td class="num">${esc(formatCurrency(totals.i))}</td><td class="num">${esc(formatCurrency(totals.t))}</td><td class="num">${esc(formatCurrency(totals.paid))}</td><td class="num">${esc(formatCurrency(totalOutstanding))}</td><td></td></tr></tfoot>
+  <tfoot><tr><td colspan="3">Totals</td><td class="num">${esc(formatCurrency(totals.p))}</td>${showInterest ? `<td class="num">${esc(formatCurrency(totals.i))}</td>` : ""}<td class="num">${esc(formatCurrency(totals.t))}</td><td class="num">${esc(formatCurrency(totals.paid))}</td><td class="num">${esc(formatCurrency(totalOutstanding))}</td><td></td></tr></tfoot>
 </table>
 <div class="signs"><div>Borrower</div><div>Guarantor</div><div>Secretary</div></div>
 ${footerBlock()}`;
@@ -573,17 +573,29 @@ export async function downloadLoanSchedulePdf(
     application.maturity_date ||
     computeLoanMaturityDate(disbDate, application.tenure_months, application.tenure_days);
 
-  const cols: Array<{ header: string; width: number; right?: boolean }> = [
-    { header: "EMI No.", width: 11 },
-    { header: "EMI Date", width: 22 },
-    { header: "Opening", width: 24, right: true },
-    { header: "Principal", width: 22, right: true },
-    { header: "Interest", width: 20, right: true },
-    { header: "EMI Amt", width: 22, right: true },
-    { header: "Paid", width: 20, right: true },
-    { header: "Closing", width: 25, right: true },
-    { header: "Status", width: usableW - (11 + 22 + 24 + 22 + 20 + 22 + 20 + 25) },
-  ];
+  const showInterest = options.showInterest ?? true;
+  const cols: Array<{ header: string; width: number; right?: boolean }> = showInterest
+    ? [
+        { header: "EMI No.", width: 11 },
+        { header: "EMI Date", width: 22 },
+        { header: "Opening", width: 24, right: true },
+        { header: "Principal", width: 22, right: true },
+        { header: "Interest", width: 20, right: true },
+        { header: "EMI Amt", width: 22, right: true },
+        { header: "Paid", width: 20, right: true },
+        { header: "Closing", width: 25, right: true },
+        { header: "Status", width: usableW - (11 + 22 + 24 + 22 + 20 + 22 + 20 + 25) },
+      ]
+    : [
+        { header: "EMI No.", width: 12 },
+        { header: "EMI Date", width: 24 },
+        { header: "Opening", width: 27, right: true },
+        { header: "Principal", width: 25, right: true },
+        { header: "EMI Amt", width: 25, right: true },
+        { header: "Paid", width: 23, right: true },
+        { header: "Closing", width: 28, right: true },
+        { header: "Status", width: usableW - (12 + 24 + 27 + 25 + 25 + 23 + 28) },
+      ];
 
   const drawPageChrome = (isFirst: boolean) => {
     pdf.setFillColor(44, 58, 99);
@@ -641,7 +653,12 @@ export async function downloadLoanSchedulePdf(
       const summary: Array<[string, string, string, string]> = [
         ["Borrower", `${member.full_name} (${member.member_number})`, "Loan Product", product ? `${product.code} — ${product.name}` : "—"],
         ["Sanctioned", formatCurrency(application.approved_amount ?? application.requested_amount), "Disbursed", formatCurrency(disbursedAmt)],
-        ["Interest", `${application.interest_rate}% (${application.interest_method})`, "Tenure", `${formatLoanTenure(application.tenure_months, application.tenure_days)} (${(application.repayment_frequency ?? "monthly").toUpperCase()})`],
+        [
+          showInterest ? "Interest" : "Total Repay",
+          showInterest ? `${application.interest_rate}% (${application.interest_method})` : formatCurrency(totals.t),
+          "Tenure",
+          `${formatLoanTenure(application.tenure_months, application.tenure_days)} (${(application.repayment_frequency ?? "monthly").toUpperCase()})`,
+        ],
         ["Disbursed Date", formatDate(disbDate), "First EMI Date", firstDue ? formatDate(firstDue) : "—"],
         ["Maturity Date", formatDate(matDate), "Paid / Outst.", `${formatCurrency(totals.paid)} / ${formatCurrency(totalOutstanding)}`],
       ];
@@ -696,17 +713,28 @@ export async function downloadLoanSchedulePdf(
     pdf.rect(margin, y, usableW, rowH, "S");
 
     const opening = r.opening_principal != null ? Number(r.opening_principal) : Number(r.outstanding) + Number(r.principal);
-    const vals: string[] = [
-      String(r.installment_no),
-      formatDate(r.due_date),
-      formatCurrency(opening),
-      formatCurrency(r.principal),
-      formatCurrency(r.interest),
-      formatCurrency(r.total_due),
-      formatCurrency(r.paid_amount ?? 0),
-      formatCurrency(r.outstanding),
-      deriveRowStatus(r),
-    ];
+    const vals: string[] = showInterest
+      ? [
+          String(r.installment_no),
+          formatDate(r.due_date),
+          formatCurrency(opening),
+          formatCurrency(r.principal),
+          formatCurrency(r.interest),
+          formatCurrency(r.total_due),
+          formatCurrency(r.paid_amount ?? 0),
+          formatCurrency(r.outstanding),
+          deriveRowStatus(r),
+        ]
+      : [
+          String(r.installment_no),
+          formatDate(r.due_date),
+          formatCurrency(opening),
+          formatCurrency(r.principal),
+          formatCurrency(r.total_due),
+          formatCurrency(r.paid_amount ?? 0),
+          formatCurrency(r.outstanding),
+          deriveRowStatus(r),
+        ];
 
     pdf.setFont(fontFamily, "normal");
     pdf.setFontSize(7);
@@ -734,17 +762,28 @@ export async function downloadLoanSchedulePdf(
   pdf.setFont(fontFamily, "bold");
   pdf.setFontSize(7);
   pdf.setTextColor(28, 35, 51);
-  const totVals: string[] = [
-    "Totals",
-    "",
-    "",
-    formatCurrency(totals.p),
-    formatCurrency(totals.i),
-    formatCurrency(totals.t),
-    formatCurrency(totals.paid),
-    formatCurrency(totalOutstanding),
-    "",
-  ];
+  const totVals: string[] = showInterest
+    ? [
+        "Totals",
+        "",
+        "",
+        formatCurrency(totals.p),
+        formatCurrency(totals.i),
+        formatCurrency(totals.t),
+        formatCurrency(totals.paid),
+        formatCurrency(totalOutstanding),
+        "",
+      ]
+    : [
+        "Totals",
+        "",
+        "",
+        formatCurrency(totals.p),
+        formatCurrency(totals.t),
+        formatCurrency(totals.paid),
+        formatCurrency(totalOutstanding),
+        "",
+      ];
   let cx = margin;
   cols.forEach((c, ci) => {
     if (c.right && totVals[ci]) pdf.text(totVals[ci], cx + c.width - 1.2, y + 4.4, { align: "right" });

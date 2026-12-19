@@ -1,3 +1,5 @@
+import { correctionLinks } from './correction-links.js';
+import { compatibleTables, restoreStagedRows, checkStagedLedger } from './restore-checks.js';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -11,7 +13,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Guarantees path is always inside server/backups regardless of CWD
-export const BACKUP_DIR = path.resolve(__dirname, '../../backups');
+export const BACKUP_DIR = process.env.NODE_ENV === 'test' && process.env.UNITY_TEST_BACKUP_DIR
+  ? path.resolve(process.env.UNITY_TEST_BACKUP_DIR)
+  : path.resolve(__dirname, '../../backups');
 
 export function ensureBackupDir() {
   if (!fs.existsSync(BACKUP_DIR)) {
@@ -158,19 +162,28 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
   const filename = `${prefix}-${timestamp}.sql`;
   const filePath = path.join(BACKUP_DIR, filename);
 
+  if (fs.existsSync(filePath)) {
+    isBackupRunning = false;
+    throw new Error('Backup filename already in use. Retry in a moment.');
+  }
+  let snapshot;
   const writer = fs.createWriteStream(filePath, { encoding: 'utf8' });
 
   try {
+    snapshot = await mysql.createConnection({ ...config.db, dateStrings: true, decimalNumbers: false });
+    await snapshot.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await snapshot.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+    const read = async sql => (await snapshot.query(sql))[0];
     writer.write(`-- ========================================================\n`);
     writer.write(`-- Cooperative Harmony Database Backup\n`);
     writer.write(`-- Timestamp: ${now.toISOString()}\n`);
-    writer.write(`-- Created By: ${creator?.full_name || 'Auto Backup System'} (${creator?.email || 'N/A'})\n`);
+    writer.write(`-- Created By: ${creator ? 'Staff' : 'Auto Backup System'}\n`);
     writer.write(`-- Creator ID: ${creator?.id || 'system'}\n`);
     writer.write(`-- ========================================================\n\n`);
     writer.write(`SET NAMES utf8mb4;\n`);
     writer.write(`SET FOREIGN_KEY_CHECKS = 0;\n\n`);
 
-    const tables = await query(`SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'`);
+    const tables = await read(`SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'`);
     const dbName = config.db.database;
     const tableKey = `Tables_in_${dbName}`;
 
@@ -183,7 +196,7 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
       writer.write(`-- --------------------------------------------------------\n`);
       writer.write(`DROP TABLE IF EXISTS \`${tableName}\`;\n`);
 
-      const createRows = await query(`SHOW CREATE TABLE \`${tableName}\``);
+      const createRows = await read(`SHOW CREATE TABLE \`${tableName}\``);
       const createSql = createRows[0]?.['Create Table'];
       if (createSql) {
         writer.write(`${createSql};\n\n`);
@@ -194,7 +207,7 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
       let offset = 0;
 
       while (true) {
-        const rows = await query(`SELECT * FROM \`${tableName}\` LIMIT ${batchSize} OFFSET ${offset}`);
+        const rows = await read(`SELECT * FROM \`${tableName}\` LIMIT ${batchSize} OFFSET ${offset}`);
         if (!rows || rows.length === 0) break;
 
         const columns = Object.keys(rows[0]);
@@ -236,6 +249,7 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
       writer.on('error', reject);
     });
 
+    await snapshot.rollback();
     const stats = fs.statSync(filePath);
     const sha256 = computeFileSha256(filePath);
     fs.writeFileSync(path.join(BACKUP_DIR, `${filename}.sha256`), `${sha256}  ${filename}\n`, 'utf8');
@@ -274,6 +288,7 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
     throw err;
   } finally {
     isBackupRunning = false;
+    await snapshot?.end();
   }
 }
 
@@ -342,44 +357,18 @@ export function deleteDatabaseBackup(filename) {
 }
 
 /**
- * Restores database from a SQL string or file using multipleStatements connection
- * Automatically creates a pre-restore safety backup first
+ * Stage a verified server backup before replacing rows in a single transaction.
+ * Uploaded copies must match the server file exactly.
  */
 export async function restoreDatabaseBackup({ filename, sqlContent, user, ip }) {
-  // 1. Create a safety backup right before restore
-  const safety = await createDatabaseBackup(user, true);
-
-  // 2. Read SQL statements
-  let sqlToRun = sqlContent;
-  if (!sqlToRun && filename) {
-    const filePath = getBackupPath(filename);
-    if (!fs.existsSync(filePath)) {
-      throw new Error('Backup file to restore not found');
-    }
-    sqlToRun = fs.readFileSync(filePath, 'utf8');
-  }
-
-  if (!sqlToRun || typeof sqlToRun !== 'string' || sqlToRun.trim().length === 0) {
-    throw new Error('No SQL content provided for restoration');
-  }
-
-  // 3. Connect with multipleStatements: true
-  const conn = await mysql.createConnection({
-    ...config.db,
-    multipleStatements: true,
+  if (!isValidBackupFilename(filename)) throw new Error('A server backup filename is required.');
+  let safety;
+  const result = await stageBackup(filename, user, sqlContent, async (conn, stagingDb) => {
+    safety = await createDatabaseBackup(user, true);
+    await restoreStagedRows(conn, stagingDb, config.db.database);
   });
-
-  try {
-    await conn.query(sqlToRun);
-  } finally {
-    await conn.end();
-  }
-
-  return {
-    success: true,
-    safetyBackup: safety.filename,
-    restoredFrom: filename || 'Uploaded SQL File',
-  };
+  if (!result.ok) throw new Error('Restore blocked by staging reconciliation. Review the backup verification report.');
+  return { success: true, safetyBackup: safety.filename, restoredFrom: filename };
 }
 
 /**
@@ -550,8 +539,8 @@ export async function verifyBackupIntegrity(filename, actor = null) {
     } catch {}
   }
   const tail = fs.readFileSync(filePath, 'utf8').slice(-200);
-  const hasEndMarker = tail.includes('-- End of Backup') || stats.size > 0;
-  const matched = expectedSha256 ? expectedSha256 === sha256 : true;
+  const hasEndMarker = tail.trimEnd().endsWith('-- End of Backup');
+  const matched = Boolean(expectedSha256 && expectedSha256 === sha256);
   const ok = stats.size > 0 && hasEndMarker && matched;
 
   const result = {
@@ -625,6 +614,10 @@ export async function getPitrStatus() {
 }
 
 export async function testIsolatedStagingRestore(filename, actor = null) {
+  return stageBackup(filename, actor);
+}
+
+async function stageBackup(filename, actor, uploaded, apply) {
   const startedAt = Date.now();
   const integrity = await verifyBackupIntegrity(filename, actor);
   if (!integrity.ok) {
@@ -633,7 +626,12 @@ export async function testIsolatedStagingRestore(filename, actor = null) {
 
   const filePath = getBackupPath(filename);
   const sqlToRun = fs.readFileSync(filePath, 'utf8');
-  const stagingDb = 'cooperative_society_dr_test';
+  if (crypto.createHash('sha256').update(sqlToRun).digest('hex') !== integrity.sha256 ||
+      (uploaded !== undefined && uploaded !== sqlToRun)) {
+    throw new Error('Backup differs from verified server copy.');
+  }
+  const stagingDb = 'unity_dr_' + crypto.randomBytes(12).toString('hex');
+  let created = false;
 
   const adminConn = await mysql.createConnection({
     host: config.db.host,
@@ -644,10 +642,11 @@ export async function testIsolatedStagingRestore(filename, actor = null) {
   });
 
   try {
-    await adminConn.query(`DROP DATABASE IF EXISTS \`${stagingDb}\``);
     await adminConn.query(`CREATE DATABASE \`${stagingDb}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    created = true;
     await adminConn.query(`USE \`${stagingDb}\``);
     await adminConn.query(sqlToRun);
+    await compatibleTables(adminConn, stagingDb, config.db.database);
 
     const coreTables = [
       'members',
@@ -672,6 +671,9 @@ export async function testIsolatedStagingRestore(filename, actor = null) {
     const totalDebit = Number(ledgerRows?.[0]?.total_debit || 0);
     const totalCredit = Number(ledgerRows?.[0]?.total_credit || 0);
     const balanced = Math.abs(totalDebit - totalCredit) < 0.01;
+    const corrections = await correctionLinks(adminConn);
+    const problems = await checkStagedLedger(adminConn, config.db.database);
+    const passed = balanced && !corrections.some(r => Number(r.review_count)) && !problems.length;
 
     const [savingsRows] = await adminConn.query(
       `SELECT ROUND(COALESCE(SUM(balance), 0), 2) AS total_savings_balance FROM savings_accounts`
@@ -686,7 +688,7 @@ export async function testIsolatedStagingRestore(filename, actor = null) {
 
     const durationMs = Date.now() - startedAt;
     const result = {
-      ok: balanced,
+      ok: passed,
       filename,
       sha256: integrity.sha256,
       stagingDb,
@@ -695,7 +697,7 @@ export async function testIsolatedStagingRestore(filename, actor = null) {
       reconciliation: {
         totalDebit,
         totalCredit,
-        balanced,
+        balanced, corrections, problems,
         totalSavingsBalance,
         totalTransfers: Number(transferRows?.[0]?.total_transfers || 0),
         completedTransferVolume: Number(transferRows?.[0]?.completed_volume || 0),
@@ -709,7 +711,7 @@ export async function testIsolatedStagingRestore(filename, actor = null) {
       checksumSha256: integrity.sha256,
       sizeBytes: integrity.size,
       isVerified: true,
-      reconciliationPassed: balanced,
+      reconciliationPassed: passed,
       details: result,
       actor,
     });
@@ -717,14 +719,15 @@ export async function testIsolatedStagingRestore(filename, actor = null) {
     await logBackupAudit(actor, {
       action: 'verify',
       recordId: filename,
-      description: `Isolated staging restore & financial reconciliation ${balanced ? 'PASSED' : 'FAILED'} for ${filename} (${durationMs}ms)`,
+      description: `Isolated staging restore & financial reconciliation ${passed ? 'PASSED' : 'FAILED'} for ${filename} (${durationMs}ms)`,
       newValue: result,
     });
 
+    if (passed && apply) await apply(adminConn, stagingDb);
     return result;
   } finally {
     try {
-      await adminConn.query(`DROP DATABASE IF EXISTS \`${stagingDb}\``);
+      if (created) await adminConn.query(`DROP DATABASE IF EXISTS \`${stagingDb}\``);
     } catch {}
     await adminConn.end();
   }

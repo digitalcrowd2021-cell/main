@@ -158,6 +158,12 @@ async function main() {
     return;
   }
 
+  // Preserve correction evidence. Never delete its targets or reset its numbering.
+  if (existingSet.has('correction_history')) {
+    const [history] = await query('SELECT COUNT(*) AS n FROM correction_history');
+    if (Number(history.n)) throw new Error('Cleanup blocked: correction history requires its member and journal records.');
+  }
+
   console.log('\n1. Creating pre-clean SQL backup...');
   const backupFile = await createPreCleanBackup();
   console.log(`   Backup saved: ${backupFile}`);
@@ -165,6 +171,11 @@ async function main() {
   console.log('2. Cleaning transactional & member tables...');
   const conn = await pool.getConnection();
   try {
+    await conn.beginTransaction();
+    if (existingSet.has('correction_history')) {
+      const [history] = await conn.query('SELECT id FROM correction_history FOR UPDATE');
+      if (history.length) throw new Error('Cleanup blocked: correction history changed.');
+    }
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');
     for (const { tbl, cnt } of targets) {
       if (cnt === 0) continue;
@@ -176,8 +187,13 @@ async function main() {
       console.log('   Reset numbering_series.next_number = 1');
     }
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback();
+    throw error;
   } finally {
-    conn.release();
+    // Discard this connection even after a failed statement with FK checks off.
+    conn.destroy();
   }
 
   const [{ cnt: usersAfter }] = await query('SELECT COUNT(*) AS cnt FROM `users`');

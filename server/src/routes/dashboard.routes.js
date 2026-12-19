@@ -1,14 +1,17 @@
+import { resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { query, queryOne } from '../db.js';
 import { wrap } from '../lib/http.js';
-import { requirePermission } from '../lib/auth.js';
+import { hasPermission, requirePermission } from '../lib/auth.js';
 
 const router = Router();
 
 router.get(
   '/',
   requirePermission('dashboard', 'view'),
-  wrap(async (_req, res) => {
+  resolveSociety,
+  wrap(async (req, res) => {
+    const scope = [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null];
     const now = new Date();
     const monthStartStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
     const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
@@ -20,39 +23,33 @@ router.get(
                 COUNT(*) AS c,
                 SUM(CASE WHEN COALESCE(joined_date, DATE(created_at)) >= ? THEN 1 ELSE 0 END) AS new_this_month
            FROM members
-          WHERE deleted_at IS NULL
+          WHERE deleted_at IS NULL AND society_id=? AND (? IS NULL OR branch_id=?)
           GROUP BY status`,
-        [monthStartStr],
-      ).catch(async () => {
-        try {
-          return await query(`SELECT status, COUNT(*) AS c, 0 AS new_this_month FROM members GROUP BY status`);
-        } catch {
-          return [];
-        }
-      }),
+        [monthStartStr, ...scope],
+      ),
       query(
         `SELECT DATE_FORMAT(COALESCE(joined_date, DATE(created_at)), '%Y-%m') AS ym,
                 COUNT(*) AS c
            FROM members
-          WHERE deleted_at IS NULL
+          WHERE deleted_at IS NULL AND society_id=? AND (? IS NULL OR branch_id=?)
             AND COALESCE(joined_date, DATE(created_at)) >= ?
           GROUP BY ym`,
-        [windowStartStr],
+        [...scope, windowStartStr],
       ).catch(() => []),
       queryOne(
         `SELECT COUNT(*) AS c
            FROM members
-          WHERE deleted_at IS NULL
+          WHERE deleted_at IS NULL AND society_id=? AND (? IS NULL OR branch_id=?)
             AND COALESCE(joined_date, DATE(created_at)) < ?`,
-        [windowStartStr],
+        [...scope, windowStartStr],
       ).catch(() => ({ c: 0 })),
-      queryOne(`SELECT COUNT(*) AS c FROM member_kyc WHERE kyc_status = 'verified'`).catch(() => ({ c: 0 })),
-      query(
-        `SELECT id, user_id, action, module, record_id, description, created_at
-           FROM audit_logs
-          ORDER BY created_at DESC
-          LIMIT 8`,
-      ).catch(() => []),
+      queryOne(`SELECT COUNT(*) AS c FROM member_kyc k JOIN members m ON m.id=k.member_id
+                 WHERE k.kyc_status='verified' AND m.deleted_at IS NULL AND m.society_id=? AND (? IS NULL OR m.branch_id=?)`, scope),
+      !req.user.branch_id && hasPermission(req, 'audit', 'view') ? query(
+        `SELECT a.id, a.user_id, a.action, a.module, a.record_id, a.description, a.created_at
+           FROM audit_logs a JOIN users u ON u.id=a.user_id
+          WHERE u.society_id=? ORDER BY a.created_at DESC LIMIT 8`, [req.user.society_id],
+      ) : [],
       queryOne(
         `SELECT
            COUNT(*) AS totalLoans,
@@ -63,30 +60,14 @@ router.get(
            COALESCE(SUM(la.approved_amount), 0) AS approvedAmount,
            COALESCE(SUM(COALESCE(ld_agg.completed_total, 0)), 0) AS disbursedAmount,
            COALESCE(SUM(CASE WHEN la.approved_amount IS NOT NULL THEN GREATEST(0, la.approved_amount - COALESCE(ld_agg.completed_total, 0)) ELSE 0 END), 0) AS remainingDisbursementAmount
-         FROM loan_applications la
+         FROM loan_applications la JOIN members m ON m.id=la.member_id AND m.society_id=la.society_id
          LEFT JOIN (
            SELECT application_id, SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS completed_total
-             FROM loan_disbursements
+             FROM loan_disbursements WHERE society_id=?
             GROUP BY application_id
-         ) ld_agg ON ld_agg.application_id = la.id`,
-      ).catch(async () => {
-        try {
-          return await queryOne(
-            `SELECT
-               COUNT(*) AS totalLoans,
-               SUM(CASE WHEN status IN ('approved', 'partially_disbursed', 'disbursed', 'closed') THEN 1 ELSE 0 END) AS approvedLoans,
-               SUM(CASE WHEN status = 'partially_disbursed' THEN 1 ELSE 0 END) AS partiallyDisbursedLoans,
-               SUM(CASE WHEN status = 'disbursed' THEN 1 ELSE 0 END) AS disbursedLoans,
-               COALESCE(SUM(requested_amount), 0) AS requestedAmount,
-               COALESCE(SUM(approved_amount), 0) AS approvedAmount,
-               COALESCE(SUM(disbursed_amount), 0) AS disbursedAmount,
-               COALESCE(SUM(remaining_disbursement_amount), 0) AS remainingDisbursementAmount
-             FROM loan_applications`,
-          );
-        } catch {
-          return null;
-        }
-      }),
+         ) ld_agg ON ld_agg.application_id = la.id
+         WHERE la.society_id=? AND (? IS NULL OR m.branch_id=?)`, [req.user.society_id, ...scope],
+      ),
     ]);
 
     const byMonth = new Map();

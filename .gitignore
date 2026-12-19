@@ -49,9 +49,14 @@ savings-schema-*.sql
 
 # Android signing keys & certificates (never commit secrets)
 android/signing/
+android/signing*.zip
 server/secrets/
 *firebase-adminsdk*.json
 *.jks
 *.keystore
 *.pem
 *.der
+
+# Database snapshots may contain private member data and audit history.
+/mysql-export/cooperative_society*.sql
+/public/cash-book.csv

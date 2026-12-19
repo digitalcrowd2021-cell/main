@@ -1,21 +1,23 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
 import { parse, wrap, notFound } from '../lib/http.js';
 import { requireAnyPermission, requirePermission } from '../lib/auth.js';
 import { clientIp, money, newId, today } from '../lib/util.js';
-import { defaultSocietyId, writeAudit } from '../services/core.js';
+import { writeAudit } from '../services/core.js';
 import { openDepositAccount, postDepositTransaction, reverseDepositTransaction } from '../services/deposits.js';
 
 const router = Router();
+router.use(resolveSociety);
 
 /* ------------------------------------------------------------- products */
 
 router.post(
   '/products/list',
   requirePermission('deposits', 'view'),
-  wrap(async (_req, res) => {
-    const rows = await query('SELECT * FROM deposit_products ORDER BY product_type, code');
+  wrap(async (req, res) => {
+    const rows = await query('SELECT * FROM deposit_products WHERE society_id=? ORDER BY product_type, code', [req.user.society_id]);
     res.json(rows);
   }),
 );
@@ -40,7 +42,7 @@ router.post(
   wrap(async (req, res) => {
     const data = parse(z.object({ id: z.string().uuid().optional(), values: depositProductValues }), req.body);
     if (data.id) {
-      await queryOne('SELECT id FROM deposit_products WHERE id = ?', [data.id]).then((row) => {
+      await queryOne('SELECT id FROM deposit_products WHERE id = ? AND society_id=?', [data.id, req.user.society_id]).then((row) => {
         if (!row) throw notFound('Deposit product not found');
       });
       const v = data.values;
@@ -65,7 +67,7 @@ router.post(
       );
       return res.json({ ok: true });
     }
-    const societyId = await defaultSocietyId({ queryOne });
+    const societyId = req.user.society_id;
     const v = data.values;
     await query(
       `INSERT INTO deposit_products (id, society_id, product_type, code, name, interest_rate, min_amount, max_amount,
@@ -106,8 +108,9 @@ router.post(
       req.body ?? {},
     );
 
-    const where = [];
-    const params = [];
+    const where = ['da.society_id = ?', 'm.society_id = da.society_id', 'dp.society_id = da.society_id',
+      '(? IS NULL OR m.branch_id = ?)'];
+    const params = [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null];
     if (data.type !== 'all') {
       where.push('da.deposit_type = ?');
       params.push(data.type);
@@ -125,8 +128,7 @@ router.post(
          JOIN members m ON m.id = da.member_id
          JOIN deposit_products dp ON dp.id = da.product_id
          ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-        ORDER BY da.created_at DESC
-        LIMIT 500`,
+        ORDER BY da.created_at DESC, da.id DESC`,
       params,
     );
 
@@ -183,13 +185,18 @@ router.post(
          FROM deposit_accounts da
          JOIN members m ON m.id = da.member_id
          JOIN deposit_products dp ON dp.id = da.product_id
-        WHERE da.id = ?`,
-      [data.accountId],
+        WHERE da.id = ? AND da.society_id = ? AND m.society_id=da.society_id AND dp.society_id=da.society_id
+          AND (? IS NULL OR m.branch_id = ?)`,
+      [data.accountId, req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null],
     );
     if (!account) throw notFound('Deposit account not found');
 
-    const where = ['deposit_account_id = ?'];
-    const params = [data.accountId];
+    const where = ['deposit_account_id = ?', 'society_id = ?', 'member_id = ?', 'consolidated_into_txn_id IS NULL'];
+    const params = [data.accountId, account.society_id, account.member_id];
+    const prior = data.from && await queryOne(
+      `SELECT balance_after FROM deposit_transactions WHERE ${where.join(' AND ')} AND txn_date < ?
+       ORDER BY txn_date DESC, created_at DESC, id DESC LIMIT 1`, [...params, data.from],
+    );
     if (data.from) {
       where.push('txn_date >= ?');
       params.push(data.from);
@@ -199,17 +206,17 @@ router.post(
       params.push(data.to);
     }
     const rows = await query(
-      `SELECT * FROM deposit_transactions WHERE ${where.join(' AND ')} ORDER BY txn_date ASC, created_at ASC`,
+      `SELECT * FROM deposit_transactions WHERE ${where.join(' AND ')} ORDER BY txn_date ASC, created_at ASC, id ASC`,
       params,
     );
 
-    const creditTypes = ['opening', 'collection', 'installment', 'deposit', 'interest', 'reversal_credit'];
+    const creditTypes = ['opening', 'collection', 'installment', 'deposit', 'interest', 'reversal_credit', 'adjustment_credit', 'principal_correction_credit'];
     const credits = rows.filter((r) => creditTypes.includes(r.txn_type)).reduce((s, r) => s + Number(r.amount), 0);
     const debits = rows.filter((r) => !creditTypes.includes(r.txn_type)).reduce((s, r) => s + Number(r.amount), 0);
     const first = rows[0];
     const opening = first
       ? Number(first.balance_after) - (creditTypes.includes(first.txn_type) ? Number(first.amount) : -Number(first.amount))
-      : Number(account.balance);
+      : Number(prior?.balance_after ?? 0);
 
     res.json({
       account: {
@@ -233,7 +240,7 @@ router.post(
         },
       },
       transactions: rows,
-      summary: { opening, credits, debits, closing: Number(account.balance) },
+      summary: { opening, credits, debits, closing: Number(rows.at(-1)?.balance_after ?? opening) },
     });
   }),
 );
@@ -287,6 +294,7 @@ router.post(
 
 router.post(
   '/transactions/reverse',
+  requireSocietyBooks,
   requirePermission('deposits', 'approve'),
   wrap(async (req, res) => {
     const data = parse(
@@ -310,15 +318,15 @@ router.get(
     ['deposits', 'view'],
     ['ca_audit', 'view'],
   ]),
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
     const rows = await query(
       `SELECT r.*, dp.code AS product_code, dp.name AS product_name,
               u1.full_name AS created_by_name, u2.full_name AS updated_by_name
          FROM fd_interest_rates r
-         LEFT JOIN deposit_products dp ON dp.id = r.product_id
+         LEFT JOIN deposit_products dp ON dp.id = r.product_id AND dp.society_id=r.society_id
          LEFT JOIN users u1 ON u1.id = r.created_by
          LEFT JOIN users u2 ON u2.id = r.updated_by
-        ORDER BY r.is_active DESC, r.effective_from DESC, r.min_tenure_months ASC`,
+        WHERE r.society_id=? ORDER BY r.is_active DESC, r.effective_from DESC, r.min_tenure_months ASC`, [req.user.society_id],
     );
     res.json(rows);
   }),
@@ -343,9 +351,11 @@ router.post(
       req.body,
     );
     await transaction(async (tx) => {
-      const societyId = await defaultSocietyId(tx);
+      const societyId = req.user.society_id;
+      if (data.product_id && !await tx.queryOne('SELECT id FROM deposit_products WHERE id=? AND society_id=?',
+        [data.product_id, societyId])) throw notFound('Deposit product not found');
       if (data.id) {
-        const prev = await tx.queryOne(`SELECT * FROM fd_interest_rates WHERE id = ? FOR UPDATE`, [data.id]);
+        const prev = await tx.queryOne(`SELECT * FROM fd_interest_rates WHERE id = ? AND society_id=? FOR UPDATE`, [data.id, societyId]);
         if (!prev) throw notFound('FD interest rate not found');
         await tx.execute(
           `UPDATE fd_interest_rates
@@ -416,7 +426,8 @@ router.post(
     ['ca_audit', 'view'],
     ['reports', 'view'],
   ]),
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
+    const scope = [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null];
     const todayStr = today();
     const [accounts, interestTxns] = await Promise.all([
       query(
@@ -424,15 +435,19 @@ router.post(
            FROM deposit_accounts da
            JOIN members m ON m.id = da.member_id
            JOIN deposit_products dp ON dp.id = da.product_id
-          WHERE da.deposit_type = 'fixed'
-          ORDER BY da.maturity_date ASC`,
+          WHERE da.deposit_type='fixed' AND da.society_id=? AND m.society_id=da.society_id
+            AND dp.society_id=da.society_id AND (? IS NULL OR m.branch_id=?)
+          ORDER BY da.maturity_date ASC`, scope,
       ),
       query(
         `SELECT dt.deposit_account_id, COALESCE(SUM(dt.amount), 0) AS interest_paid
            FROM deposit_transactions dt
            JOIN deposit_accounts da ON da.id = dt.deposit_account_id
-          WHERE da.deposit_type = 'fixed' AND dt.txn_type = 'interest' AND dt.is_reversed = 0
-          GROUP BY dt.deposit_account_id`,
+           JOIN members m ON m.id=da.member_id AND m.society_id=da.society_id
+          WHERE da.deposit_type='fixed' AND da.society_id=? AND (? IS NULL OR m.branch_id=?)
+            AND dt.society_id=da.society_id AND dt.member_id=da.member_id
+            AND dt.txn_type='interest' AND dt.is_reversed=0 AND dt.consolidated_into_txn_id IS NULL
+          GROUP BY dt.deposit_account_id`, scope,
       ),
     ]);
 

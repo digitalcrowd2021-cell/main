@@ -1,3 +1,5 @@
+import { shareStatement } from '../services/share-statement.js';
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
@@ -28,6 +30,7 @@ const reversalSchema = z.object({
 /** listShareAccounts */
 router.post(
   '/list',
+  resolveSociety,
   requirePermission('shares', 'view'),
   wrap(async (req, res) => {
     const { search } = parse(z.object({ search: z.string().optional() }), req.body ?? {});
@@ -38,8 +41,9 @@ router.post(
                           'mobile', m.mobile, 'status', m.status) AS members
          FROM share_accounts sa
          JOIN members m ON m.id = sa.member_id
-        ORDER BY sa.created_at DESC
-        LIMIT 500`,
+        WHERE m.society_id = ? AND (? IS NULL OR m.branch_id = ?)
+        ORDER BY sa.created_at DESC, sa.id DESC`,
+      [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null],
     );
 
     const items = rows
@@ -71,6 +75,7 @@ router.post(
 /** listShareTransactions */
 router.post(
   '/transactions',
+  resolveSociety,
   requirePermission('shares', 'view'),
   wrap(async (req, res) => {
     const { memberId, from, to } = parse(
@@ -78,40 +83,14 @@ router.post(
       req.body ?? {},
     );
 
-    const clauses = [];
-    const params = [];
-    if (memberId) {
-      clauses.push('st.member_id = ?');
-      params.push(memberId);
-    }
-    if (from) {
-      clauses.push('st.txn_date >= ?');
-      params.push(from);
-    }
-    if (to) {
-      clauses.push('st.txn_date <= ?');
-      params.push(to);
-    }
-    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-
-    const rows = await query(
-      `SELECT st.*,
-              JSON_OBJECT('member_number', m.member_number, 'full_name', m.full_name) AS members
-         FROM share_transactions st
-         JOIN members m ON m.id = st.member_id
-         ${where}
-        ORDER BY st.txn_date DESC, st.created_at DESC
-        LIMIT 500`,
-      params,
-    );
-
-    res.json(rows.map((r) => ({ ...r, members: typeof r.members === 'string' ? JSON.parse(r.members) : r.members })));
+    res.json((await shareStatement(req.user, { memberId, from, to })).reverse());
   }),
 );
 
 /** listShareCertificates */
 router.post(
   '/certificates',
+  resolveSociety,
   requirePermission('shares', 'view'),
   wrap(async (req, res) => {
     const { memberId, status } = parse(
@@ -119,8 +98,8 @@ router.post(
       req.body ?? {},
     );
 
-    const clauses = [];
-    const params = [];
+    const clauses = ['sc.society_id = ?', 'm.society_id = sc.society_id', '(? IS NULL OR m.branch_id = ?)'];
+    const params = [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null];
     if (memberId) {
       clauses.push('sc.member_id = ?');
       params.push(memberId);
@@ -138,8 +117,7 @@ router.post(
          FROM share_certificates sc
          JOIN members m ON m.id = sc.member_id
          ${where}
-        ORDER BY sc.issued_date DESC
-        LIMIT 500`,
+        ORDER BY sc.issued_date DESC, sc.id DESC`,
       params,
     );
 
@@ -150,6 +128,7 @@ router.post(
 /** recordShareTransaction */
 router.post(
   '/record',
+  resolveSociety,
   requirePermission('shares', 'create'),
   wrap(async (req, res) => {
     const payload = parse(shareTransactionSchema, req.body);
@@ -161,6 +140,8 @@ router.post(
 /** reverseShareTransaction */
 router.post(
   '/reverse',
+  resolveSociety,
+  requireSocietyBooks,
   requirePermission('shares', 'approve'),
   wrap(async (req, res) => {
     const payload = parse(reversalSchema, req.body);

@@ -1,3 +1,4 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, transaction } from '../db.js';
@@ -8,6 +9,8 @@ import { defaultSocietyId } from '../services/core.js';
 import { collectionExpectedTotals, saveCollectionReconciliation } from '../services/collections.js';
 
 const router = Router();
+router.use(resolveSociety);
+router.use('/reconciliation', requireSocietyBooks);
 
 /* ------------------------------------------------------------- day sheet */
 
@@ -29,8 +32,8 @@ router.post(
       req.body ?? {},
     );
 
-    const dateWhere = [];
-    const dateParams = [];
+    const dateWhere = ['m.society_id=?', '(? IS NULL OR m.branch_id=?)'];
+    const dateParams = [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null];
     if (data.from) {
       dateWhere.push('txn_date >= ?');
       dateParams.push(data.from);
@@ -58,8 +61,8 @@ router.post(
             `SELECT st.id, st.txn_number, st.receipt_number, st.txn_type, st.amount, st.payment_mode, st.txn_date,
                     st.created_at, m.member_number, m.full_name
                FROM savings_transactions st
-               JOIN members m ON m.id = st.member_id
-               ${whereSql(["st.txn_type IN ('deposit','interest')", "payment_mode <> 'transfer'"])
+               JOIN members m ON m.id = st.member_id AND m.society_id=st.society_id AND st.consolidated_into_txn_id IS NULL
+               ${whereSql(["st.txn_type IN ('deposit','interest')", "payment_mode <> 'transfer'", "(st.receipt_number IS NULL OR st.receipt_number NOT LIKE 'COR-%')"])
                  .replaceAll('txn_date', 'st.txn_date')
                  .replaceAll('payment_mode', 'st.payment_mode')}
               ORDER BY st.txn_date DESC
@@ -72,9 +75,9 @@ router.post(
             `SELECT dt.id, dt.txn_number, dt.receipt_number, dt.txn_type, dt.amount, dt.payment_mode, dt.txn_date,
                     dt.created_at, m.member_number, m.full_name, da.account_number, da.deposit_type
                FROM deposit_transactions dt
-               JOIN members m ON m.id = dt.member_id
+               JOIN members m ON m.id = dt.member_id AND m.society_id=dt.society_id AND dt.consolidated_into_txn_id IS NULL
                JOIN deposit_accounts da ON da.id = dt.deposit_account_id
-               ${whereSql(["dt.txn_type IN ('opening','collection','installment','deposit')"])
+               ${whereSql(["dt.txn_type IN ('opening','collection','installment','deposit')", "(dt.receipt_number IS NULL OR dt.receipt_number NOT LIKE 'COR-%')", "(dt.narration IS NULL OR dt.narration NOT LIKE 'Principal correction (%')"])
                  .replaceAll('txn_date', 'dt.txn_date')
                  .replaceAll('payment_mode', 'dt.payment_mode')}
               ORDER BY dt.txn_date DESC
@@ -87,7 +90,7 @@ router.post(
             `SELECT lr.id, lr.txn_number, lr.receipt_number, lr.amount, lr.payment_mode, lr.txn_date, lr.created_at,
                     m.member_number, m.full_name, la.application_number
                FROM loan_repayments lr
-               JOIN members m ON m.id = lr.member_id
+               JOIN members m ON m.id = lr.member_id AND m.society_id=lr.society_id AND lr.consolidated_into_txn_id IS NULL
                JOIN loan_applications la ON la.id = lr.application_id
                ${whereSql([]).replaceAll('txn_date', 'lr.txn_date').replaceAll('payment_mode', 'lr.payment_mode')}
               ORDER BY lr.txn_date DESC
@@ -187,22 +190,25 @@ router.post(
         societyId,
         data.collection_date,
       ]).then((rows) => rows[0] ?? null),
-      query('SELECT id, full_name FROM users WHERE is_active = 1 ORDER BY full_name LIMIT 200'),
+      query('SELECT id, full_name FROM users WHERE is_active = 1 AND society_id=? ORDER BY full_name LIMIT 200', [societyId]),
     ]);
 
     const [savings, deposits, loans] = await Promise.all([
       query(
         `SELECT amount, payment_mode FROM savings_transactions
-           WHERE txn_date = ? AND is_reversed = 0 AND txn_type IN ('deposit','interest') AND payment_mode <> 'transfer'`,
-        [data.collection_date],
+           WHERE society_id=? AND consolidated_into_txn_id IS NULL AND txn_date = ? AND is_reversed = 0 AND txn_type IN ('deposit','interest') AND payment_mode <> 'transfer'
+             AND (receipt_number IS NULL OR receipt_number NOT LIKE 'COR-%')`,
+        [societyId, data.collection_date],
       ),
       query(
         `SELECT amount, payment_mode FROM deposit_transactions
-           WHERE txn_date = ? AND is_reversed = 0 AND txn_type IN ('opening','collection','installment','deposit')`,
-        [data.collection_date],
+           WHERE society_id=? AND consolidated_into_txn_id IS NULL AND txn_date = ? AND is_reversed = 0 AND txn_type IN ('opening','collection','installment','deposit')
+             AND (receipt_number IS NULL OR receipt_number NOT LIKE 'COR-%')
+             AND (narration IS NULL OR narration NOT LIKE 'Principal correction (%')`,
+        [societyId, data.collection_date],
       ),
-      query(`SELECT amount, payment_mode FROM loan_repayments WHERE txn_date = ? AND is_reversed = 0`, [
-        data.collection_date,
+      query(`SELECT amount, payment_mode FROM loan_repayments WHERE society_id=? AND consolidated_into_txn_id IS NULL AND txn_date = ? AND is_reversed = 0`, [
+        societyId, data.collection_date,
       ]),
     ]);
 
@@ -260,8 +266,8 @@ router.post(
   ]),
   wrap(async (req, res) => {
     const data = parse(z.object({ from: z.string().optional(), to: z.string().optional() }), req.body ?? {});
-    const where = [];
-    const params = [];
+    const where = ['cb.society_id=?'];
+    const params = [req.user.society_id];
     if (data.from) {
       where.push('cb.collection_date >= ?');
       params.push(data.from);
@@ -273,7 +279,7 @@ router.post(
     const rows = await query(
       `SELECT cb.*, u.full_name AS collector_full_name
          FROM collection_batches cb
-         LEFT JOIN users u ON u.id = cb.collector_id
+         LEFT JOIN users u ON u.id = cb.collector_id AND u.society_id=cb.society_id
          ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY cb.collection_date DESC
         LIMIT 200`,

@@ -4,6 +4,9 @@ import { consumeTransferAuthorization, logSecurityEvent, verifyMemberMpin } from
 import { money, newId, orNull, today } from '../lib/util.js';
 import { defaultSocietyId, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
 import { dispatchMemberEventNotification } from './notifications.js';
+import { checkQrSelection } from './qr-target.js';
+
+export const CURRENT_TERMS_VERSION = '1.0';
 
 export function maskAccountNumber(accountNumber) {
   if (!accountNumber) return '****';
@@ -235,7 +238,7 @@ export async function validateTransferRules(dbOrTx, { senderMemberId, senderAcco
   return { amount: amt, feeAmount, totalDebit, usage };
 }
 
-export async function previewFundTransfer({ senderMemberId, receiverMemberId, receiverAccountId, amount }) {
+export async function previewFundTransfer({ senderMemberId, receiverMemberId, receiverAccountId, amount, qr }) {
   const senderAccount = await queryOne(
     `SELECT * FROM savings_accounts WHERE member_id = ? AND status = 'active' ORDER BY opened_date ASC LIMIT 1`,
     [senderMemberId],
@@ -243,7 +246,7 @@ export async function previewFundTransfer({ senderMemberId, receiverMemberId, re
   if (!senderAccount) throw notFound('You do not have an active savings account');
 
   const senderMember = await queryOne(`SELECT society_id, status FROM members WHERE id = ?`, [senderMemberId]);
-  const receiverMember = await queryOne(`SELECT id, full_name, status, deleted_at FROM members WHERE id = ?`, [receiverMemberId]);
+  const receiverMember = await queryOne(`SELECT id, full_name, status, deleted_at FROM members WHERE id = ? AND society_id = ?`, [receiverMemberId, senderMember.society_id]);
   const receiverAccount = await queryOne(`SELECT * FROM savings_accounts WHERE id = ? AND member_id = ?`, [
     receiverAccountId,
     receiverMemberId,
@@ -251,6 +254,7 @@ export async function previewFundTransfer({ senderMemberId, receiverMemberId, re
   if (!receiverAccount) throw notFound('Recipient account not found');
 
   const settings = await getEffectiveSettings(null, senderMember.society_id, senderMemberId);
+  if (qr) await checkQrSelection({ settings, societyId: senderMember.society_id, senderMemberId }, qr, receiverMemberId, receiverAccountId);
   const { feeAmount, totalDebit } = await validateTransferRules(null, {
     senderMemberId,
     senderAccount,
@@ -276,7 +280,7 @@ export async function previewFundTransfer({ senderMemberId, receiverMemberId, re
     amount: money(amount),
     fee_amount: feeAmount,
     total_debit: totalDebit,
-    require_mpin: !!settings.require_mpin,
+    require_mpin: !!qr || !!settings.require_mpin,
   };
 }
 
@@ -293,20 +297,25 @@ export async function executeFundTransfer({
   idempotencyKey,
   description,
   transferSource = 'mobile',
-  qrTokenId = null,
+  qr = null,
   ip,
 }) {
   const idem = String(idempotencyKey || '').trim();
   if (!idem) throw badRequest('Idempotency key is required');
 
-  const existing = await queryOne(
-    `SELECT * FROM fund_transfers WHERE sender_member_id = ? AND idempotency_key = ? LIMIT 1`,
-    [senderMemberId, idem],
-  );
-  if (existing) {
-    if (existing.status === 'SUCCESS') return { transfer: existing, idempotent: true };
-    if (existing.status === 'PROCESSING') throw badRequest('This transfer is already being processed');
+  const isQr = transferSource === 'qr';
+  if (isQr && (!qr || !authorizationToken)) throw forbidden('Scan the QR code and verify your MPIN first');
+  function replay(existing) {
+    if (existing.status !== 'SUCCESS' || existing.receiver_member_id !== receiverMemberId ||
+        existing.receiver_account_id !== receiverAccountId || Number(existing.amount) !== money(amount) ||
+        existing.transfer_source !== transferSource || existing.qr_token_id !== (qr?.id ?? null)) {
+      throw badRequest('This transaction key has already been used');
+    }
+    return existing;
   }
+  const replaySql = 'SELECT * FROM fund_transfers WHERE sender_member_id = ? AND idempotency_key = ? LIMIT 1';
+  const existing = await queryOne(replaySql, [senderMemberId, idem]);
+  if (existing) return { transfer: replay(existing), idempotent: true };
 
   const senderAcctInitial = await queryOne(
     `SELECT id, member_id, account_number, status FROM savings_accounts WHERE member_id = ? AND status = 'active' ORDER BY opened_date ASC LIMIT 1`,
@@ -340,6 +349,13 @@ export async function executeFundTransfer({
 
       const senderMember = await tx.queryOne(`SELECT * FROM members WHERE id = ? FOR UPDATE`, [senderMemberId]);
       const receiverMember = await tx.queryOne(`SELECT * FROM members WHERE id = ? FOR UPDATE`, [receiverMemberId]);
+      if (senderMember?.status !== 'active' || senderMember.deleted_at || senderAccount.member_id !== senderMember.id ||
+          senderMember.society_id !== receiverMember?.society_id) {
+        throw forbidden('Transfer not permitted for these members');
+      }
+      // A concurrent retry may have committed while we waited for the account locks.
+      const retry = await tx.queryOne(replaySql + ' FOR UPDATE', [senderMemberId, idem]);
+      if (retry) return replay(retry);
 
       const mpinRow = await tx.queryOne(`SELECT is_transfer_suspended, suspension_reason FROM member_mpin WHERE member_id = ?`, [senderMemberId]);
       if (mpinRow?.is_transfer_suspended) {
@@ -348,9 +364,17 @@ export async function executeFundTransfer({
 
       const societyId = senderMember.society_id || (await defaultSocietyId(tx));
       const settings = await getEffectiveSettings(tx, societyId, senderMemberId);
+      if (isQr) {
+        const accepted = await tx.queryOne(
+          "SELECT id FROM member_consents WHERE member_id = ? AND consent_type = 'internal_fund_transfer_terms' AND version = ?",
+          [senderMemberId, CURRENT_TERMS_VERSION],
+        );
+        if (!accepted) throw forbidden('Please accept the Fund Transfer Terms before paying');
+        await checkQrSelection({ settings, societyId, senderMemberId, tx }, qr, receiverMemberId, receiverAccountId);
+      }
 
       let authId = null;
-      if (settings.require_mpin && authorizationToken) {
+      if ((isQr || settings.require_mpin) && authorizationToken) {
         authId = await consumeTransferAuthorization(tx, {
           rawToken: authorizationToken,
           senderMemberId,
@@ -400,7 +424,7 @@ export async function executeFundTransfer({
           narrationText,
           authId,
           safeSource,
-          qrTokenId || null,
+          qr?.id ?? null,
           ip,
         ],
       );
@@ -568,7 +592,6 @@ export async function executeFundTransfer({
   // Post-commit notifications: failure here must NEVER reverse the committed transfer
   if (postCommitNotifications) {
     const n = postCommitNotifications;
-    const isQr = transferSource === 'qr';
     void dispatchMemberEventNotification({
       memberId: n.senderMemberId,
       transferId: n.transferId,
@@ -589,39 +612,70 @@ export async function executeFundTransfer({
     });
   }
 
-  return { transfer: committed, idempotent: false };
+  return { transfer: committed, idempotent: !postCommitNotifications };
 }
 
 /**
  * Reverses a SUCCESS or UNDER_REVIEW fund transfer with balanced compensating accounting entries.
  */
-export async function reverseFundTransfer(tx, adminUser, { transferId, reason, disputeId = null, ip = null }) {
+export async function reverseFundTransfer(tx, adminUser, { transferId, reason, disputeId = null, ip = null, date = today() }) {
   const trimmedReason = String(reason || '').trim();
   if (trimmedReason.length < 3) throw badRequest('A reversal reason of at least 3 characters is required');
 
-  const ft = await tx.queryOne(`SELECT * FROM fund_transfers WHERE id = ? FOR UPDATE`, [transferId]);
+  const ft = await tx.queryOne('SELECT * FROM fund_transfers WHERE id = ? AND society_id = ? FOR UPDATE',
+    [transferId, adminUser.society_id]);
   if (!ft) throw notFound('Fund transfer not found');
   if (ft.status === 'REVERSED') throw badRequest(`Transfer ${ft.reference_number} is already reversed`);
   if (ft.status !== 'SUCCESS' && ft.status !== 'UNDER_REVIEW') {
     throw badRequest(`Only SUCCESS or UNDER_REVIEW transfers can be reversed (current: ${ft.status})`);
   }
 
+  const settings = await getEffectiveSettings(tx, ft.society_id);
+  const dispute = disputeId && await tx.queryOne(
+    "SELECT * FROM transfer_disputes WHERE id = ? AND transfer_id = ? AND status IN ('open', 'investigating') FOR UPDATE",
+    [disputeId, ft.id],
+  );
+  if (disputeId && !dispute) throw badRequest('No active dispute for this transfer');
+  if (Number(ft.amount) >= Number(settings.high_risk_threshold || 25000) &&
+      (!dispute?.first_approved_by || dispute.first_approved_by === adminUser.id ||
+       dispute.second_approved_by !== adminUser.id)) {
+    throw forbidden('Use the Fund Transfers dual approval process for high-risk reversals.');
+  }
   const accountIds = [ft.sender_account_id, ft.receiver_account_id].sort();
-  const lockedAccounts = await tx.query(`SELECT * FROM savings_accounts WHERE id IN (?, ?) FOR UPDATE`, accountIds);
+  const lockedAccounts = await tx.query(
+    `SELECT a.* FROM savings_accounts a JOIN members m ON m.id = a.member_id
+      WHERE a.id IN (?, ?) AND m.society_id = ? ORDER BY a.id FOR UPDATE`,
+    [...accountIds, ft.society_id],
+  );
   const senderAccount = lockedAccounts.find((a) => a.id === ft.sender_account_id);
   const receiverAccount = lockedAccounts.find((a) => a.id === ft.receiver_account_id);
 
-  if (!senderAccount || !receiverAccount) throw notFound('Transfer accounts not found');
+  if (!senderAccount || !receiverAccount || senderAccount.id === receiverAccount.id ||
+      senderAccount.member_id !== ft.sender_member_id || receiverAccount.member_id !== ft.receiver_member_id) {
+    throw notFound('Transfer accounts not found');
+  }
   if (Number(receiverAccount.balance) < Number(ft.amount)) {
     throw badRequest('Recipient account has insufficient balance for automatic reversal');
   }
 
-  const date = today();
   const narration = `Reversal of Fund Transfer ${ft.reference_number} — ${trimmedReason}`;
-  let reversalJournalId = null;
-  if (ft.journal_entry_id) {
-    reversalJournalId = await reverseJournal(tx, adminUser.id, ft.journal_entry_id, date, narration);
+  const source = await tx.queryOne(
+    `SELECT je.id FROM journal_entries je
+       JOIN savings_transactions s ON s.journal_entry_id = je.id AND s.society_id = je.society_id
+       JOIN savings_transactions r ON r.journal_entry_id = je.id AND r.society_id = je.society_id
+      WHERE je.id = ? AND je.society_id = ? AND je.module = 'fund_transfer'
+        AND je.amount = s.amount AND s.member_id = ? AND r.member_id = ?
+        AND s.id = ? AND s.savings_account_id = ? AND s.txn_type = 'transfer_out' AND s.amount = ?
+        AND r.id = ? AND r.savings_account_id = ? AND r.txn_type = 'transfer_in' AND r.amount = ?
+        AND s.is_reversed = 0 AND r.is_reversed = 0 FOR UPDATE`,
+    [ft.journal_entry_id, ft.society_id, ft.sender_member_id, ft.receiver_member_id,
+      ft.sender_txn_id, senderAccount.id, ft.total_debit,
+      ft.receiver_txn_id, receiverAccount.id, ft.amount],
+  );
+  if (!source || money(Number(ft.amount) + Number(ft.fee_amount)) !== money(ft.total_debit)) {
+    throw badRequest('Original transfer postings do not reconcile. Review before reversal.');
   }
+  const reversalJournalId = await reverseJournal(tx, adminUser, source.id, date, narration);
 
   const senderNewBalance = money(Number(senderAccount.balance) + Number(ft.total_debit));
   const receiverNewBalance = money(Number(receiverAccount.balance) - Number(ft.amount));

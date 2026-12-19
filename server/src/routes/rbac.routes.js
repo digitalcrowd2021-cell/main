@@ -1,21 +1,26 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
 import { parse, wrap, badRequest, forbidden } from '../lib/http.js';
-import { hashPassword, requirePermission } from '../lib/auth.js';
+import { hashPassword, invalidateAccessCache, requirePermission, revokeStaffSessions } from '../lib/auth.js';
 import { clientIp, newId } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
 const router = Router();
+router.use(resolveSociety, requireSocietyBooks);
 
 const isSuperAdmin = (req) => Array.isArray(req.access?.roles) && req.access.roles.includes('super_admin');
 
-async function targetHasSuperAdmin(userId) {
-  const row = await queryOne(
-    `SELECT 1 FROM user_roles WHERE user_id = ? AND role_code = 'super_admin' LIMIT 1`,
-    [userId],
-  );
-  return !!row;
+async function lockStaffTarget(tx, req, userId) {
+  const user = await tx.queryOne(
+    'SELECT id, email FROM users WHERE id=? AND society_id=? FOR UPDATE', [userId, req.user.society_id]);
+  if (!user) throw badRequest('Staff account not found');
+  if (!isSuperAdmin(req) && await tx.queryOne(
+    "SELECT id FROM user_roles WHERE user_id=? AND role_code='super_admin' LIMIT 1", [userId])) {
+    throw forbidden('Only Super Admin can manage another Super Admin');
+  }
+  return user;
 }
 
 router.get(
@@ -44,6 +49,7 @@ router.post(
       req.body,
     );
 
+    if (!isSuperAdmin(req)) throw forbidden('Only Super Admin can change global permissions');
     if (data.roleCode === 'super_admin') {
       throw badRequest('Super Admin permissions cannot be modified');
     }
@@ -77,6 +83,7 @@ router.post(
       });
     });
 
+    invalidateAccessCache();
     res.json({ ok: true });
   }),
 );
@@ -84,14 +91,15 @@ router.post(
 router.get(
   '/users',
   requirePermission('users', 'view'),
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
     const [users, userRoles] = await Promise.all([
       query(
         `SELECT id, society_id, branch_id, full_name, email, phone, is_active, must_change_password,
                 last_login_at, created_at, updated_at
-           FROM users ORDER BY created_at`,
+           FROM users WHERE society_id=? ORDER BY created_at`, [req.user.society_id],
       ),
-      query('SELECT user_id, role_code FROM user_roles'),
+      query(`SELECT ur.user_id, ur.role_code FROM user_roles ur JOIN users u ON u.id=ur.user_id
+              WHERE u.society_id=? AND (ur.society_id IS NULL OR ur.society_id=u.society_id)`, [req.user.society_id]),
     ]);
     const profiles = (users ?? []).map((u) => ({ ...u, is_active: !!u.is_active, must_change_password: !!u.must_change_password }));
     res.json({ profiles, userRoles: userRoles ?? [] });
@@ -170,14 +178,10 @@ router.post(
       z.object({ userId: z.string().min(1), password: z.string().min(8) }),
       req.body,
     );
-    const user = await queryOne('SELECT id, email FROM users WHERE id = ?', [data.userId]);
-    if (!user) throw badRequest('Staff account not found');
-    if ((await targetHasSuperAdmin(data.userId)) && !isSuperAdmin(req)) {
-      throw forbidden('Only a Super Admin can reset a Super Admin password');
-    }
-
     const passwordHash = await hashPassword(data.password);
     await transaction(async (tx) => {
+      const user = await lockStaffTarget(tx, req, data.userId);
+      await revokeStaffSessions(tx, user.id);
       await tx.execute(
         'UPDATE users SET password_hash = ?, must_change_password = 1, failed_login_attempts = 0, locked_until = NULL WHERE id = ?',
         [passwordHash, data.userId],
@@ -212,16 +216,18 @@ router.post(
     }
 
     await transaction(async (tx) => {
+      await lockStaffTarget(tx, req, data.userId);
       if (data.assigned) {
         const existing = await tx.queryOne(
           'SELECT id FROM user_roles WHERE user_id = ? AND role_code = ?',
           [data.userId, data.roleCode],
         );
         if (!existing) {
-          await tx.execute('INSERT INTO user_roles (id, user_id, role_code) VALUES (?,?,?)', [
+          await tx.execute('INSERT INTO user_roles (id, user_id, role_code, society_id) VALUES (?,?,?,?)', [
             newId(),
             data.userId,
             data.roleCode,
+            req.user.society_id,
           ]);
         }
       } else {
@@ -250,11 +256,10 @@ router.post(
   requirePermission('users', 'manage'),
   wrap(async (req, res) => {
     const data = parse(z.object({ userId: z.string().min(1), isActive: z.boolean() }), req.body);
-    if ((await targetHasSuperAdmin(data.userId)) && !isSuperAdmin(req)) {
-      throw forbidden('Only a Super Admin can activate or deactivate a Super Admin account');
-    }
-
+    if (!data.isActive && data.userId === req.user.id) throw badRequest('Cannot deactivate your own account');
     await transaction(async (tx) => {
+      await lockStaffTarget(tx, req, data.userId);
+      if (!data.isActive) await revokeStaffSessions(tx, data.userId);
       await tx.execute('UPDATE users SET is_active = ? WHERE id = ?', [data.isActive ? 1 : 0, data.userId]);
       await writeAudit(tx, req.user, {
         action: 'update',

@@ -284,7 +284,7 @@ export async function reverseWalletBankTransfer(tx, actor, transferId, reason, i
 
   const reversalJournalId = await reverseJournal(
     tx,
-    actor.id,
+    actor,
     transfer.journal_entry_id,
     today(),
     `Reversal of ${transfer.contra_voucher_number} (${transfer.transfer_number}): ${cleanReason}`,

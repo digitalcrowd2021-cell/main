@@ -87,18 +87,27 @@ export function StatCard({
   format: (n: number) => string;
 }) {
   const animated = useCountUp(value);
+  const formatted = format(animated);
+  const valueSizeClass =
+    formatted.length >= 16
+      ? "text-sm sm:text-base"
+      : formatted.length >= 13
+        ? "text-base sm:text-[17px]"
+        : "text-xl";
   return (
-    <div className="uc-fade-up transition-transform duration-200 hover:-translate-y-[3px]">
-      <Card className={cn("h-full transition-shadow hover:shadow-md", toneClass[tone])}>
+    <div className="min-w-0 uc-fade-up transition-transform duration-200 hover:-translate-y-[3px]">
+      <Card className={cn("h-full overflow-hidden transition-shadow hover:shadow-md", toneClass[tone])}>
         <CardContent className="flex items-start gap-3 p-4">
           {Icon && (
             <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-background/70">
               <Icon className="size-4" />
             </div>
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="truncate text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums">{format(animated)}</p>
+            <p className={cn("mt-1 break-words font-semibold leading-tight tabular-nums", valueSizeClass)} title={formatted}>
+              {formatted}
+            </p>
             {hint && <p className="mt-0.5 truncate text-xs text-muted-foreground">{hint}</p>}
           </div>
         </CardContent>

@@ -42,7 +42,7 @@ export function pushChannel(eventType, fallback) {
   if (/^(qr_)?transfer_/.test(eventType)) return 'fund_transfers';
   if (eventType === 'emi_reminder' || eventType === 'emi_overdue') return 'emi_reminders';
   if (eventType === 'emi_paid' || eventType.startsWith('loan_')) return 'loan_payments';
-  if (/^(fd_|rd_)/.test(eventType)) return 'deposit_reminders';
+  if (/^(fd_|rd_|daily_deposit_)/.test(eventType)) return 'deposit_reminders';
   if (eventType === 'announcement') return 'general_announcements';
   return fallback || 'transaction_alerts';
 }

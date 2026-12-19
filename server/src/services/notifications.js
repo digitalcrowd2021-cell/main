@@ -24,6 +24,9 @@ const EVENT_METADATA = {
   fd_maturity_reminder: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/fd' },
   fd_matured: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/fd' },
   fd_closed: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/fd' },
+  daily_deposit_created: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
+  daily_deposit_closed: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
+  daily_deposit_reminder: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
   rd_created: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
   rd_instalment_reminder: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
   rd_instalment_paid: { category: 'deposit', channelId: 'deposit_reminders', deepLink: '/member/rd' },
@@ -171,8 +174,15 @@ async function sendViaWebhook(url, token, payload) {
   };
 }
 
+// A device can outlive its login. Check again when a queued retry is actually sent.
+const liveSession = `EXISTS (
+  SELECT 1 FROM refresh_tokens rt WHERE rt.subject_type = 'member'
+    AND rt.subject_id = d.member_id AND rt.family_id = d.session_family_id
+    AND rt.revoked_at IS NULL AND rt.expires_at > NOW(6)
+)`;
+
 async function dispatchExternalRow(row, customSenders = null) {
-  if (customSenders && typeof customSenders[row.channel] === 'function') {
+  if (row.channel !== 'push' && typeof customSenders?.[row.channel] === 'function') {
     return await customSenders[row.channel](row);
   }
 
@@ -181,10 +191,16 @@ async function dispatchExternalRow(row, customSenders = null) {
     const device = await queryOne(
       `SELECT d.fcm_token FROM member_device_tokens d
          JOIN members m ON m.id = d.member_id AND m.deleted_at IS NULL AND m.status = 'active'
-        WHERE d.member_id = ? AND d.is_active = 1 AND ${row.in_app_id ? 'd.id' : 'd.fcm_token'} = ? LIMIT 1`,
-      [row.member_id, row.recipient_address],
+         LEFT JOIN notification_settings ns ON ns.society_id = m.society_id
+         LEFT JOIN notification_templates nt ON nt.event_key = ?
+        WHERE d.member_id = ? AND d.is_active = 1 AND ${liveSession}
+          AND COALESCE(ns.push_enabled, 1) = 1 AND COALESCE(nt.is_enabled, 1) = 1
+          AND NOT JSON_CONTAINS(COALESCE(ns.disabled_events_json, '[]'), JSON_QUOTE(?))
+          AND ${row.in_app_id ? 'd.id' : 'd.fcm_token'} = ? LIMIT 1`,
+      [row.event_type || 'general', row.member_id, row.event_type || 'general', row.recipient_address],
     );
-    if (!device) throw Object.assign(new Error('Device is no longer registered'), { permanent: true });
+    if (!device) throw Object.assign(new Error('Push no longer eligible'), { permanent: true, code: 'push/ineligible' });
+    if (customSenders?.push) return customSenders.push(row);
     return sendFcmPush({
       token: device.fcm_token, channelId: row.channel_id || 'transaction_alerts',
       deepLink: row.deep_link || '/member/notifications', eventType: row.event_type || 'general',
@@ -241,17 +257,18 @@ async function dispatchExternalRow(row, customSenders = null) {
 /**
  * Processes pending external notifications with exponential backoff retries.
  */
-export async function processNotificationQueue({ limit = 25, customSenders = null, inAppId = null } = {}) {
+export async function processNotificationQueue({ limit = 25, customSenders = null, inAppId = null, societyId = null } = {}) {
   const pending = await query(
     `SELECT * FROM transaction_notifications
       WHERE channel != 'in_app'
         ${inAppId ? 'AND in_app_id = ?' : ''}
+        ${societyId ? 'AND member_id IN (SELECT id FROM members WHERE society_id=?)' : ''}
         AND status = 'pending'
         AND attempt_count < max_attempts
         AND (next_retry_at IS NULL OR next_retry_at <= NOW(6))
       ORDER BY created_at ASC
       LIMIT ?`,
-    inAppId ? [inAppId, limit] : [limit],
+    [...(inAppId ? [inAppId] : []), ...(societyId ? [societyId] : []), limit],
   );
 
   let sent = 0;
@@ -368,7 +385,8 @@ export async function dispatchMemberEventNotification({
       if (item.duplicate) return { id: item.id, queued: 0, reason: 'duplicate' };
       if (settings?.push_enabled === 0) return { id: item.id, queued: 0, reason: 'push_disabled' };
       const devices = await tx.query(
-        "SELECT id FROM member_device_tokens WHERE member_id = ? AND platform = 'android' AND is_active = 1", [memberId],
+        `SELECT d.id FROM member_device_tokens d WHERE d.member_id = ? AND d.platform = 'android'
+         AND d.is_active = 1 AND ${liveSession}`, [memberId],
       );
       for (const dev of devices) {
         await enqueueNotification({

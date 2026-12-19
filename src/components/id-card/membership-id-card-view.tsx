@@ -3,7 +3,7 @@ import { Download, Loader2, Printer, QrCode, RotateCw } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/format";
-import type { IdCardPayload } from "@/lib/id-cards.functions";
+import type { CardSides, IdCardPayload } from "@/lib/id-cards.functions";
 
 function initialsOf(name?: string | null) {
   return (
@@ -17,7 +17,7 @@ function initialsOf(name?: string | null) {
 }
 
 /**
- * CR80 (85.60 x 53.98 mm) Front & Back Digital Membership ID Card.
+ * 85.35 x 53.98 mm Front & Back Digital Membership ID Card.
  */
 export function MembershipIdCardView({
   payload,
@@ -34,21 +34,21 @@ export function MembershipIdCardView({
   const frontCard = (
     <div
       className="relative flex w-full max-w-[420px] flex-col justify-between overflow-hidden rounded-2xl border border-[#CBD5E8] bg-white shadow-[0_12px_32px_-10px_rgba(15,30,74,0.22)]"
-      style={{ aspectRatio: "85.6 / 53.98" }}
+      style={{ aspectRatio: "85.35 / 53.98" }}
     >
       {/* Top Navy Header */}
-      <div className="flex items-center gap-2.5 border-b-2 border-[#0039A8] bg-[#0F1E4A] px-3.5 py-2 text-white">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#CBD5E8]/40 bg-white p-0.5">
+      <div className="flex items-center gap-2.5 border-b-2 border-[#1D65D1] bg-[#082764] px-3.5 py-2 text-white">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/25 bg-white p-0.5">
           <img src="/Cslogo.webp" alt="Unity Credit" className="h-full w-full object-contain" />
         </div>
         <div className="min-w-0 leading-tight">
           <p className="truncate text-[10px] font-bold tracking-wide sm:text-[11px]">
             UNITY MUTUALLY AIDED THRIFT &amp; CREDIT
           </p>
-          <p className="truncate text-[9px] font-semibold text-[#B5C4FF]">
+          <p className="truncate text-[9px] font-semibold text-white/90">
             CO-OPERATIVE SOCIETY LTD.
           </p>
-          <p className="text-[8px] font-bold uppercase tracking-wider text-[#D1FAE5]">
+          <p className="text-[8.5px] font-bold uppercase tracking-wider text-white">
             Membership ID Card
           </p>
         </div>
@@ -111,36 +111,36 @@ export function MembershipIdCardView({
             </div>
           </div>
 
-          {/* Signatures */}
-          <div className="grid grid-cols-2 gap-3 pt-1">
+          {/* Signature & Society Stamp */}
+          <div className="grid grid-cols-2 items-end gap-2 pt-1">
             <div className="flex flex-col items-center">
-              <div className="flex h-5 w-full items-end justify-center">
+              <div className="flex h-6 w-full items-end justify-center">
                 {member.signature_data_url ? (
                   <img
                     src={member.signature_data_url}
                     alt="Member signature"
-                    className="max-h-5 w-auto object-contain"
+                    className="max-h-6 w-auto object-contain"
                   />
                 ) : null}
               </div>
-              <div className="w-full border-t border-[#CBD5E8] pt-0.5 text-center text-[7.5px] text-[#64748B]">
+              <div className="w-full border-t border-[#94A3B8] pt-0.5 text-center text-[8px] font-medium text-[#475569]">
                 Member Signature
               </div>
             </div>
-            <div className="flex flex-col items-center justify-end">
-              <div className="h-5 w-full" />
-              <div className="w-full border-t border-[#CBD5E8] pt-0.5 text-center text-[7.5px] text-[#64748B]">
-                Authorized Signatory
-              </div>
+            <div className="flex items-center justify-start pl-3">
+              <img
+                src="/society-stamp.png"
+                alt="Unity Society Official Stamp"
+                className="h-13 w-13 object-contain sm:h-15 sm:w-15"
+              />
             </div>
           </div>
         </div>
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between bg-[#F4F7FC] px-3.5 py-1 text-[9px]">
-        <span className="font-bold text-[#0039A8]">{society.website || "www.unitycredit.in"}</span>
-        <span className="text-[#64748B] tabular-nums">Card v{card.card_version}</span>
+      <div className="flex items-center justify-between bg-[#EEF4FD] px-3.5 py-1.5 text-[9.5px]">
+        <span className="font-bold text-[#0B3997]">{society.website || "www.unitycredit.in"}</span>
       </div>
     </div>
   );
@@ -148,7 +148,7 @@ export function MembershipIdCardView({
   const backCard = (
     <div
       className="relative flex w-full max-w-[420px] flex-col justify-between overflow-hidden rounded-2xl border border-[#CBD5E8] bg-white shadow-[0_12px_32px_-10px_rgba(15,30,74,0.22)]"
-      style={{ aspectRatio: "85.6 / 53.98" }}
+      style={{ aspectRatio: "85.35 / 53.98" }}
     >
       <div className="bg-[#0F1E4A] px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-white">
         Official Membership Verification
@@ -165,9 +165,9 @@ export function MembershipIdCardView({
 
         <div className="min-w-0 flex-1 space-y-1.5">
           <div>
-            <p className="text-[9px] font-bold uppercase tracking-wider text-[#0039A8]">Scan to Verify</p>
+            <p className="text-[9px] font-bold uppercase tracking-wider text-[#0039A8]">Scan to verify or pay</p>
             <p className="text-[10px] leading-snug text-[#434655]">
-              Scan with any mobile camera or Unity Staff QR Scanner to verify live membership status.
+              Verify with a camera or pay using Scan &amp; Pay in the Unity Credit member portal.
             </p>
           </div>
           <div>
@@ -209,7 +209,37 @@ export function MembershipIdCardView({
   );
 }
 
+export function CardSideSelect({
+  sides,
+  onChange,
+  bulk = false,
+}: {
+  sides: CardSides;
+  onChange: (side: CardSides) => void;
+  bulk?: boolean;
+}) {
+  return (
+    <label className="flex flex-wrap items-center gap-2 text-sm">
+      Print sides
+      <select
+        className="h-9 rounded-md border bg-background px-2"
+        value={sides}
+        onChange={(e) => onChange(e.target.value as CardSides)}
+      >
+        <option value="front">Front only</option>
+        <option value="back">Back only</option>
+        <option value="both">{bulk ? "Double-sided" : "Front and back"}</option>
+      </select>
+      {!bulk && (
+        <span className="text-xs text-muted-foreground">85.35 × 53.98 mm · Print at Actual Size (100%)</span>
+      )}
+    </label>
+  );
+}
+
 export function IdCardPreviewDialog({
+  sides,
+  onSidesChange,
   open,
   onOpenChange,
   payload,
@@ -223,6 +253,8 @@ export function IdCardPreviewDialog({
   onDownloadPdf: () => Promise<void>;
   onPrintPdf: () => Promise<void>;
   busyAction: string | null;
+  sides: CardSides;
+  onSidesChange: (side: CardSides) => void;
 }) {
   const [flipMobile, setFlipMobile] = useState<"both" | "front" | "back">("both");
 
@@ -248,6 +280,7 @@ export function IdCardPreviewDialog({
         {payload && payload.card ? (
           <div className="space-y-4">
             <MembershipIdCardView payload={payload} side={flipMobile} />
+            <CardSideSelect sides={sides} onChange={onSidesChange} />
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
               <Button
                 type="button"
@@ -313,7 +346,7 @@ export function IdCardQrDialog({
             <p className="text-sm font-bold text-[#0F1E4A]">{payload.member.full_name}</p>
             <p className="font-mono text-xs font-semibold text-[#0039A8]">{payload.member.member_number}</p>
             <p className="text-[11px] text-[#64748B]">
-              Scan with mobile camera or Unity Staff QR Scanner
+              Scan with a camera to verify or use Scan &amp; Pay to send money.
             </p>
           </div>
         </div>

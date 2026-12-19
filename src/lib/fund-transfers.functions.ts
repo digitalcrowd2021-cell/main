@@ -18,6 +18,16 @@ export type MpinStatus = {
   charge_value?: number;
 };
 
+type TransferDestination = {
+  receiver_member_id: string;
+  receiver_account_id: string;
+  amount: number;
+  transfer_source?: "mobile" | "account" | "qr";
+  qr_token_id?: string;
+  qr_payload?: string;
+  from_gallery?: boolean;
+};
+
 export type RecipientLookup = {
   member_id: string;
   member_name: string;
@@ -133,23 +143,20 @@ export const memberTransferApi = {
       `/member/transfer/recipient?type=${encodeURIComponent(type)}&value=${encodeURIComponent(value)}`,
       { token: getMemberToken() },
     ),
-  previewTransfer: (payload: { receiver_member_id: string; receiver_account_id: string; amount: number }) =>
+  previewTransfer: (payload: TransferDestination) =>
     apiRequest<TransferPreview>("/member/transfer/preview", {
       method: "POST",
       body: payload,
       token: getMemberToken(),
     }),
-  executeTransfer: (payload: {
-    receiver_member_id: string;
-    receiver_account_id: string;
-    amount: number;
-    mpin?: string | undefined;
-    authorization_token?: string | undefined;
-    idempotency_key: string;
-    description?: string | undefined;
-    transfer_source?: "mobile" | "account" | "qr" | undefined;
-    qr_token_id?: string | null | undefined;
-  }) =>
+  executeTransfer: (
+    payload: TransferDestination & {
+      mpin?: string | undefined;
+      authorization_token?: string | undefined;
+      idempotency_key: string;
+      description?: string | undefined;
+    },
+  ) =>
     apiRequest<{ ok: boolean; transfer: MemberTransferItem; idempotent: boolean }>("/member/transfer/execute", {
       method: "POST",
       body: payload,
@@ -193,6 +200,7 @@ export const memberTransferApi = {
           created_at: string;
         }>
       | {
+          unread_count?: number;
           items: Array<{
             id: string;
             transfer_id: string | null;
@@ -203,7 +211,9 @@ export const memberTransferApi = {
           }>;
         }
     >("/member/notifications", { token: getMemberToken() });
-    return Array.isArray(res) ? res : (res?.items ?? []);
+    const items = Array.isArray(res) ? res : (res?.items ?? []);
+    const total = Array.isArray(res) ? undefined : res?.unread_count;
+    return { items, unreadCount: total ?? items.filter((item) => !item.is_read).length };
   },
   markNotificationRead: (id: string) =>
     apiRequest<{ ok: boolean }>(`/member/notifications/${encodeURIComponent(id)}/read`, {

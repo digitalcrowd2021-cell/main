@@ -1,13 +1,15 @@
+import { trialBalance, cashBankBook } from '../services/accounting-reports.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { query, queryOne, execute, transaction } from '../db.js';
-import { parse, wrap, badRequest, notFound } from '../lib/http.js';
+import { query, transaction } from '../db.js';
+import { parse, wrap, notFound } from '../lib/http.js';
 import { requirePermission } from '../lib/auth.js';
-import { newId } from '../lib/util.js';
-import { defaultSocietyId, writeAudit } from '../services/core.js';
-import { clientIp } from '../lib/util.js';
+import { clientIp, newId } from '../lib/util.js';
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
+import { writeAudit } from '../services/core.js';
 
 const router = Router();
+router.use(resolveSociety, requireSocietyBooks);
 
 const accountHeadSchema = z.object({
   code: z.string().min(2, 'Code is required'),
@@ -21,8 +23,8 @@ const accountHeadSchema = z.object({
 router.get(
   '/account-heads',
   requirePermission('accounting', 'view'),
-  wrap(async (_req, res) => {
-    const rows = await query('SELECT * FROM account_heads ORDER BY code ASC');
+  wrap(async (req, res) => {
+    const rows = await query('SELECT * FROM account_heads WHERE society_id = ? ORDER BY code ASC', [req.user.society_id]);
     res.json(
       rows.map((r) => ({ ...r, is_cash: !!r.is_cash, is_bank: !!r.is_bank, is_system: !!r.is_system, is_active: !!r.is_active })),
     );
@@ -35,9 +37,12 @@ router.post(
   wrap(async (req, res) => {
     const data = parse(z.object({ id: z.string().uuid().optional(), values: accountHeadSchema }), req.body);
     await transaction(async (tx) => {
+      const societyId = req.user.society_id;
       if (data.id) {
+        const head = await tx.queryOne('SELECT id FROM account_heads WHERE id = ? AND society_id = ? FOR UPDATE', [data.id, societyId]);
+        if (!head) throw notFound('Account head not found');
         await tx.execute(
-          `UPDATE account_heads SET code=?, name=?, account_type=?, is_cash=?, is_bank=?, is_active=? WHERE id=?`,
+          `UPDATE account_heads SET code=?, name=?, account_type=?, is_cash=?, is_bank=?, is_active=? WHERE id=? AND society_id=?`,
           [
             data.values.code,
             data.values.name,
@@ -46,10 +51,10 @@ router.post(
             data.values.is_bank ? 1 : 0,
             data.values.is_active ? 1 : 0,
             data.id,
+            societyId,
           ],
         );
       } else {
-        const societyId = await defaultSocietyId(tx);
         await tx.execute(
           `INSERT INTO account_heads (id, society_id, code, name, account_type, is_cash, is_bank, is_active)
            VALUES (?,?,?,?,?,?,?,?)`,
@@ -91,8 +96,8 @@ router.post(
       req.body ?? {},
     );
 
-    const where = [];
-    const params = [];
+    const where = ['je.society_id = ?'];
+    const params = [req.user.society_id];
     if (data.from) {
       where.push('je.entry_date >= ?');
       params.push(data.from);
@@ -114,21 +119,20 @@ router.post(
     const entries = await query(
       `SELECT je.* FROM journal_entries je
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-       ORDER BY je.entry_date DESC, je.created_at DESC
-       LIMIT 300`,
+       ORDER BY je.entry_date DESC, je.created_at DESC, je.id DESC`,
       params,
     );
 
     if (entries.length === 0) return res.json([]);
 
-    const ids = entries.map((e) => e.id);
-    const placeholders = ids.map(() => '?').join(',');
     const lines = await query(
       `SELECT jl.id, jl.entry_id, jl.debit, jl.credit, jl.narration, ah.code, ah.name
-         FROM journal_lines jl
-         JOIN account_heads ah ON ah.id = jl.account_id
-        WHERE jl.entry_id IN (${placeholders})`,
-      ids,
+         FROM journal_entries je
+         JOIN journal_lines jl ON jl.entry_id = je.id
+         JOIN account_heads ah ON ah.id = jl.account_id AND ah.society_id = je.society_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY je.id, jl.id`,
+      params,
     );
     const byEntry = new Map();
     for (const l of lines) {
@@ -153,39 +157,9 @@ router.post(
   wrap(async (req, res) => {
     const data = parse(z.object({ from: z.string(), to: z.string() }), req.body);
 
-    const heads = await query('SELECT id, code, name, account_type FROM account_heads ORDER BY code');
-    const lines = await query(
-      `SELECT jl.account_id, SUM(jl.debit) AS debit, SUM(jl.credit) AS credit
-         FROM journal_lines jl
-         JOIN journal_entries je ON je.id = jl.entry_id
-        WHERE je.entry_date >= ? AND je.entry_date <= ?
-        GROUP BY jl.account_id`,
-      [data.from, data.to],
-    );
-    const byAccount = new Map(lines.map((l) => [l.account_id, l]));
-
-    const rows = heads.map((h) => {
-      const agg = byAccount.get(h.id);
-      const debit = Number(agg?.debit ?? 0);
-      const credit = Number(agg?.credit ?? 0);
-      const net = debit - credit;
-      return {
-        ...h,
-        debit,
-        credit,
-        closing_debit: net > 0 ? net : 0,
-        closing_credit: net < 0 ? -net : 0,
-      };
-    });
-
-    const filtered = rows.filter((r) => r.debit !== 0 || r.credit !== 0);
-    res.json({
-      rows: filtered,
-      totals: {
-        debit: filtered.reduce((s, r) => s + r.debit, 0),
-        credit: filtered.reduce((s, r) => s + r.credit, 0),
-      },
-    });
+    const report = await trialBalance(req.user.society_id, data);
+    const withMovement = row => ({ ...row, debit: row.period_debit, credit: row.period_credit });
+    res.json({ rows: report.rows.map(withMovement), totals: withMovement(report.totals) });
   }),
 );
 
@@ -193,38 +167,18 @@ router.post(
   '/cash-bank-book',
   requirePermission('accounting', 'view'),
   wrap(async (req, res) => {
-    const data = parse(z.object({ book: z.enum(['cash', 'bank']), from: z.string(), to: z.string() }), req.body);
+    const data = parse(z.object({ accountId: z.string().uuid().optional(), book: z.enum(['cash', 'bank']), from: z.string(), to: z.string() }), req.body);
 
-    const head = await queryOne(
-      `SELECT id, code, name FROM account_heads WHERE ${data.book === 'cash' ? 'is_cash' : 'is_bank'} = 1 LIMIT 1`,
-    );
-    if (!head) return res.json({ head: null, rows: [], totals: { debit: 0, credit: 0 } });
-
-    const rows = await query(
-      `SELECT jl.debit, jl.credit, jl.narration,
-              je.voucher_number, je.entry_date, je.narration AS entry_narration, je.module
-         FROM journal_lines jl
-         JOIN journal_entries je ON je.id = jl.entry_id
-        WHERE jl.account_id = ? AND je.entry_date >= ? AND je.entry_date <= ?
-        ORDER BY je.entry_date ASC
-        LIMIT 1000`,
-      [head.id, data.from, data.to],
-    );
-
-    const shaped = rows.map((r) => ({
-      debit: r.debit,
-      credit: r.credit,
-      narration: r.narration,
-      journal_entries: { voucher_number: r.voucher_number, entry_date: r.entry_date, narration: r.entry_narration, module: r.module },
-    }));
-
+    const report = await cashBankBook(req.user.society_id, data);
     res.json({
-      head,
-      rows: shaped,
-      totals: {
-        debit: shaped.reduce((s, r) => s + Number(r.debit), 0),
-        credit: shaped.reduce((s, r) => s + Number(r.credit), 0),
-      },
+      openingBalance: report.openingBalance, closingBalance: report.closingBalance,
+      head: report.head,
+      heads: report.heads,
+      rows: report.rows.map(row => ({
+        account: row.account, debit: row.receipt, credit: row.payment, narration: row.narration,
+        journal_entries: { voucher_number: row.voucher_number, entry_date: row.date, module: row.module, narration: row.narration },
+      })),
+      totals: { debit: report.totalReceipts, credit: report.totalPayments },
     });
   }),
 );

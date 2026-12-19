@@ -6,6 +6,17 @@ import { dispatchMemberEventNotification } from './notifications.js';
 import { createPendingMembershipFee } from './membership-fees.js';
 import { saveMemberPhoto, saveMemberSignature, deleteMemberPhoto, deleteMemberSignature } from '../lib/member-photos.js';
 
+export async function validateIntroducer(tx, societyId, memberId, introducerId) {
+  if (!introducerId) return null;
+  const row = await tx.queryOne(
+    'SELECT id FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL FOR UPDATE',
+    [introducerId, societyId],
+  );
+  if (!row) throw badRequest('Select an existing introducer from this society');
+  if (row.id === memberId) throw badRequest('A member cannot introduce themselves');
+  return row.id;
+}
+
 /** create_member(): member + KYC + nominees in one transaction. */
 export async function createMember(tx, actor, payload, ip) {
   const kycInput = payload.kyc ?? {};
@@ -21,12 +32,13 @@ export async function createMember(tx, actor, payload, ip) {
   const societyId = payload.society_id || (await defaultSocietyId(tx));
   const memberNumber = await nextSeriesNumber(tx, societyId, 'member');
   const memberId = newId();
+  const introducer = await validateIntroducer(tx, societyId, memberId, payload.introducer_id);
 
   await tx.execute(
     `INSERT INTO members (id, society_id, branch_id, member_number, full_name, guardian_name, date_of_birth, gender,
         mobile, email, address, city, district, state, pincode, occupation, status, joined_date, remarks, created_by,
-        password_hash, must_change_password)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        password_hash, must_change_password, introducer_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       memberId,
       societyId,
@@ -50,6 +62,7 @@ export async function createMember(tx, actor, payload, ip) {
       actor.id,
       payload.password ? await hashPassword(payload.password) : null,
       payload.password ? 0 : 1,
+      introducer,
     ],
   );
 

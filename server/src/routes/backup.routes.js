@@ -1,3 +1,4 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import express from 'express';
 import { z } from 'zod';
 import { requireAuth, requirePermission, requireAnyPermission } from '../lib/auth.js';
@@ -21,7 +22,14 @@ import { query } from '../db.js';
 
 const router = express.Router();
 
-router.use(requireAuth);
+// Full database archives include all societies. Never expose them through a branch session.
+router.use(requireAuth, resolveSociety, requireSocietyBooks, wrap(async (req, _res, next) => {
+  const rows = await query('SELECT id FROM societies LIMIT 2');
+  if (rows.length !== 1 || rows[0].id !== req.user.society_id) {
+    throw forbidden('Database-wide backups require a single-society installation.');
+  }
+  next();
+}));
 
 /*
 |--------------------------------------------------------------------------
@@ -370,20 +378,7 @@ router.post(
       ip: clientIp(req),
     });
 
-    // Run migrations after database restoration so any newly required schema is in place
-    try {
-      const { migrateExpenses } = await import('../services/migrate-expenses.js');
-      await migrateExpenses();
-    } catch (e) {
-      console.error('[restore] post-migration expenses error:', e.message);
-    }
-    try {
-      const { migrateLoanDisbursements } = await import('../services/migrate-loan-disbursements.js');
-      await migrateLoanDisbursements();
-    } catch (e) {
-      console.error('[restore] post-migration loan disbursements error:', e.message);
-    }
-
+    // The staging gate requires the current schema. Never run unverified DDL after commit.
     await logBackupAudit(req.user, {
       action: 'restore',
       recordId: result.restoredFrom,

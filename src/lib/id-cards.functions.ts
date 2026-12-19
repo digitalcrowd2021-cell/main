@@ -1,6 +1,8 @@
 import { memberFetch } from "./member-session";
 import { API_BASE_URL, api, getStoredToken, isJwtExpired } from "@/lib/api";
 import { getMemberToken } from "@/lib/member-api";
+import { Capacitor, registerPlugin } from "@capacitor/core";
+import { isAndroidNative } from "./android-app-lock";
 
 export interface IdCardRecord {
   id: string;
@@ -122,16 +124,53 @@ export interface QrVerificationResponse {
   }>;
 }
 
-async function fetchAuthPdfBlob(path: string, token: string | null): Promise<Blob> {
+export type CardSides = "front" | "back" | "both";
+
+const cardPdf = registerPlugin<{ output(options: { pdf: string; print: boolean }): Promise<void> }>(
+  "UnityCardPdf",
+);
+
+export async function outputMemberCard(blob: Blob, filename?: string) {
+  if (!isAndroidNative()) {
+    if (filename) downloadBlobFile(blob, filename);
+    else printPdfBlob(blob, "card");
+    return;
+  }
+  if (!Capacitor.isPluginAvailable("UnityCardPdf")) {
+    throw new Error("Update the Unity app or open the member portal in your browser to save or print your card.");
+  }
+  const pdf = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read ID card PDF"));
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.readAsDataURL(blob);
+  });
+  await cardPdf.output({ pdf, print: !filename });
+}
+export type SheetOptions = {
+  ids: string[];
+  layout: "paired" | "separate";
+  perPage: number;
+  sides: CardSides;
+  flip: "long" | "short";
+  guides: boolean;
+  mode: "preview" | "download" | "print";
+};
+
+async function fetchAuthPdfBlob(path: string, token: string | null, body?: SheetOptions): Promise<Blob> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
-    method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    method: body ? "POST" : "GET",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
     try {
       const body = await res.json();
-      if (body?.message) msg = body.message;
+      msg = body?.error || body?.message || msg;
     } catch {
       /* ignore */
     }
@@ -151,7 +190,7 @@ export function downloadBlobFile(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function printPdfBlob(blob: Blob) {
+export function printPdfBlob(blob: Blob, paper?: "card" | "a4") {
   const url = URL.createObjectURL(blob);
   const iframe = document.createElement("iframe");
   iframe.style.position = "fixed";
@@ -160,6 +199,9 @@ export function printPdfBlob(blob: Blob) {
   iframe.style.width = "0";
   iframe.style.height = "0";
   iframe.style.border = "0";
+  // Print the PDF document itself. Printing the surrounding HTML introduces
+  // browser margins and can paginate a single physical card.
+  if (paper) iframe.className = "id-print-" + paper;
   iframe.src = url;
   iframe.onload = () => {
     try {
@@ -183,14 +225,18 @@ export const staffIdCardApi = {
     api.post<IdCardPayload>(`/members/${memberId}/id-card/regenerate`, body),
   revokeQr: (memberId: string, reason: string) =>
     api.post<IdCardPayload>(`/members/${memberId}/id-card/revoke-qr`, { reason }),
-  fetchPdfBlob: (memberId: string, mode: "preview" | "download" | "print" = "download") =>
-    fetchAuthPdfBlob(`/members/${memberId}/id-card/pdf?mode=${mode}`, getStoredToken()),
+  fetchPdfBlob: (
+    memberId: string,
+    mode: "preview" | "download" | "print" = "download",
+    sides: CardSides = "both",
+  ) => fetchAuthPdfBlob(`/members/${memberId}/id-card/pdf?mode=${mode}&sides=${sides}`, getStoredToken()),
+  sheets: (body: SheetOptions) => fetchAuthPdfBlob("/members/id-cards/pdf", getStoredToken(), body),
 };
 
 export const memberIdCardApi = {
   get: () => api.get<IdCardPayload>("/member/id-card", getMemberToken()),
-  fetchPdfBlob: async (mode: "preview" | "download" | "print" = "download") => {
-    const response = await memberFetch(`/member/id-card/pdf?mode=${mode}`);
+  fetchPdfBlob: async (mode: "preview" | "download" | "print" = "download", sides: CardSides = "both") => {
+    const response = await memberFetch(`/member/id-card/pdf?mode=${mode}&sides=${sides}`);
     if (!response.ok) throw new Error("Could not load your ID card.");
     return response.blob();
   },

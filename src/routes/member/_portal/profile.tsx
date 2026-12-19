@@ -73,6 +73,7 @@ function MemberProfile() {
               .join(", ")}
           />
           <Row label="Joined" value={member?.joined_date ? formatDate(member.joined_date) : null} />
+          <Row label="Introducer" value={member?.introducer_name || "No Introducer"} />
         </CardContent>
       </Card>
 

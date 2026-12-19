@@ -63,9 +63,13 @@ export const cashOrBankCode = (mode) => {
 
 
 
-/** deposit_liability_code() from the old Postgres schema. */
-export const depositLiabilityCode = (type) =>
-  type === 'fixed' ? '2200' : type === 'recurring' ? '2300' : '2100';
+/** Deposit liability head code by product type: 2100 FD, 2200 RD, 2300 DD. */
+export const depositLiabilityCode = (type) => {
+  if (type === 'fixed') return '2100';
+  if (type === 'recurring') return '2200';
+  if (type === 'daily') return '2300';
+  throw new Error(`Unsupported deposit product type: ${type}`);
+};
 
 
 

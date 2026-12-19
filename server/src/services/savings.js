@@ -1,12 +1,12 @@
 import { checkLockedIdentity } from './withdrawal-verification.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
-import { nextSeriesNumber, postJournal, writeAudit } from './core.js';
+import { assertPeriodUnlocked, nextSeriesNumber, postJournal, writeAudit } from './core.js';
 import { dispatchMemberEventNotification } from './notifications.js';
 
 /** open_savings_account() */
 export async function openSavingsAccount(tx, actor, payload, ip) {
-  const member = await tx.queryOne('SELECT society_id FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL', [payload.member_id, actor.society_id]);
+  const member = await tx.queryOne('SELECT society_id FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL AND (? IS NULL OR branch_id=?)', [payload.member_id, actor.society_id, actor.branch_id ?? null, actor.branch_id ?? null]);
   if (!member) throw notFound('Member not found');
   const societyId = member.society_id;
   const accountNumber = await nextSeriesNumber(tx, societyId, 'savings');
@@ -60,8 +60,8 @@ export async function postSavingsTransaction(tx, actor, payload, ip = null) {
 
   const member = await tx.queryOne(
     `SELECT id, society_id, photo_url, signature_url, photo_version, signature_version
-       FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL FOR UPDATE`,
-    [account.member_id, actor.society_id],
+       FROM members WHERE id = ? AND society_id = ? AND deleted_at IS NULL AND (? IS NULL OR branch_id=?) FOR UPDATE`,
+    [account.member_id, actor.society_id, actor.branch_id ?? null, actor.branch_id ?? null],
   );
   if (!member) throw notFound('Member not found');
   const societyId = member.society_id;
@@ -135,7 +135,9 @@ export async function postSavingsTransaction(tx, actor, payload, ip = null) {
     const dest = await tx.queryOne('SELECT * FROM savings_accounts WHERE id = ? FOR UPDATE', [
       payload.counterparty_account_id,
     ]);
-    if (!dest) throw notFound('Destination account not found');
+    if (!dest || !await tx.queryOne('SELECT id FROM members WHERE id=? AND society_id=? AND deleted_at IS NULL FOR UPDATE',
+      [dest.member_id, societyId])) throw notFound('Destination account not found');
+    if (dest.id === account.id) throw badRequest('Select a different destination account');
     if (Number(account.balance) < amount) {
       throw badRequest(`Insufficient balance (available ${account.balance})`);
     }
@@ -253,7 +255,11 @@ export async function reverseSavingsTransaction(tx, actor, payload, ip) {
     payload.transaction_id,
   ]);
   if (!src || src.society_id !== actor.society_id) throw notFound('Transaction not found');
+  if (!src.journal_entry_id) await assertPeriodUnlocked(tx, src.society_id, date);
   if (src.is_reversed) throw badRequest(`Transaction ${src.txn_number} is already reversed`);
+  if (['transfer_in', 'transfer_out'].includes(src.txn_type)) {
+    throw badRequest('A transfer cannot be reversed one account at a time.');
+  }
   if (src.reversal_of) throw badRequest('A reversal entry cannot itself be reversed');
 
   const account = await tx.queryOne('SELECT * FROM savings_accounts WHERE id = ? FOR UPDATE', [
@@ -283,7 +289,7 @@ export async function reverseSavingsTransaction(tx, actor, payload, ip) {
   let journalId = null;
   if (src.journal_entry_id) {
     const { reverseJournal } = await import('./core.js');
-    journalId = await reverseJournal(tx, actor.id, src.journal_entry_id, date, narration);
+    journalId = await reverseJournal(tx, actor, src.journal_entry_id, date, narration);
   }
 
   const txnId = newId();

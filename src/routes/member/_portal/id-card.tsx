@@ -10,10 +10,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorBanner } from "@/components/ui/loading";
 import {
   IdCardPreviewDialog,
+  CardSideSelect,
   IdCardQrDialog,
   MembershipIdCardView,
 } from "@/components/id-card/membership-id-card-view";
-import { downloadBlobFile, memberIdCardApi, printPdfBlob } from "@/lib/id-cards.functions";
+import { outputMemberCard, memberIdCardApi, type CardSides } from "@/lib/id-cards.functions";
 import { formatDate } from "@/lib/format";
 
 export const Route = createFileRoute("/member/_portal/id-card")({
@@ -28,6 +29,7 @@ export const Route = createFileRoute("/member/_portal/id-card")({
 
 function MemberIdCardPage() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [sides, setSides] = useState<CardSides>("both");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
 
@@ -40,9 +42,9 @@ function MemberIdCardPage() {
     if (!data?.member) return;
     setBusyAction("download");
     try {
-      const blob = await memberIdCardApi.fetchPdfBlob("download");
+      const blob = await memberIdCardApi.fetchPdfBlob("download", sides);
       const safeNo = String(data.member.member_number || "MEMBER").replace(/[^a-zA-Z0-9._-]+/g, "-");
-      downloadBlobFile(blob, `Unity_ID_Card_${safeNo}.pdf`);
+      await outputMemberCard(blob, `Unity_ID_Card_${safeNo}.pdf`);
       toast.success("ID Card PDF downloaded.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not download ID Card PDF");
@@ -54,8 +56,8 @@ function MemberIdCardPage() {
   async function handlePrintPdf() {
     setBusyAction("print");
     try {
-      const blob = await memberIdCardApi.fetchPdfBlob("print");
-      printPdfBlob(blob);
+      const blob = await memberIdCardApi.fetchPdfBlob("print", sides);
+      await outputMemberCard(blob);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not print ID Card");
     } finally {
@@ -136,6 +138,7 @@ function MemberIdCardPage() {
               </div>
 
               <MembershipIdCardView payload={data} />
+              <CardSideSelect sides={sides} onChange={setSides} />
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <Button type="button" variant="outline" onClick={() => setPreviewOpen(true)}>
@@ -177,6 +180,8 @@ function MemberIdCardPage() {
       </Card>
 
       <IdCardPreviewDialog
+        sides={sides}
+        onSidesChange={setSides}
         open={previewOpen}
         onOpenChange={setPreviewOpen}
         payload={data ?? null}

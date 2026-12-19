@@ -7,8 +7,8 @@ export const caAuditApi = {
   generalLedger: (accountCode: string, from: string, to: string) =>
     api.post<any>("/ca-audit/general-ledger", { accountCode, from, to }),
   voucherDetail: (entryId: string) => api.post<any>("/ca-audit/voucher-detail", { entryId }),
-  cashBankBook: (book: "cash" | "bank", from: string, to: string) =>
-    api.post<any>("/ca-audit/cash-bank-book", { book, from, to }),
+  cashBankBook: (book: "cash" | "bank", from: string, to: string, accountId?: string) =>
+    api.post<any>("/ca-audit/cash-bank-book", { book, from, to, accountId }),
   auditReports: (from: string, to: string) => api.post<any>("/ca-audit/audit-reports", { from, to }),
   postAuditFee: (payload: {
     treatment: "expense" | "income";

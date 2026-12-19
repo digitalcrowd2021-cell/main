@@ -71,14 +71,14 @@ function DepositReports() {
 
     <ReportFilters period={period} onChange={setPeriod} fyStart={fyStart} />
 
-    <Stagger className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <Stagger className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard label="Collection total" value={collections.total} format={formatCurrency} tone="primary" icon={WalletMinimal} hint={periodLabel(period)} />
       <StatCard label="Transactions" value={collections.count} format={formatNumber} icon={Receipt} />
       <StatCard label="Cash" value={collections.cash} format={formatCurrency} icon={Banknote} />
       <StatCard label="Bank" value={collections.bank} format={formatCurrency} icon={Landmark} />
     </Stagger>
 
-    <div className="grid gap-6 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <FadeIn>
         <Card>
           <CardHeader><CardTitle>DD / FD / RD balances</CardTitle></CardHeader>
@@ -98,13 +98,13 @@ function DepositReports() {
 
       <FadeIn delay={0.08}>
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
             <CardTitle>Upcoming maturities</CardTitle>
             <ExportActions reportTitle="Deposit Maturity Pipeline" fileName="deposit-maturity-pipeline" range={periodLabel(period)} columns={maturityColumns} rows={pipeline} />
           </CardHeader>
           <CardContent className="space-y-2">
             {pipeline.slice(0, 8).map((a) => (
-              <div key={a.account_number} className="flex justify-between gap-3 border-b pb-2 text-sm last:border-0">
+              <div key={a.account_number} className="flex flex-wrap justify-between gap-3 border-b pb-2 text-sm [overflow-wrap:anywhere] last:border-0">
                 <div>
                   <p className="font-medium">{a.account_number} · {a.members?.full_name}</p>
                   <p className="text-xs text-muted-foreground">{formatDate(a.maturity_date)}</p>

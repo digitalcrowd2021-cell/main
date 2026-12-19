@@ -60,9 +60,9 @@ function MemberDashboard() {
   const fdBalance = fdAccounts.reduce((sum: number, a: any) => sum + Number(a.balance ?? 0), 0);
   const primaryFd = fdAccounts[0];
 
-  const rdAccounts = (deposits.data?.accounts ?? []).filter((a: any) => a.deposit_type === "recurring");
+  const rdAccounts = (deposits.data?.accounts ?? []).filter((a: any) => a.deposit_type === "recurring" || a.deposit_type === "daily");
   const rdBalance = rdAccounts.reduce((sum: number, a: any) => sum + Number(a.balance ?? 0), 0);
-  const primaryRd = rdAccounts[0];
+  const primaryRd = rdAccounts.length === 1 && rdAccounts[0].deposit_type === "recurring" ? rdAccounts[0] : null;
 
   const loan = (loans.data?.loans ?? [])[0];
   const pendingLoanAmount = loan ? Number(loan.pending_loan_balance ?? 0) : 0;
@@ -248,20 +248,20 @@ function MemberDashboard() {
                   <span className="grid size-9 place-items-center rounded-xl bg-[#D1FAE5] text-[#065F46] lg:size-10">
                     <Repeat className="size-4.5" />
                   </span>
-                  {primaryRd && (primaryRd.installments_total || primaryRd.tenure_months) ? (
+                  {primaryRd?.installments_total ? (
                     <span className="rounded-full bg-[#D1FAE5] px-2.5 py-1 text-[11px] font-semibold text-[#065F46] lg:text-[12px] tabular-nums">
-                      {primaryRd.installments_paid ?? 0}/{primaryRd.installments_total ?? primaryRd.tenure_months} Paid
+                      {primaryRd.installments_paid ?? 0}/{primaryRd.installments_total} Paid
                     </span>
                   ) : null}
                 </div>
                 <div>
-                  <p className="text-xs font-medium text-[#64748B] lg:text-[14px] lg:text-[#434655]">RD Account</p>
+                  <p className="text-xs font-medium text-[#64748B] lg:text-[14px] lg:text-[#434655]">Recurring &amp; daily deposits</p>
                   <p className="mt-0.5 text-base font-bold text-[#0F2357] tabular-nums sm:text-lg lg:text-[22px] lg:text-[#191B23]">
                     {deposits.isLoading ? "—" : deposits.isError ? "Unavailable" : formatCurrency(rdBalance)}
                   </p>
                   <p className="mt-1 truncate text-[11px] text-[#64748B] lg:text-[12px] lg:text-[#434655]">
                     {primaryRd?.installment_amount
-                      ? `${formatCurrency(primaryRd.installment_amount)} / month`
+                      ? `${formatCurrency(primaryRd.installment_amount)} / ${primaryRd.installment_frequency === "daily" ? "day" : primaryRd.installment_frequency === "weekly" ? "week" : "month"}`
                       : `${rdAccounts.length} account(s)`}
                   </p>
                 </div>

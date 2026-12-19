@@ -46,6 +46,6 @@ export const getTrialBalance = createServerFn({ method: "POST" })
 export const getCashBankBook = createServerFn({ method: "POST" })
   .middleware([requireApiAuth])
   .validator((input: unknown) =>
-    z.object({ book: z.enum(["cash", "bank"]), from: z.string(), to: z.string() }).parse(input),
+    z.object({ accountId: z.string().uuid().optional(), book: z.enum(["cash", "bank"]), from: z.string(), to: z.string() }).parse(input),
   )
   .handler(async ({ data, context }) => context.api.post("/accounting/cash-bank-book", data));

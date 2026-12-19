@@ -160,7 +160,7 @@ function ReconciliationPage() {
         )}
       </FadeIn>
 
-      <Stagger className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Stagger className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="System expected" value={Number(expected.total ?? 0)} format={formatCurrency} tone="primary" icon={Scale} hint={`${formatNumber(Number(expected.count ?? 0))} entries`} />
         <StatCard label="Counted" value={counted} format={formatCurrency} />
         <StatCard
@@ -174,7 +174,7 @@ function ReconciliationPage() {
         <StatCard label="Adjustments (not counted)" value={Number(expected.adjustment ?? 0)} format={formatCurrency} tone="warning" />
       </Stagger>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Match by payment mode</CardTitle>

@@ -1,3 +1,5 @@
+import { shareStatement } from '../services/share-statement.js';
+import { resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne } from '../db.js';
@@ -9,18 +11,19 @@ const router = Router();
 
 router.post(
   '/member',
+  resolveSociety,
   requirePermission('members', 'view'),
   wrap(async (req, res) => {
     const data = parse(z.object({ memberId: z.string().uuid(), from: z.string(), to: z.string() }), req.body);
 
     const member = await queryOne(
       `SELECT id, member_number, full_name, guardian_name, mobile, address, city, state, pincode, joined_date, status
-         FROM members WHERE id = ?`,
-      [data.memberId],
+         FROM members WHERE id = ? AND society_id = ? AND (? IS NULL OR branch_id = ?)`,
+      [data.memberId, req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null],
     );
     if (!member) throw notFound('Member not found');
 
-    const societyRow = await queryOne('SELECT * FROM societies ORDER BY created_at LIMIT 1');
+    const societyRow = await queryOne('SELECT * FROM societies WHERE id = ?', [req.user.society_id]);
     const society = societyRow
       ? {
           ...societyRow,
@@ -30,12 +33,8 @@ router.post(
         }
       : null;
 
-    const shareTxns = await query(
-      `SELECT * FROM share_transactions
-        WHERE member_id = ? AND txn_date >= ? AND txn_date <= ?
-        ORDER BY txn_date`,
-      [data.memberId, data.from, data.to],
-    );
+    const shareTxns = await shareStatement(req.user, data);
+    const shareInflow = t => ['purchase', 'transfer_in', 'reversal_in', 'adjustment_credit'].includes(t.txn_type);
 
     const savingsAccounts = await query('SELECT * FROM savings_accounts WHERE member_id = ?', [data.memberId]);
     const accountIds = savingsAccounts.map((a) => a.id);
@@ -46,7 +45,7 @@ router.post(
       savingsTxns = await query(
         `SELECT txn_date, txn_type, amount, balance_after, receipt_number, txn_number, narration
            FROM savings_transactions
-          WHERE savings_account_id IN (${placeholders}) AND txn_date >= ? AND txn_date <= ?
+          WHERE consolidated_into_txn_id IS NULL AND savings_account_id IN (${placeholders}) AND txn_date >= ? AND txn_date <= ?
           ORDER BY txn_date`,
         [...accountIds, data.from, data.to],
       );
@@ -118,7 +117,7 @@ router.post(
     }
 
     const shareRows = shareTxns.map((t) => {
-      const inflow = t.txn_type === 'purchase';
+      const inflow = shareInflow(t);
       return {
         date: t.txn_date,
         section: 'share',
@@ -134,7 +133,7 @@ router.post(
     });
 
     const savingsRows = savingsTxns.map((t) => {
-      const credit = ['deposit', 'interest', 'transfer_in'].includes(t.txn_type);
+      const credit = ['deposit', 'interest', 'transfer_in', 'adjustment_credit', 'reversal_credit', 'principal_correction_credit'].includes(t.txn_type);
       return {
         date: t.txn_date,
         section: 'savings',
@@ -213,7 +212,7 @@ router.post(
         debit: rows.reduce((s, r) => s + r.debit, 0),
         credit: rows.reduce((s, r) => s + r.credit, 0),
         shareValue: shareTxns.reduce(
-          (s, t) => (t.txn_type === 'purchase' ? s + Number(t.amount) : s - Number(t.amount)),
+          (s, t) => (shareInflow(t) ? s + Number(t.amount) : s - Number(t.amount)),
           0,
         ),
         savingsBalance: savingsAccounts.reduce((s, a) => s + Number(a.balance), 0),

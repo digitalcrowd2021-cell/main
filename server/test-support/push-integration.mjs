@@ -132,10 +132,29 @@ try {
   await Promise.all([worker(),worker()]);
   assert.equal(seen.length, 2);
   assert.equal(new Set(seen).size, 2);
+  const accepted = await query('SELECT status,delivered_at FROM transaction_notifications WHERE in_app_id=?', [bell[0].id]);
+  assert.equal(accepted.length, 2);
+  assert.ok(accepted.every(r => r.status === 'sent' && !r.delivered_at));
+  const resetPending = () => execute("UPDATE transaction_notifications SET status='pending',next_retry_at=NULL,attempt_count=1 WHERE in_app_id=?", [bell[0].id]);
+  for (const [enabled, disabled] of [[0, []], [1, ['savings_deposit']]]) {
+    await execute('UPDATE notification_settings SET push_enabled=?, disabled_events_json=? WHERE society_id=?',
+      [enabled, JSON.stringify(disabled), society]);
+    await resetPending();
+    assert.equal((await worker()).failed, 2);
+    assert.equal(seen.length, 2);
+  }
+  await execute("UPDATE notification_settings SET push_enabled=1, disabled_events_json='[]' WHERE society_id=?", [society]);
+  console.log('PASS queued pushes suppressed after disabling push or the event');
   await logoutMember({headers:{cookie:'cs_member_rt='+raw},get:()=>''}, {cookie:()=>{}});
   assert.equal((await queryOne('SELECT COUNT(*) n FROM member_device_tokens WHERE is_active=1')).n, 1);
   await assert.rejects(registerPushDevice(member, session, original));
   console.log('PASS concurrent queue claims and device-specific logout');
+  await execute('UPDATE refresh_tokens SET expires_at=DATE_SUB(NOW(),INTERVAL 1 DAY) WHERE family_id=?', [second]);
+  await resetPending();
+  assert.equal((await worker()).failed, 2);
+  assert.equal(seen.length, 2);
+  assert.equal((await send('announcement')).queued, 0);
+  console.log('PASS acceptance distinct from receipt and no delivery after logout or expiry');
 } finally {
   await fixture.close();
 }

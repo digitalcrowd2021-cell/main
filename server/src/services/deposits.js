@@ -1,6 +1,6 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, depositLiabilityCode, money, newId, orNull, today } from '../lib/util.js';
-import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { assertPeriodUnlocked, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
 import { dispatchMemberEventNotification } from './notifications.js';
 
 const CREDIT_TYPES = ['opening', 'collection', 'installment', 'deposit', 'interest', 'reversal_credit'];
@@ -10,7 +10,7 @@ const CLOSING_TYPES = ['maturity', 'closure', 'refund'];
 export async function openDepositAccount(tx, actor, payload, ip) {
   const product = await tx.queryOne('SELECT * FROM deposit_products WHERE id = ?', [payload.product_id]);
   if (!product) throw notFound('Deposit product not found');
-  const member = await tx.queryOne('SELECT society_id FROM members WHERE id = ?', [payload.member_id]);
+  const member = await tx.queryOne('SELECT society_id FROM members WHERE id=? AND society_id=? AND deleted_at IS NULL AND (? IS NULL OR branch_id=?)', [payload.member_id, actor.society_id, actor.branch_id ?? null, actor.branch_id ?? null]);
   if (!member) throw notFound('Member not found');
   const societyId = member.society_id;
   if (product.society_id !== societyId) throw badRequest('Product and member belong to different societies');
@@ -116,13 +116,15 @@ export async function openDepositAccount(tx, actor, payload, ip) {
   });
 
   tx.onCommit(() => {
+    const isDaily = product.product_type === 'daily';
     const isFd = product.product_type === 'fixed';
     void dispatchMemberEventNotification({
       memberId: payload.member_id,
-      eventType: isFd ? 'fd_created' : 'rd_created',
-      title: isFd ? 'Fixed Deposit Created' : 'RD Account Created',
+      eventType: isFd ? 'fd_created' : isDaily ? 'daily_deposit_created' : 'rd_created',
+      title: isFd ? 'Fixed Deposit Created' : isDaily ? 'Daily Deposit Created' : 'RD Account Created',
       message: isFd
         ? `Fixed Deposit ${accountNumber} opened for ₹${Number(amount || 0).toFixed(2)}.`
+        : isDaily ? `Daily deposit ${accountNumber} opened.`
         : `Recurring Deposit ${accountNumber} opened with instalment ₹${Number(payload.installment_amount || amount || 0).toFixed(2)}.`,
       idempotencyBase: `dep_open:${accountId}`,
       deepLink: isFd ? '/member/fd' : '/member/rd',
@@ -145,7 +147,11 @@ export async function postDepositTransaction(tx, actor, payload, ip) {
   const account = await tx.queryOne('SELECT * FROM deposit_accounts WHERE id = ? FOR UPDATE', [
     payload.deposit_account_id,
   ]);
-  if (!account) throw notFound('Deposit account not found');
+  if (!account || account.society_id !== actor.society_id ||
+      !await tx.queryOne('SELECT id FROM members WHERE id=? AND society_id=? AND deleted_at IS NULL AND (? IS NULL OR branch_id=?)',
+        [account.member_id, actor.society_id, actor.branch_id ?? null, actor.branch_id ?? null])) {
+    throw notFound('Deposit account not found');
+  }
   if (account.status !== 'active' && !CLOSING_TYPES.includes(type)) throw badRequest('Deposit account is not active');
 
   const isCredit = CREDIT_TYPES.includes(type);
@@ -166,7 +172,7 @@ export async function postDepositTransaction(tx, actor, payload, ip) {
   if (type === 'interest') {
     narration = payload.narration || 'Deposit interest posting';
     lines = [
-      { code: '5100', debit: amount, credit: 0 },
+      { code: '5000', debit: amount, credit: 0 },
       { code: liability, credit: amount, debit: 0, member_id: account.member_id },
     ];
   } else if (isCredit) {
@@ -237,8 +243,8 @@ export async function postDepositTransaction(tx, actor, payload, ip) {
       void dispatchMemberEventNotification({
         memberId: account.member_id,
         eventType: 'rd_instalment_paid',
-        title: 'RD Instalment Payment Successful',
-        message: `RD instalment of ₹${Number(amount).toFixed(2)} received for ${account.account_number}. Receipt: ${receiptNumber}.`,
+        title: type === 'installment' ? 'RD Instalment Payment Successful' : 'Recurring Deposit Payment Received',
+        message: `${type === 'installment' ? 'RD instalment' : 'Deposit'} of ₹${Number(amount).toFixed(2)} received for ${account.account_number}. Receipt: ${receiptNumber}.`,
         idempotencyBase: `rd_paid:${txnId}`,
         deepLink: '/member/rd',
       });
@@ -248,8 +254,8 @@ export async function postDepositTransaction(tx, actor, payload, ip) {
     tx.onCommit(() => {
       void dispatchMemberEventNotification({
         memberId: account.member_id,
-        eventType: isFd ? 'fd_closed' : 'rd_matured',
-        title: isFd ? 'Fixed Deposit Closed' : 'RD Account Matured',
+        eventType: isFd ? 'fd_closed' : account.deposit_type === 'daily' ? 'daily_deposit_closed' : 'rd_matured',
+        title: isFd ? 'Fixed Deposit Closed' : account.deposit_type === 'daily' ? 'Daily Deposit Closed' : 'RD Account Matured',
         message: `Deposit account ${account.account_number} processed for ₹${Number(amount).toFixed(2)}.`,
         idempotencyBase: `dep_close:${txnId}`,
         deepLink: isFd ? '/member/fd' : '/member/rd',
@@ -267,7 +273,8 @@ export async function reverseDepositTransaction(tx, actor, payload, ip) {
   const date = payload.txn_date || today();
 
   const src = await tx.queryOne('SELECT * FROM deposit_transactions WHERE id = ? FOR UPDATE', [payload.transaction_id]);
-  if (!src) throw notFound('Transaction not found');
+  if (!src || src.society_id !== actor.society_id) throw notFound('Transaction not found');
+  if (!src.journal_entry_id) await assertPeriodUnlocked(tx, src.society_id, date);
   if (src.is_reversed) throw badRequest(`Transaction ${src.txn_number} is already reversed`);
   if (src.reversal_of) throw badRequest('A reversal entry cannot itself be reversed');
 
@@ -297,7 +304,7 @@ export async function reverseDepositTransaction(tx, actor, payload, ip) {
   const narration = `Reversal of ${src.txn_number} — ${reason}`;
   let journalId = null;
   if (src.journal_entry_id) {
-    journalId = await reverseJournal(tx, actor.id, src.journal_entry_id, date, narration);
+    journalId = await reverseJournal(tx, actor, src.journal_entry_id, date, narration);
   }
 
   const txnId = newId();

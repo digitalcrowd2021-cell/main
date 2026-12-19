@@ -19,23 +19,23 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import Autoplay from "embla-carousel-autoplay";
-import {
-  Carousel,
-  CarouselContent,
-  CarouselItem,
-  type CarouselApi,
-} from "@/components/ui/carousel";
+import { Carousel, CarouselContent, CarouselItem, type CarouselApi } from "@/components/ui/carousel";
 import { memberState } from "@/lib/member-session";
 import { memberLogin } from "@/lib/member-api";
 
 export const Route = createFileRoute("/member/login")({
-  validateSearch: (search: Record<string, unknown>): { expired?: string | undefined; redirect?: string | undefined } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { expired?: string | undefined; redirect?: string | undefined } => ({
     expired: typeof search["expired"] === "string" ? search["expired"] : undefined,
     redirect: typeof search["redirect"] === "string" ? search["redirect"] : undefined,
   }),
   head: () => ({
     meta: [
+      {
+        name: "viewport",
+        content: "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content",
+      },
       { title: "Member Login — Unity Mutually Aided Thrift & Credit" },
       {
         name: "description",
@@ -87,7 +87,39 @@ const MEMBER_ADS = [
   },
 ];
 
+function useCurrentSlide(api: CarouselApi) {
+  const [slide, setSlide] = useState(0);
+  useEffect(() => {
+    if (!api) return;
+    const update = () => setSlide(api.selectedScrollSnap());
+    update();
+    api.on("select", update).on("reInit", update);
+    return () => {
+      api.off("select", update).off("reInit", update);
+    };
+  }, [api]);
+  return slide;
+}
+
 function MemberLogin() {
+  const loginRef = useRef<HTMLDivElement>(null);
+  // WebViews can resize the layout viewport. Some mobile browsers resize only
+  // the visual viewport, leaving the keyboard over the focused field.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    function resize() {
+      const root = loginRef.current;
+      if (!root || !viewport || viewport.scale !== 1) return;
+      root.style.setProperty("--login-height", viewport.height + "px");
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && root.contains(active)) {
+        active.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
+    resize();
+    viewport?.addEventListener("resize", resize);
+    return () => viewport?.removeEventListener("resize", resize);
+  }, []);
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
   const [formError, setFormError] = useState<string | null>(memberState().message ?? null);
@@ -97,30 +129,8 @@ function MemberLogin() {
 
   const [carouselApi, setCarouselApi] = useState<CarouselApi>();
   const [desktopCarouselApi, setDesktopCarouselApi] = useState<CarouselApi>();
-  const [currentSlide, setCurrentSlide] = useState(0);
-
-  const autoplayPlugin = useRef(
-    Autoplay({ delay: 5000, stopOnInteraction: false, stopOnMouseEnter: true })
-  );
-  const desktopAutoplayPlugin = useRef(
-    Autoplay({ delay: 5000, stopOnInteraction: false, stopOnMouseEnter: true })
-  );
-
-  useEffect(() => {
-    if (!carouselApi) return;
-    setCurrentSlide(carouselApi.selectedScrollSnap());
-    carouselApi.on("select", () => {
-      setCurrentSlide(carouselApi.selectedScrollSnap());
-    });
-  }, [carouselApi]);
-
-  useEffect(() => {
-    if (!desktopCarouselApi) return;
-    setCurrentSlide(desktopCarouselApi.selectedScrollSnap());
-    desktopCarouselApi.on("select", () => {
-      setCurrentSlide(desktopCarouselApi.selectedScrollSnap());
-    });
-  }, [desktopCarouselApi]);
+  const currentSlide = useCurrentSlide(carouselApi);
+  const desktopSlide = useCurrentSlide(desktopCarouselApi);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -150,7 +160,7 @@ function MemberLogin() {
 
   if (busy) {
     return (
-      <div className="min-h-[100dvh] w-full bg-[#FBF8FF] text-[#1B1B20] antialiased">
+      <div ref={loginRef} className="member-login min-h-[100dvh] w-full bg-[#FBF8FF] text-[#1B1B20] antialiased">
         <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col justify-between bg-[#FBF8FF] px-5 py-5">
           <header className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
@@ -280,7 +290,10 @@ function MemberLogin() {
   }
 
   return (
-    <div className="min-h-[100dvh] w-full bg-[#FBF8FF] text-[#191B23] antialiased lg:bg-[#F4F7FC]">
+    <div
+      ref={loginRef}
+      className="member-login min-h-[100dvh] w-full bg-[#FBF8FF] text-[#191B23] antialiased lg:bg-[#F4F7FC]"
+    >
       {/* Desktop Split-Screen Layout (lg and above) */}
       <div className="hidden min-h-[100dvh] lg:grid lg:grid-cols-12">
         {/* Left Brand & Member Benefits Panel */}
@@ -316,11 +329,10 @@ function MemberLogin() {
             </div>
 
             <div className="flex flex-col gap-3">
-              <h1 className="text-[40px] font-bold leading-[48px] tracking-[-0.75px] text-white">
-                Member Login
-              </h1>
+              <h1 className="text-[40px] font-bold leading-[48px] tracking-[-0.75px] text-white">Member Login</h1>
               <p className="max-w-prose text-[15px] leading-[22px] text-[#B5C4FF]">
-                Sign in with your registered mobile number and password to manage savings, deposits, loans, and transfers.
+                Sign in with your registered mobile number and password to manage savings, deposits, loans, and
+                transfers.
               </p>
             </div>
           </div>
@@ -346,7 +358,7 @@ function MemberLogin() {
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <span className="text-[12px] font-medium leading-4 text-[#B5C4FF] tabular-nums">
-                  {currentSlide + 1} / {MEMBER_ADS.length}
+                  {desktopSlide + 1} / {MEMBER_ADS.length}
                 </span>
                 <button
                   type="button"
@@ -361,15 +373,14 @@ function MemberLogin() {
 
             <Carousel
               setApi={setDesktopCarouselApi}
-              plugins={[desktopAutoplayPlugin.current]}
-              opts={{ loop: true, align: "start" }}
+              opts={{ loop: true, align: "start", watchDrag: false }}
               className="w-full"
             >
               <CarouselContent className="-ml-3">
                 {MEMBER_ADS.map((ad, idx) => (
                   <CarouselItem key={ad.id} className="basis-full pl-3">
                     <article className="overflow-hidden rounded-[16px] bg-white text-[#191B23] shadow-md">
-                      <div className="relative w-full overflow-hidden bg-[#0F1E4A]">
+                      <div className="relative aspect-video w-full overflow-hidden bg-[#0F1E4A]">
                         {!failedImages[ad.id] ? (
                           <img
                             src={ad.image}
@@ -379,7 +390,7 @@ function MemberLogin() {
                             loading={idx === 0 ? "eager" : "lazy"}
                             decoding="async"
                             onError={() => setFailedImages((prev) => ({ ...prev, [ad.id]: true }))}
-                            className="block h-auto w-full object-contain"
+                            className="block h-full w-full object-contain"
                           />
                         ) : (
                           <div className="flex aspect-video w-full items-center justify-center p-6 text-center text-xs font-medium text-[#DCE2FF]">
@@ -394,9 +405,7 @@ function MemberLogin() {
                               {ad.badge}
                             </span>
                           )}
-                          <h3 className="text-[16px] font-semibold leading-[22px] text-[#191B23]">
-                            {ad.title}
-                          </h3>
+                          <h3 className="text-[16px] font-semibold leading-[22px] text-[#191B23]">{ad.title}</h3>
                           <p className="text-[12px] leading-[16px] text-[#434655]">{ad.subtitle}</p>
                         </div>
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0039A8] text-white">
@@ -416,9 +425,7 @@ function MemberLogin() {
           <article className="flex w-full max-w-md flex-col gap-6 rounded-[20px] border border-[#D5DCE8] bg-white p-8 shadow-sm">
             <header className="flex items-start justify-between gap-4">
               <div className="flex flex-col gap-1">
-                <h2 className="text-[22px] font-bold leading-[28px] tracking-[-0.25px] text-[#191B23]">
-                  Sign in
-                </h2>
+                <h2 className="text-[22px] font-bold leading-[28px] tracking-[-0.25px] text-[#191B23]">Sign in</h2>
                 <p className="text-[14px] leading-[20px] text-[#434655]">
                   Your registered mobile number is your login ID.
                 </p>
@@ -526,8 +533,8 @@ function MemberLogin() {
       </div>
 
       {/* Mobile Layout (below lg) */}
-      <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col bg-[#FBF8FF] text-[#1B1B20] lg:hidden">
-        <header className="relative overflow-hidden bg-[#001456] px-5 pb-12 pt-5 text-white">
+      <div className="mx-auto flex min-h-full w-full max-w-[430px] flex-col bg-[#FBF8FF] text-[#1B1B20] lg:hidden">
+        <header className="relative shrink-0 overflow-hidden bg-[#001456] px-5 pb-12 pt-[calc(1.25rem+env(safe-area-inset-top))] text-white">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[#1A2B6D] opacity-70"
@@ -577,7 +584,7 @@ function MemberLogin() {
           </div>
         </header>
 
-        <main className="relative z-20 -mt-6 flex flex-1 flex-col gap-6 px-5 pb-[max(1.75rem,env(safe-area-inset-bottom))]">
+        <main className="relative z-20 -mt-6 flex min-w-0 flex-col gap-6 px-5 pb-[max(1.75rem,env(safe-area-inset-bottom))]">
           <article className="flex w-full flex-col gap-4 rounded-[20px] border border-[#C6C5D2]/60 bg-white p-5 shadow-[0_12px_32px_-8px_rgba(0,20,86,0.10)]">
             <header className="flex flex-col gap-1">
               <h2 className="text-[20px] font-semibold leading-[26px] tracking-[-0.1px] text-[#1B1B20]">
@@ -688,7 +695,7 @@ function MemberLogin() {
             </form>
           </article>
 
-          <section aria-label="Member Benefits and Schemes" className="flex flex-col gap-3">
+          <section aria-label="Member Benefits and Schemes" className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <span
@@ -729,15 +736,14 @@ function MemberLogin() {
 
             <Carousel
               setApi={setCarouselApi}
-              plugins={[autoplayPlugin.current]}
-              opts={{ loop: true, align: "start" }}
+              opts={{ loop: true, align: "start", watchDrag: false }}
               className="w-full"
             >
               <CarouselContent className="-ml-3">
                 {MEMBER_ADS.map((ad, idx) => (
                   <CarouselItem key={ad.id} className="basis-full pl-3">
                     <article className="w-full overflow-hidden rounded-[20px] border border-[#C6C5D2]/40 bg-[#001456] shadow-[0_12px_28px_-8px_rgba(0,20,86,0.18)]">
-                      <div className="relative w-full overflow-hidden bg-[#0F1E4A]">
+                      <div className="relative aspect-video w-full overflow-hidden bg-[#0F1E4A]">
                         {!failedImages[ad.id] ? (
                           <img
                             src={ad.image}
@@ -747,7 +753,8 @@ function MemberLogin() {
                             loading={idx === 0 ? "eager" : "lazy"}
                             decoding="async"
                             onError={() => setFailedImages((prev) => ({ ...prev, [ad.id]: true }))}
-                            className="block h-auto w-full object-contain"
+                            draggable={false}
+                            className="block h-full w-full object-contain"
                           />
                         ) : (
                           <div className="flex aspect-video w-full items-center justify-center p-6 text-center text-xs font-medium text-[#DCE2FF]">
@@ -766,9 +773,7 @@ function MemberLogin() {
                         <h3 className="text-[18px] font-semibold leading-[24px] tracking-[-0.1px] text-white">
                           {ad.title}
                         </h3>
-                        <p className="text-[13px] leading-[18px] text-[#DCE2FF]">
-                          {ad.subtitle}
-                        </p>
+                        <p className="text-[13px] leading-[18px] text-[#DCE2FF]">{ad.subtitle}</p>
                       </div>
                     </article>
                   </CarouselItem>

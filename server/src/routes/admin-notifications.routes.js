@@ -1,3 +1,4 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { execute, query, queryOne, transaction } from '../db.js';
@@ -21,19 +22,25 @@ router.use((req, _res, next) => {
   next();
 });
 
+router.use(resolveSociety, requireSocietyBooks);
+
 router.get(
   '/overview',
-  wrap(async (_req, res) => {
-    const societyId = await defaultSocietyId({ queryOne });
+  wrap(async (req, res) => {
+    const societyId = req.user.society_id;
     const [settings, templates, deviceCountRow, statsRows] = await Promise.all([
-      queryOne(`SELECT * FROM notification_settings WHERE society_id = ? LIMIT 1`, [societyId]),
+      queryOne(`SELECT ns.*, dd.setting_value AS daily_enabled
+                  FROM notification_settings ns
+                  LEFT JOIN system_settings dd ON dd.society_id=ns.society_id AND dd.setting_key='daily_deposit_reminders'
+                 WHERE ns.society_id = ? LIMIT 1`, [societyId]),
       query(`SELECT * FROM notification_templates ORDER BY category, event_key`),
-      queryOne(`SELECT COUNT(*) AS active_devices, COUNT(DISTINCT member_id) AS active_members FROM member_device_tokens WHERE is_active = 1`),
+      queryOne(`SELECT COUNT(*) AS active_devices, COUNT(DISTINCT d.member_id) AS active_members FROM member_device_tokens d
+                 JOIN members m ON m.id=d.member_id WHERE d.is_active=1 AND m.society_id=?`, [societyId]),
       query(
-        `SELECT status, COUNT(*) AS cnt
-           FROM transaction_notifications
-          WHERE channel = 'push'
-          GROUP BY status`,
+        `SELECT tn.status, COUNT(*) AS cnt
+           FROM transaction_notifications tn JOIN members m ON m.id=tn.member_id
+          WHERE tn.channel='push' AND m.society_id=?
+          GROUP BY tn.status`, [societyId],
       ),
     ]);
 
@@ -51,6 +58,7 @@ router.get(
             emi_reminders_enabled: !!settings.emi_reminders_enabled,
             fd_reminders_enabled: !!settings.fd_reminders_enabled,
             rd_reminders_enabled: !!settings.rd_reminders_enabled,
+            daily_reminders_enabled: parseJson(settings.daily_enabled) === true,
             disabled_events: parseJson(settings.disabled_events_json) ?? [],
           }
         : null,
@@ -73,6 +81,7 @@ router.put(
         emi_reminders_enabled: z.boolean().optional(),
         fd_reminders_enabled: z.boolean().optional(),
         rd_reminders_enabled: z.boolean().optional(),
+        daily_reminders_enabled: z.boolean().optional(),
         reminder_time_ist: z.string().regex(/^\d{2}:\d{2}$/, 'Time must be HH:MM').optional(),
         emi_days_before: z.string().max(32).optional(),
         emi_overdue_days: z.string().max(32).optional(),
@@ -83,8 +92,16 @@ router.put(
       req.body ?? {},
     );
 
-    const societyId = await defaultSocietyId({ queryOne });
+    const societyId = req.user.society_id;
     await transaction(async (tx) => {
+      if (data.daily_reminders_enabled !== undefined) {
+        await tx.execute(
+          `INSERT INTO system_settings (id,society_id,setting_key,setting_value)
+           VALUES (UUID(),?,'daily_deposit_reminders',?)
+           ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)`,
+          [societyId, JSON.stringify(data.daily_reminders_enabled)],
+        );
+      }
       await tx.execute(
         `UPDATE notification_settings
             SET push_enabled = COALESCE(?, push_enabled),
@@ -165,8 +182,8 @@ router.get(
     const pageSize = Math.min(100, Math.max(10, Number(req.query.pageSize || 30)));
     const offset = (page - 1) * pageSize;
 
-    const where = [];
-    const params = [];
+    const where = ['EXISTS (SELECT 1 FROM members owner WHERE owner.id=tn.member_id AND owner.society_id=?)'];
+    const params = [req.user.society_id];
     if (status && status !== 'all') {
       where.push('tn.status = ?');
       params.push(status);
@@ -199,21 +216,22 @@ router.get(
 
 router.post(
   '/retry-failed',
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
     await execute(
       `UPDATE transaction_notifications
           SET status = 'pending', attempt_count = 0, next_retry_at = NULL, error_message = NULL
-        WHERE status = 'failed' AND channel != 'in_app'`,
+        WHERE status = 'failed' AND channel != 'in_app'
+          AND member_id IN (SELECT id FROM members WHERE society_id=?)`, [req.user.society_id],
     );
-    const result = await processNotificationQueue({ limit: 50 });
+    const result = await processNotificationQueue({ limit: 50, societyId: req.user.society_id });
     res.json({ ok: true, ...result });
   }),
 );
 
 router.post(
   '/run-reminders',
-  wrap(async (_req, res) => {
-    const result = await runReminderCycle({ force: true });
+  wrap(async (req, res) => {
+    const result = await runReminderCycle({ force: true, societyId: req.user.society_id });
     res.json({ ok: true, ...result });
   }),
 );

@@ -18,6 +18,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
 import { Route as AuthenticatedBackupRouteImport } from './routes/_authenticated/backup'
 import { Route as AuthenticatedCaAuditRouteImport } from './routes/_authenticated/ca-audit'
+import { Route as AuthenticatedCorrectionCentreRouteImport } from './routes/_authenticated/correction-centre'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedExpensesRouteImport } from './routes/_authenticated/expenses'
 import { Route as AuthenticatedFormsRouteImport } from './routes/_authenticated/forms'
@@ -26,7 +27,6 @@ import { Route as AuthenticatedKycRouteImport } from './routes/_authenticated/ky
 import { Route as AuthenticatedMembershipFeesRouteImport } from './routes/_authenticated/membership-fees'
 import { Route as AuthenticatedNotificationsRouteImport } from './routes/_authenticated/notifications'
 import { Route as AuthenticatedRolesRouteImport } from './routes/_authenticated/roles'
-import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedSocietyRouteImport } from './routes/_authenticated/society'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
 import { Route as AuthenticatedWallettowallettransferRouteImport } from './routes/_authenticated/wallettowallettransfer'
@@ -56,6 +56,8 @@ import { Route as AuthenticatedReportsDepositsRouteImport } from './routes/_auth
 import { Route as AuthenticatedReportsLoansRouteImport } from './routes/_authenticated/reports.loans'
 import { Route as AuthenticatedSavingsIndexRouteImport } from './routes/_authenticated/savings.index'
 import { Route as AuthenticatedSavingsIdRouteImport } from './routes/_authenticated/savings.$id'
+import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings.index'
+import { Route as AuthenticatedSettingsAppVersionRouteImport } from './routes/_authenticated/settings.app-version'
 import { Route as AuthenticatedSharesIndexRouteImport } from './routes/_authenticated/shares.index'
 import { Route as AuthenticatedSharesCertificatesRouteImport } from './routes/_authenticated/shares.certificates'
 import { Route as MemberPortalDashboardRouteImport } from './routes/member/_portal/dashboard'
@@ -115,6 +117,12 @@ const AuthenticatedCaAuditRoute = AuthenticatedCaAuditRouteImport.update({
   path: '/ca-audit',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedCorrectionCentreRoute =
+  AuthenticatedCorrectionCentreRouteImport.update({
+    id: '/correction-centre',
+    path: '/correction-centre',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -156,11 +164,6 @@ const AuthenticatedNotificationsRoute =
 const AuthenticatedRolesRoute = AuthenticatedRolesRouteImport.update({
   id: '/roles',
   path: '/roles',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedSettingsRoute = AuthenticatedSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedSocietyRoute = AuthenticatedSocietyRouteImport.update({
@@ -325,6 +328,18 @@ const AuthenticatedSavingsIdRoute = AuthenticatedSavingsIdRouteImport.update({
   path: '/savings/$id',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedSettingsIndexRoute =
+  AuthenticatedSettingsIndexRouteImport.update({
+    id: '/settings/',
+    path: '/settings/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedSettingsAppVersionRoute =
+  AuthenticatedSettingsAppVersionRouteImport.update({
+    id: '/settings/app-version',
+    path: '/settings/app-version',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSharesIndexRoute =
   AuthenticatedSharesIndexRouteImport.update({
     id: '/shares/',
@@ -410,6 +425,7 @@ export interface FileRoutesByFullPath {
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
   '/ca-audit': typeof AuthenticatedCaAuditRoute
+  '/correction-centre': typeof AuthenticatedCorrectionCentreRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/expenses': typeof AuthenticatedExpensesRoute
   '/forms': typeof AuthenticatedFormsRoute
@@ -418,7 +434,6 @@ export interface FileRoutesByFullPath {
   '/membership-fees': typeof AuthenticatedMembershipFeesRoute
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/roles': typeof AuthenticatedRolesRoute
-  '/settings': typeof AuthenticatedSettingsRoute
   '/society': typeof AuthenticatedSocietyRoute
   '/users': typeof AuthenticatedUsersRoute
   '/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
@@ -442,6 +457,7 @@ export interface FileRoutesByFullPath {
   '/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/reports/loans': typeof AuthenticatedReportsLoansRoute
   '/savings/$id': typeof AuthenticatedSavingsIdRoute
+  '/settings/app-version': typeof AuthenticatedSettingsAppVersionRoute
   '/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/dashboard': typeof MemberPortalDashboardRoute
   '/member/fd': typeof MemberPortalFdRoute
@@ -461,6 +477,7 @@ export interface FileRoutesByFullPath {
   '/loans/': typeof AuthenticatedLoansIndexRoute
   '/members/': typeof AuthenticatedMembersIndexRoute
   '/savings/': typeof AuthenticatedSavingsIndexRoute
+  '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/shares/': typeof AuthenticatedSharesIndexRoute
 }
 export interface FileRoutesByTo {
@@ -472,6 +489,7 @@ export interface FileRoutesByTo {
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
   '/ca-audit': typeof AuthenticatedCaAuditRoute
+  '/correction-centre': typeof AuthenticatedCorrectionCentreRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/expenses': typeof AuthenticatedExpensesRoute
   '/forms': typeof AuthenticatedFormsRoute
@@ -480,7 +498,6 @@ export interface FileRoutesByTo {
   '/membership-fees': typeof AuthenticatedMembershipFeesRoute
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/roles': typeof AuthenticatedRolesRoute
-  '/settings': typeof AuthenticatedSettingsRoute
   '/society': typeof AuthenticatedSocietyRoute
   '/users': typeof AuthenticatedUsersRoute
   '/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
@@ -504,6 +521,7 @@ export interface FileRoutesByTo {
   '/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/reports/loans': typeof AuthenticatedReportsLoansRoute
   '/savings/$id': typeof AuthenticatedSavingsIdRoute
+  '/settings/app-version': typeof AuthenticatedSettingsAppVersionRoute
   '/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/dashboard': typeof MemberPortalDashboardRoute
   '/member/fd': typeof MemberPortalFdRoute
@@ -523,6 +541,7 @@ export interface FileRoutesByTo {
   '/loans': typeof AuthenticatedLoansIndexRoute
   '/members': typeof AuthenticatedMembersIndexRoute
   '/savings': typeof AuthenticatedSavingsIndexRoute
+  '/settings': typeof AuthenticatedSettingsIndexRoute
   '/shares': typeof AuthenticatedSharesIndexRoute
 }
 export interface FileRoutesById {
@@ -536,6 +555,7 @@ export interface FileRoutesById {
   '/_authenticated/audit': typeof AuthenticatedAuditRoute
   '/_authenticated/backup': typeof AuthenticatedBackupRoute
   '/_authenticated/ca-audit': typeof AuthenticatedCaAuditRoute
+  '/_authenticated/correction-centre': typeof AuthenticatedCorrectionCentreRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/expenses': typeof AuthenticatedExpensesRoute
   '/_authenticated/forms': typeof AuthenticatedFormsRoute
@@ -544,7 +564,6 @@ export interface FileRoutesById {
   '/_authenticated/membership-fees': typeof AuthenticatedMembershipFeesRoute
   '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/_authenticated/roles': typeof AuthenticatedRolesRoute
-  '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/society': typeof AuthenticatedSocietyRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
   '/_authenticated/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
@@ -568,6 +587,7 @@ export interface FileRoutesById {
   '/_authenticated/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/_authenticated/reports/loans': typeof AuthenticatedReportsLoansRoute
   '/_authenticated/savings/$id': typeof AuthenticatedSavingsIdRoute
+  '/_authenticated/settings/app-version': typeof AuthenticatedSettingsAppVersionRoute
   '/_authenticated/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/_portal/dashboard': typeof MemberPortalDashboardRoute
   '/member/_portal/fd': typeof MemberPortalFdRoute
@@ -587,6 +607,7 @@ export interface FileRoutesById {
   '/_authenticated/loans/': typeof AuthenticatedLoansIndexRoute
   '/_authenticated/members/': typeof AuthenticatedMembersIndexRoute
   '/_authenticated/savings/': typeof AuthenticatedSavingsIndexRoute
+  '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/shares/': typeof AuthenticatedSharesIndexRoute
 }
 export interface FileRouteTypes {
@@ -600,6 +621,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/backup'
     | '/ca-audit'
+    | '/correction-centre'
     | '/dashboard'
     | '/expenses'
     | '/forms'
@@ -608,7 +630,6 @@ export interface FileRouteTypes {
     | '/membership-fees'
     | '/notifications'
     | '/roles'
-    | '/settings'
     | '/society'
     | '/users'
     | '/wallettowallettransfer'
@@ -632,6 +653,7 @@ export interface FileRouteTypes {
     | '/reports/deposits'
     | '/reports/loans'
     | '/savings/$id'
+    | '/settings/app-version'
     | '/shares/certificates'
     | '/member/dashboard'
     | '/member/fd'
@@ -651,6 +673,7 @@ export interface FileRouteTypes {
     | '/loans/'
     | '/members/'
     | '/savings/'
+    | '/settings/'
     | '/shares/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -662,6 +685,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/backup'
     | '/ca-audit'
+    | '/correction-centre'
     | '/dashboard'
     | '/expenses'
     | '/forms'
@@ -670,7 +694,6 @@ export interface FileRouteTypes {
     | '/membership-fees'
     | '/notifications'
     | '/roles'
-    | '/settings'
     | '/society'
     | '/users'
     | '/wallettowallettransfer'
@@ -694,6 +717,7 @@ export interface FileRouteTypes {
     | '/reports/deposits'
     | '/reports/loans'
     | '/savings/$id'
+    | '/settings/app-version'
     | '/shares/certificates'
     | '/member/dashboard'
     | '/member/fd'
@@ -713,6 +737,7 @@ export interface FileRouteTypes {
     | '/loans'
     | '/members'
     | '/savings'
+    | '/settings'
     | '/shares'
   id:
     | '__root__'
@@ -725,6 +750,7 @@ export interface FileRouteTypes {
     | '/_authenticated/audit'
     | '/_authenticated/backup'
     | '/_authenticated/ca-audit'
+    | '/_authenticated/correction-centre'
     | '/_authenticated/dashboard'
     | '/_authenticated/expenses'
     | '/_authenticated/forms'
@@ -733,7 +759,6 @@ export interface FileRouteTypes {
     | '/_authenticated/membership-fees'
     | '/_authenticated/notifications'
     | '/_authenticated/roles'
-    | '/_authenticated/settings'
     | '/_authenticated/society'
     | '/_authenticated/users'
     | '/_authenticated/wallettowallettransfer'
@@ -757,6 +782,7 @@ export interface FileRouteTypes {
     | '/_authenticated/reports/deposits'
     | '/_authenticated/reports/loans'
     | '/_authenticated/savings/$id'
+    | '/_authenticated/settings/app-version'
     | '/_authenticated/shares/certificates'
     | '/member/_portal/dashboard'
     | '/member/_portal/fd'
@@ -776,6 +802,7 @@ export interface FileRouteTypes {
     | '/_authenticated/loans/'
     | '/_authenticated/members/'
     | '/_authenticated/savings/'
+    | '/_authenticated/settings/'
     | '/_authenticated/shares/'
   fileRoutesById: FileRoutesById
 }
@@ -857,6 +884,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedCaAuditRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/correction-centre': {
+      id: '/_authenticated/correction-centre'
+      path: '/correction-centre'
+      fullPath: '/correction-centre'
+      preLoaderRoute: typeof AuthenticatedCorrectionCentreRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/dashboard': {
       id: '/_authenticated/dashboard'
       path: '/dashboard'
@@ -911,13 +945,6 @@ declare module '@tanstack/react-router' {
       path: '/roles'
       fullPath: '/roles'
       preLoaderRoute: typeof AuthenticatedRolesRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/settings': {
-      id: '/_authenticated/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof AuthenticatedSettingsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/society': {
@@ -1123,6 +1150,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSavingsIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/settings/': {
+      id: '/_authenticated/settings/'
+      path: '/settings'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof AuthenticatedSettingsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/settings/app-version': {
+      id: '/_authenticated/settings/app-version'
+      path: '/settings/app-version'
+      fullPath: '/settings/app-version'
+      preLoaderRoute: typeof AuthenticatedSettingsAppVersionRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/shares/': {
       id: '/_authenticated/shares/'
       path: '/shares'
@@ -1228,6 +1269,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAuditRoute: typeof AuthenticatedAuditRoute
   AuthenticatedBackupRoute: typeof AuthenticatedBackupRoute
   AuthenticatedCaAuditRoute: typeof AuthenticatedCaAuditRoute
+  AuthenticatedCorrectionCentreRoute: typeof AuthenticatedCorrectionCentreRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedExpensesRoute: typeof AuthenticatedExpensesRoute
   AuthenticatedFormsRoute: typeof AuthenticatedFormsRoute
@@ -1236,7 +1278,6 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedMembershipFeesRoute: typeof AuthenticatedMembershipFeesRoute
   AuthenticatedNotificationsRoute: typeof AuthenticatedNotificationsRoute
   AuthenticatedRolesRoute: typeof AuthenticatedRolesRoute
-  AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedSocietyRoute: typeof AuthenticatedSocietyRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
   AuthenticatedWallettowallettransferRoute: typeof AuthenticatedWallettowallettransferRoute
@@ -1257,6 +1298,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedReportsDepositsRoute: typeof AuthenticatedReportsDepositsRoute
   AuthenticatedReportsLoansRoute: typeof AuthenticatedReportsLoansRoute
   AuthenticatedSavingsIdRoute: typeof AuthenticatedSavingsIdRoute
+  AuthenticatedSettingsAppVersionRoute: typeof AuthenticatedSettingsAppVersionRoute
   AuthenticatedSharesCertificatesRoute: typeof AuthenticatedSharesCertificatesRoute
   AuthenticatedAccountingIndexRoute: typeof AuthenticatedAccountingIndexRoute
   AuthenticatedCollectionsIndexRoute: typeof AuthenticatedCollectionsIndexRoute
@@ -1264,6 +1306,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedLoansIndexRoute: typeof AuthenticatedLoansIndexRoute
   AuthenticatedMembersIndexRoute: typeof AuthenticatedMembersIndexRoute
   AuthenticatedSavingsIndexRoute: typeof AuthenticatedSavingsIndexRoute
+  AuthenticatedSettingsIndexRoute: typeof AuthenticatedSettingsIndexRoute
   AuthenticatedSharesIndexRoute: typeof AuthenticatedSharesIndexRoute
 }
 
@@ -1271,6 +1314,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAuditRoute: AuthenticatedAuditRoute,
   AuthenticatedBackupRoute: AuthenticatedBackupRoute,
   AuthenticatedCaAuditRoute: AuthenticatedCaAuditRoute,
+  AuthenticatedCorrectionCentreRoute: AuthenticatedCorrectionCentreRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedExpensesRoute: AuthenticatedExpensesRoute,
   AuthenticatedFormsRoute: AuthenticatedFormsRoute,
@@ -1279,7 +1323,6 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedMembershipFeesRoute: AuthenticatedMembershipFeesRoute,
   AuthenticatedNotificationsRoute: AuthenticatedNotificationsRoute,
   AuthenticatedRolesRoute: AuthenticatedRolesRoute,
-  AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedSocietyRoute: AuthenticatedSocietyRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
   AuthenticatedWallettowallettransferRoute:
@@ -1303,6 +1346,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedReportsDepositsRoute: AuthenticatedReportsDepositsRoute,
   AuthenticatedReportsLoansRoute: AuthenticatedReportsLoansRoute,
   AuthenticatedSavingsIdRoute: AuthenticatedSavingsIdRoute,
+  AuthenticatedSettingsAppVersionRoute: AuthenticatedSettingsAppVersionRoute,
   AuthenticatedSharesCertificatesRoute: AuthenticatedSharesCertificatesRoute,
   AuthenticatedAccountingIndexRoute: AuthenticatedAccountingIndexRoute,
   AuthenticatedCollectionsIndexRoute: AuthenticatedCollectionsIndexRoute,
@@ -1310,6 +1354,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedLoansIndexRoute: AuthenticatedLoansIndexRoute,
   AuthenticatedMembersIndexRoute: AuthenticatedMembersIndexRoute,
   AuthenticatedSavingsIndexRoute: AuthenticatedSavingsIndexRoute,
+  AuthenticatedSettingsIndexRoute: AuthenticatedSettingsIndexRoute,
   AuthenticatedSharesIndexRoute: AuthenticatedSharesIndexRoute,
 }
 

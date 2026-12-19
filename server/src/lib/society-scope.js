@@ -10,3 +10,12 @@ export const resolveSociety = wrap(async (req, _res, next) => {
   }
   next();
 });
+
+// Journals have no branch key. A member or creator's current branch cannot
+// establish the branch of both sides of a historical posting.
+export function requireSocietyBooks(req, _res, next) {
+  if (!req.user?.society_id || req.user.branch_id) {
+    return next(forbidden('Society-wide access is required for these books.'));
+  }
+  next();
+}

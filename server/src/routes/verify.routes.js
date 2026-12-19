@@ -1,3 +1,4 @@
+import { assertStaffSession } from '../lib/auth.js';
 import { activeMember } from '../lib/member-auth.js';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -46,6 +47,7 @@ router.get(
       }
 
       if (decodedStaff?.sub) {
+        await assertStaffSession(decodedStaff);
         const [user, access] = await Promise.all([
           queryOne(
             'SELECT id, society_id, branch_id, full_name, email, is_active FROM users WHERE id = ?',

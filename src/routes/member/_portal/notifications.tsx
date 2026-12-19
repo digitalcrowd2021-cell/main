@@ -1,7 +1,7 @@
-import { dismissReadPush } from "@/lib/push-notifications";
+import { dismissReadPush, notificationDestination } from "@/lib/push-notifications";
 import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, CheckCheck, ExternalLink, Inbox } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -36,9 +36,9 @@ interface MemberNotification {
 }
 
 const notifApi = {
-  list: (filter: string) =>
-    apiRequest<{ items: MemberNotification[]; unread_count: number }>(
-      `/member/notifications?filter=${encodeURIComponent(filter)}`,
+  list: (filter: string, before: string | null) =>
+    apiRequest<{ items: MemberNotification[]; unread_count: number; next_cursor: string | null }>(
+      `/member/notifications?filter=${encodeURIComponent(filter)}&limit=25${before ? "&before=" + encodeURIComponent(before) : ""}`,
       { token: getMemberToken() },
     ),
   markRead: (id: string) =>
@@ -59,9 +59,11 @@ function MemberNotificationsPage() {
   const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState<MemberNotification | null>(null);
 
-  const notifQuery = useQuery({
+  const notifQuery = useInfiniteQuery({
     queryKey: ["member-notifications-center", filter],
-    queryFn: () => notifApi.list(filter),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => notifApi.list(filter, pageParam),
+    getNextPageParam: (page) => page.next_cursor,
   });
 
   const markReadMut = useMutation({
@@ -83,8 +85,8 @@ function MemberNotificationsPage() {
     },
   });
 
-  const items = notifQuery.data?.items ?? [];
-  const unreadCount = notifQuery.data?.unread_count ?? 0;
+  const items = notifQuery.data?.pages.flatMap((page) => page.items) ?? [];
+  const unreadCount = notifQuery.data?.pages[0]?.unread_count ?? 0;
 
   function openItem(item: MemberNotification) {
     setSelected(item);
@@ -95,7 +97,7 @@ function MemberNotificationsPage() {
 
   function handleDeepLink(item: MemberNotification) {
     setSelected(null);
-    const dest = item.deep_link && item.deep_link.startsWith("/member") ? item.deep_link : "/member/dashboard";
+    const dest = notificationDestination(item.deep_link);
     void navigate({ to: dest as never });
   }
 
@@ -182,6 +184,13 @@ function MemberNotificationsPage() {
             </Card>
           ))}
         </div>
+      )}
+
+      {notifQuery.hasNextPage && (
+        <Button variant="outline" className="w-full" disabled={notifQuery.isFetching}
+          loading={notifQuery.isFetchingNextPage} onClick={() => void notifQuery.fetchNextPage()}>
+          Load older notifications
+        </Button>
       )}
 
       <Dialog open={!!selected} onOpenChange={(v) => !v && setSelected(null)}>

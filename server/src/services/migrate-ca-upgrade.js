@@ -106,13 +106,24 @@ export async function migrateCaUpgrade() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
-  // 4. Chart of Accounts additions (without duplicating existing codes)
+  // 4. Chart of Accounts additions & deposit liability alignment (without duplicating existing codes)
+  await execute(
+    `UPDATE account_heads
+        SET name = 'Daily Deposits'
+      WHERE code = '2300' AND name = 'Recurring Deposit Liability'`,
+  );
+
   const extraHeads = [
+    { code: '2000', name: 'Member Savings Deposits', account_type: 'liability' },
+    { code: '2100', name: 'Fixed Deposits', account_type: 'liability' },
+    { code: '2200', name: 'Recurring Deposits', account_type: 'liability' },
+    { code: '2300', name: 'Daily Deposits', account_type: 'liability' },
     { code: '2400', name: 'Interest Payable', account_type: 'liability' },
     { code: '2410', name: 'Unearned Loan Interest', account_type: 'liability' },
     { code: '3200', name: 'Retained Earnings', account_type: 'equity' },
     { code: '4210', name: 'Audit Fee Income', account_type: 'income' },
     { code: '4300', name: 'Penalty & Late Fee Income', account_type: 'income' },
+    { code: '5000', name: 'Interest Expense on Deposits', account_type: 'expense' },
     { code: '5700', name: 'Audit Fees', account_type: 'expense' },
   ];
   const societies = await query('SELECT id FROM societies');

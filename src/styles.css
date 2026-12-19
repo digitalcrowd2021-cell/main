@@ -158,7 +158,49 @@
   }
 }
 
+@media screen and (max-width: 63.999rem) {
+  html:has(.member-login), body:has(.member-login) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  .member-login {
+    position: fixed;
+    inset: 0;
+    min-height: 0;
+    height: 100vh;
+    height: var(--login-height, 100dvh);
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    overflow: hidden auto;
+    overscroll-behavior: none;
+    touch-action: pan-y pinch-zoom;
+    overflow-anchor: none;
+  }
+  .member-login input {
+    min-width: 0;
+    font-size: 16px;
+    scroll-margin-block: 2.5rem;
+  }
+  .member-login img {
+    -webkit-user-drag: none;
+    user-select: none;
+  }
+  .member-login [aria-label="Member Benefits and Schemes"] {
+    contain: inline-size;
+  }
+}
+
 @media print {
+  @page unity-card { size: 85.35mm 53.98mm; margin: 0; }
+  @page unity-sheet { size: 210mm 297mm; margin: 0; }
+  .id-print-card, .id-print-a4 {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .id-print-card { page: unity-card; width: 85.35mm !important; height: 53.98mm !important; }
+  .id-print-a4 { page: unity-sheet; width: 210mm !important; height: 297mm !important; }
   .no-print {
     display: none !important;
   }

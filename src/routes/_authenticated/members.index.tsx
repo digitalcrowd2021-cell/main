@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Download, Eye, FileText, MoreHorizontal, Printer, Plus, QrCode } from "lucide-react";
+import { IdCardPrinting } from "@/components/id-card/id-card-printing";
 import { toast } from "sonner";
 import { QrScannerDialog } from "@/components/id-card/qr-scanner-dialog";
 import {
@@ -52,6 +53,7 @@ type Row = {
   guardian_name: string | null;
   mobile: string;
   city: string | null;
+  photo_data_url?: string | null;
   status: string;
   joined_date: string;
   kyc_status: string;
@@ -109,6 +111,7 @@ function MembersPage() {
     { header: "Joined", value: (r) => formatDate(r.joined_date) },
   ];
 
+  const [hoveredPhoto, setHoveredPhoto] = useState<{ src: string; name: string; top: number; left: number } | null>(null);
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize));
 
   return (
@@ -137,6 +140,7 @@ function MembersPage() {
             >
               <Printer className="mr-1.5 size-4" /> Print / PDF
             </Button>
+            {can("members", "view") && <IdCardPrinting />}
             <Button variant="outline" onClick={() => setScannerOpen(true)}>
               <QrCode className="mr-1.5 size-4" /> Scan Member QR
             </Button>
@@ -211,7 +215,7 @@ function MembersPage() {
                   <th className="px-4 py-3">City</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">KYC</th>
-                  <th className="px-4 py-3">Nominees</th>
+                  <th className="px-4 py-3">Photo</th>
                   <th className="px-4 py-3">Joined</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
@@ -257,7 +261,27 @@ function MembersPage() {
                         {m.kyc_status}
                       </Badge>
                     </td>
-                    <td className="tabular px-4 py-3">{m.nominee_count}</td>
+                    <td className="px-4 py-3">
+                      {m.photo_data_url ? (
+                        <span
+                          onMouseEnter={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setHoveredPhoto({
+                              src: m.photo_data_url!,
+                              name: m.full_name,
+                              top: rect.top,
+                              left: rect.left,
+                            });
+                          }}
+                          onMouseLeave={() => setHoveredPhoto(null)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                        >
+                          <Eye className="size-3.5" /> Photo
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">No photo</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">{formatDate(m.joined_date)}</td>
                     <td className="px-4 py-3 text-right">
                       <DropdownMenu>
@@ -327,12 +351,28 @@ function MembersPage() {
           if (!open) setPreviewMember(null);
         }}
         memberId={previewMember?.id ?? null}
-        memberNumber={previewMember?.number}
-        memberName={previewMember?.name}
+        {...(previewMember && { memberNumber: previewMember.number, memberName: previewMember.name })}
         canEdit={can("members", "edit")}
         onEditMember={(memberId) => navigate({ to: "/members/$id", params: { id: memberId } })}
       />
       <QrScannerDialog open={scannerOpen} onOpenChange={setScannerOpen} />
+      {hoveredPhoto && (
+        <div
+          className="pointer-events-none fixed z-50 rounded-xl border bg-white p-2 shadow-2xl"
+          style={{
+            top: Math.max(12, hoveredPhoto.top - 12),
+            left: hoveredPhoto.left,
+            transform: hoveredPhoto.top > 280 ? "translateY(-100%)" : "translateY(28px)",
+          }}
+        >
+          <img
+            src={hoveredPhoto.src}
+            alt={hoveredPhoto.name}
+            className="max-h-60 max-w-60 rounded-lg object-contain"
+          />
+          <p className="mt-1.5 text-center text-xs font-medium text-slate-700">{hoveredPhoto.name}</p>
+        </div>
+      )}
     </>
   );
 }

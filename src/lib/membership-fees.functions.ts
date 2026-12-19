@@ -87,10 +87,10 @@ export async function collectMembershipFee(payload: {
   member_id: string;
   amount?: number;
   payment_mode?: "cash" | "upi" | "bank";
-  payment_reference?: string;
-  collection_date?: string;
+  payment_reference?: string | undefined;
+  collection_date?: string | undefined;
   idempotency_key?: string;
-  remarks?: string;
+  remarks?: string | undefined;
 }) {
   return api.post<{ ok: boolean; fee: MembershipFeeRecord }>("/membership-fees/collect", {
     ...payload,
@@ -103,8 +103,8 @@ export async function listMembershipFees(params: {
   search?: string;
   status?: string;
   dateRange?: string;
-  from?: string;
-  to?: string;
+  from?: string | undefined;
+  to?: string | undefined;
   collectedBy?: string;
   page?: number;
   pageSize?: number;
@@ -121,7 +121,7 @@ export async function listMembershipFees(params: {
   return api.get<MembershipFeeListResponse>(`/membership-fees?${qs.toString()}`);
 }
 
-export async function getMembershipFeeReports(params: { from?: string; to?: string }) {
+export async function getMembershipFeeReports(params: { from?: string | undefined; to?: string | undefined }) {
   const qs = new URLSearchParams();
   if (params.from) qs.set("from", params.from);
   if (params.to) qs.set("to", params.to);

@@ -6,6 +6,7 @@ import { ArrowLeft, Download, Printer, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { getDepositStatement, reverseDepositTransaction } from "@/lib/deposits.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
+import { SuperAdminCorrectButton } from "@/components/correction-centre-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -50,6 +51,7 @@ type Txn = {
   narration: string | null;
   is_reversed: boolean;
   reversal_of: string | null;
+  is_revised?: boolean | number;
 };
 
 type Account = {
@@ -65,7 +67,13 @@ type Account = {
   deposit_products: { code: string; name: string; product_type: string; installment_frequency: string } | null;
 };
 
-const creditTypes = ["opening", "collection", "installment", "deposit", "interest", "reversal_credit"];
+const creditTypes = ["opening", "collection", "installment", "deposit", "interest", "reversal_credit", "adjustment_credit", "principal_correction_credit"];
+
+const formatDepositTxnType = (t: string) => {
+  if (t.startsWith("principal_correction")) return "Principal Correction";
+  if (t.startsWith("adjustment_")) return "Accounting Adjustment";
+  return t.replace(/_/g, " ");
+};
 
 function DepositDetail() {
   const { id } = Route.useParams();
@@ -90,8 +98,8 @@ function DepositDetail() {
 
   const columns: ExportColumn<(typeof statementRows)[number]>[] = [
     { header: "Date", value: (r) => formatDate(r.txn_date) },
-    { header: "Receipt", value: (r) => r.receipt_number },
-    { header: "Transaction", value: (r) => r.txn_type },
+    { header: "Receipt / Reference", value: (r) => r.receipt_number },
+    { header: "Transaction", value: (r) => formatDepositTxnType(r.txn_type) },
     { header: "Narration", value: (r) => r.narration },
     { header: "Debit", value: (r) => r.debit },
     { header: "Credit", value: (r) => r.credit },
@@ -108,6 +116,14 @@ function DepositDetail() {
         actions={
           <>
             <Button variant="outline" asChild><Link to="/deposits"><ArrowLeft className="mr-1.5 size-4" /> Deposits</Link></Button>
+            <SuperAdminCorrectButton
+              target={{
+                module: account.deposit_type === "fixed" ? "fixed_deposit" : account.deposit_type === "recurring" ? "recurring_deposit" : "daily_deposit",
+                record_id: account.id,
+                record_ref: account.account_number,
+                title: account.account_number,
+              }}
+            />
             <Button variant="outline" onClick={() => exportToCsv(`Unity_Deposit_Statement_${account.account_number}`, columns, statementRows)}><Download className="mr-1.5 size-4" /> Excel/CSV</Button>
             <Button
               variant="outline"
@@ -133,33 +149,47 @@ function DepositDetail() {
         }
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Opening" value={formatCurrency(summary.opening)} />
         <Stat label="Credits" value={formatCurrency(summary.credits)} />
         <Stat label="Debits" value={formatCurrency(summary.debits)} />
         <Stat label="Closing" value={formatCurrency(summary.closing)} accent />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader><CardTitle className="text-base">Passbook ledger</CardTitle></CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
-                  <tr><th className="p-3 text-left">Date</th><th className="p-3 text-left">Receipt</th><th className="p-3 text-left">Particulars</th><th className="p-3 text-right">Debit</th><th className="p-3 text-right">Credit</th><th className="p-3 text-right">Balance</th><th className="p-3" /></tr>
+                  <tr><th className="p-3 text-left">Date</th><th className="p-3 text-left">Receipt / Reference</th><th className="p-3 text-left">Particulars</th><th className="p-3 text-right">Debit</th><th className="p-3 text-right">Credit</th><th className="p-3 text-right">Balance</th><th className="p-3" /></tr>
                 </thead>
                 <tbody>
                   {statementRows.map((r) => (
                     <tr key={r.id} className={r.is_reversed ? "border-t text-muted-foreground line-through" : "border-t hover:bg-muted/40"}>
                       <td className="p-3">{formatDate(r.txn_date)}</td>
-                      <td className="p-3 font-medium">{r.receipt_number}</td>
-                      <td className="p-3 capitalize">{r.txn_type.replace("_", " ")}<div className="text-xs text-muted-foreground">{r.narration}</div></td>
+                      <td className="p-3 font-medium">
+                        {r.receipt_number}
+                        {r.receipt_number?.startsWith("COR-") && (
+                          <Badge variant="secondary" className="ml-2 text-[10px]">adjustment</Badge>
+                        )}
+                        {Boolean(r.is_revised) && (
+                          <Badge variant="secondary" className="ml-2 text-[10px]">Revised Receipt</Badge>
+                        )}
+                      </td>
+                      <td className="p-3 capitalize">{formatDepositTxnType(r.txn_type)}<div className="text-xs text-muted-foreground">{r.narration}</div></td>
                       <td className="p-3 text-right tabular-nums">{r.debit ? formatCurrency(r.debit) : ""}</td>
                       <td className="p-3 text-right tabular-nums">{r.credit ? formatCurrency(r.credit) : ""}</td>
                       <td className="p-3 text-right font-medium tabular-nums">{formatCurrency(r.balance_after)}</td>
                       <td className="p-3 text-right">
                         <div className="inline-flex items-center justify-end gap-1">
+                          {!r.is_reversed && (
+                            <SuperAdminCorrectButton
+                              label="Edit"
+                              target={{ module: "deposit_txn", record_id: r.id, record_ref: r.receipt_number, title: `${r.receipt_number} (${account.account_number})` }}
+                            />
+                          )}
                           <ReverseDepositButton transactionId={r.id} reference={r.receipt_number} disabled={r.is_reversed || Boolean(r.reversal_of)} />
                           <EditDateButton
                             size="icon"

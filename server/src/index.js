@@ -3,7 +3,8 @@ import cors from 'cors';
 import compression from 'compression';
 import helmet from 'helmet';
 import { config } from './config.js';
-import { assertDatabaseReachable } from './db.js';
+import { prepareDatabase } from './services/startup.js';
+import { assertDatabaseReachable, pool } from './db.js';
 import { errorHandler, wrap } from './lib/http.js';
 import { requireAuth } from './lib/auth.js';
 
@@ -27,8 +28,9 @@ import backupRoutes from "./routes/backup.routes.js";
 import expensesRoutes from './routes/expenses.routes.js';
 import walletRoutes from './routes/wallet.routes.js';
 import dateEditRoutes from './routes/date-edit.routes.js';
+import correctionCentreRoutes from './routes/correction-centre.routes.js';
+import { publicAppVersionRouter, adminAppVersionRouter } from './routes/app-version.routes.js';
 import adminNotificationsRoutes from './routes/admin-notifications.routes.js';
-import { migrateNotificationsAndQr } from './services/migrate-notifications-qr.js';
 import { startEmiReminderScheduler } from './services/emi-reminder-scheduler.js';
 import membershipFeesRoutes, { membershipsFeeAliasRouter } from './routes/membership-fees.routes.js';
 import memberTransferRoutes from './routes/member-transfer.routes.js';
@@ -39,16 +41,7 @@ import caAuditRoutes from './routes/ca-audit.routes.js';
 import savingsReportsRoutes from './routes/savings-reports.routes.js';
 import verifyRoutes from './routes/verify.routes.js';
 // import maintenanceRoutes from './routes/maintenance.routes.js';
-import { migrateExpenses } from './services/migrate-expenses.js';
 // import { migrateMaintenance } from './services/migrate-maintenance.js';
-import { migrateLoanDisbursements } from './services/migrate-loan-disbursements.js';
-import { migrateMembershipFees } from './services/migrate-membership-fees.js';
-import { migrateFundTransfers } from './services/migrate-fund-transfers.js';
-import { migrateProductionModules } from './services/migrate-production-modules.js';
-import { migrateCaUpgrade } from './services/migrate-ca-upgrade.js';
-import { migrateSavingsVerification } from './services/migrate-savings-verification.js';
-import { migrateIdCards } from './services/migrate-id-cards.js';
-import { migrateWalletTransfers } from './services/migrate-wallet-transfers.js';
 import { startNotificationWorker } from './services/notifications.js';
 import { initializeBackupScheduler } from './services/backup.service.js';
 
@@ -68,7 +61,7 @@ app.use(
   }),
 );
 app.use(compression());
-app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : true, credentials: true }));
+app.use(cors({ origin: config.corsOrigins, credentials: true }));
 app.use('/api/backup/restore', express.json({ limit: '50mb' }));
 app.use('/api/backups/restore', express.json({ limit: '50mb' }));
 app.use('/api/backup/restore', express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
@@ -102,6 +95,7 @@ app.use('/api/member', memberTransferRoutes);
 
 // Public + optional-auth QR member verification (rate-limited inside router).
 app.use('/api/verify', verifyRoutes);
+app.use('/api/app-version', publicAppVersionRouter);
 
 // Server maintenance status (public) and configuration (admin)
 // app.use('/api/maintenance', maintenanceRoutes);
@@ -127,6 +121,8 @@ app.use('/api/expenses', expensesRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/accounting/wallet', walletRoutes);
 app.use('/api/date-edit', dateEditRoutes);
+app.use('/api/correction-centre', correctionCentreRoutes);
+app.use('/api/app-version', adminAppVersionRouter);
 app.use('/api/admin/notifications', adminNotificationsRoutes);
 app.use('/api/membership-fees', membershipFeesRoutes);
 app.use('/api/memberships', membershipsFeeAliasRouter);
@@ -141,24 +137,16 @@ app.use(errorHandler);
 
 async function start() {
   try {
-    await assertDatabaseReachable();
-    console.log(`[api] connected to MySQL ${config.db.host}:${config.db.port}/${config.db.database}`);
-    try { await migrateExpenses(); } catch (e) { console.error('[migrate] expenses error:', e.message); }
-    try { await migrateLoanDisbursements(); } catch (e) { console.error('[migrate] loan disbursements error:', e.message); }
-    try { await migrateMembershipFees(); } catch (e) { console.error('[migrate] membership fees error:', e.message); }
-    try { await migrateFundTransfers(); } catch (e) { console.error('[migrate] fund transfers error:', e.message); }
-    try { await migrateProductionModules(); } catch (e) { console.error('[migrate] production modules error:', e.message); }
-    try { await migrateCaUpgrade(); } catch (e) { console.error('[migrate] ca upgrade error:', e.message); }
-    try { await migrateSavingsVerification(); } catch (e) { console.error('[migrate] savings verification error:', e.message); }
-    try { await migrateIdCards(); } catch (e) { console.error('[migrate] id cards error:', e.message); }
-    try { await migrateWalletTransfers(); } catch (e) { console.error('[migrate] wallet transfers error:', e.message); }
-    try { await migrateNotificationsAndQr(); } catch (e) { console.error('[migrate] notifications & qr error:', e.message); }
+    await prepareDatabase();
+    console.log('[api] required database migrations completed');
     try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
     try { startEmiReminderScheduler(); } catch (e) { console.error('[emi-scheduler] error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {
-    console.error('[api] could not reach MySQL. Is XAMPP running and the database imported?');
-    console.error(`[api] ${error.message}`);
+    console.error('[api] startup stopped:', error.message);
+    await pool.end();
+    process.exitCode = 1;
+    return;
   }
   app.listen(config.port, () => console.log(`[api] listening on http://localhost:${config.port}`));
 }

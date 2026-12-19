@@ -37,6 +37,7 @@ function AdminNotificationManagementPage() {
   const [pushEnabled, setPushEnabled] = useState(true);
   const [emiEnabled, setEmiEnabled] = useState(true);
   const [fdEnabled, setFdEnabled] = useState(true);
+  const [dailyEnabled, setDailyEnabled] = useState(false);
   const [rdEnabled, setRdEnabled] = useState(true);
   const [reminderTime, setReminderTime] = useState("09:00");
   const [emiBefore, setEmiBefore] = useState("3,1,0");
@@ -69,6 +70,7 @@ function AdminNotificationManagementPage() {
       setPushEnabled(!!s.push_enabled);
       setEmiEnabled(!!s.emi_reminders_enabled);
       setFdEnabled(!!s.fd_reminders_enabled);
+      setDailyEnabled(!!s.daily_reminders_enabled);
       setRdEnabled(!!s.rd_reminders_enabled);
       setReminderTime(s.reminder_time_ist || "09:00");
       setEmiBefore(s.emi_days_before || "3,1,0");
@@ -87,6 +89,7 @@ function AdminNotificationManagementPage() {
           emi_reminders_enabled: emiEnabled,
           fd_reminders_enabled: fdEnabled,
           rd_reminders_enabled: rdEnabled,
+          daily_reminders_enabled: dailyEnabled,
           reminder_time_ist: reminderTime,
           emi_days_before: emiBefore,
           emi_overdue_days: emiOverdue,
@@ -125,7 +128,7 @@ function AdminNotificationManagementPage() {
   const runRemindersMut = useMutation({
     mutationFn: () => api.post<any>("/admin/notifications/run-reminders", {}),
     onSuccess: (res) => {
-      toast.success(`Reminders checked — EMI: ${res.emiSent ?? 0}, FD: ${res.fdSent ?? 0}, RD: ${res.rdSent ?? 0}`);
+      toast.success(`Reminders checked — EMI: ${res.emiSent ?? 0}, FD: ${res.fdSent ?? 0}, RD: ${res.rdSent ?? 0}, Daily: ${res.dailySent ?? 0}`);
       void queryClient.invalidateQueries({ queryKey: ["admin-notif-logs"] });
     },
     onError: (e: Error) => toast.error(e.message),
@@ -175,7 +178,7 @@ function AdminNotificationManagementPage() {
     <div className="space-y-5">
       <PageHeader
         title="Push Notification Management"
-        description="Configure Firebase FCM push alerts, EMI/FD/RD reminder schedules (Asia/Kolkata), templates, and announcements."
+        description="Configure Firebase FCM push alerts, loan and deposit reminder schedules (Asia/Kolkata), templates, and announcements."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button
@@ -236,7 +239,7 @@ function AdminNotificationManagementPage() {
       </div>
 
       <Tabs defaultValue="settings">
-        <TabsList>
+        <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1">
           <TabsTrigger value="settings">Schedule &amp; Controls</TabsTrigger>
           <TabsTrigger value="events">Events &amp; Templates</TabsTrigger>
           <TabsTrigger value="logs">Delivery Logs</TabsTrigger>
@@ -262,6 +265,10 @@ function AdminNotificationManagementPage() {
                 <div className="flex items-center justify-between rounded-md border p-3">
                   <Label>FD Maturity Reminders</Label>
                   <Switch checked={fdEnabled} onCheckedChange={setFdEnabled} />
+                </div>
+                <div className="flex items-center justify-between rounded-md border p-3">
+                  <Label htmlFor="daily-reminders">Daily deposit reminders</Label>
+                  <Switch id="daily-reminders" checked={dailyEnabled} onCheckedChange={setDailyEnabled} />
                 </div>
                 <div className="flex items-center justify-between rounded-md border p-3">
                   <Label>RD Reminders</Label>

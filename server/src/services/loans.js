@@ -1,6 +1,6 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
-import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { assertPeriodUnlocked, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
 import { dispatchMemberEventNotification } from './notifications.js';
 import { addDaysIso, buildScheduleRows, computeMaturityDate, computeUpfrontInterest, daysBetweenIso, generateDueDates, toIsoDate } from './loan-math.js';
 import { amountInWords } from '../lib/amount-in-words.js';
@@ -557,7 +557,8 @@ export async function reverseLoanRepayment(tx, actor, payload, ip) {
   const date = payload.txn_date || today();
 
   const src = await tx.queryOne('SELECT * FROM loan_repayments WHERE id = ? FOR UPDATE', [payload.transaction_id]);
-  if (!src) throw notFound('Transaction not found');
+  if (!src || src.society_id !== actor.society_id) throw notFound('Transaction not found');
+  if (!src.journal_entry_id) await assertPeriodUnlocked(tx, src.society_id, date);
   if (src.is_reversed) throw badRequest(`Transaction ${src.txn_number} is already reversed`);
   if (src.reversal_of) throw badRequest('A reversal entry cannot itself be reversed');
 
@@ -588,7 +589,7 @@ export async function reverseLoanRepayment(tx, actor, payload, ip) {
   const narration = `Reversal of ${src.txn_number} — ${reason}`;
   let journalId = null;
   if (src.journal_entry_id) {
-    journalId = await reverseJournal(tx, actor.id, src.journal_entry_id, date, narration);
+    journalId = await reverseJournal(tx, actor, src.journal_entry_id, date, narration);
   }
 
   const txnId = newId();

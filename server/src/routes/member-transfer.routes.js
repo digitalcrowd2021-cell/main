@@ -51,6 +51,24 @@ const transferLimiter = rateLimit({
 
 const pinSchema = z.string().regex(/^\d{6}$/, 'MPIN must be exactly 6 digits');
 
+const transferFields = {
+  receiver_member_id: z.string().uuid(),
+  receiver_account_id: z.string().uuid(),
+  amount: z.coerce.number().positive(),
+  transfer_source: z.enum(['mobile', 'account', 'qr']).default('mobile'),
+  qr_token_id: z.string().uuid().nullish(),
+  qr_payload: z.string().min(10).max(500).optional(),
+  from_gallery: z.boolean().optional(),
+};
+
+function scannedQr(data) {
+  if (data.transfer_source === 'qr') {
+    return { id: data.qr_token_id, payload: data.qr_payload, fromGallery: data.from_gallery };
+  }
+  if (data.qr_token_id || data.qr_payload) throw badRequest('Invalid transfer source');
+  return null;
+}
+
 /* -------------------------------------------------------------------- MPIN */
 
 router.get(
@@ -387,15 +405,12 @@ router.post(
   transferLimiter,
   wrap(async (req, res) => {
     const data = parse(
-      z.object({
-        receiver_member_id: z.string().uuid(),
-        receiver_account_id: z.string().uuid(),
-        amount: z.coerce.number().positive(),
-      }),
+      z.object(transferFields),
       req.body,
     );
 
     const preview = await previewFundTransfer({
+      qr: scannedQr(data),
       senderMemberId: req.member.id,
       receiverMemberId: data.receiver_member_id,
       receiverAccountId: data.receiver_account_id,
@@ -411,15 +426,11 @@ router.post(
   wrap(async (req, res) => {
     const data = parse(
       z.object({
-        receiver_member_id: z.string().uuid(),
-        receiver_account_id: z.string().uuid(),
-        amount: z.coerce.number().positive(),
+        ...transferFields,
         mpin: pinSchema.optional(),
         authorization_token: z.string().min(10).optional(),
         idempotency_key: z.string().min(4).max(120),
         description: z.string().max(250).optional(),
-        transfer_source: z.enum(['mobile', 'account', 'qr']).optional().default('mobile'),
-        qr_token_id: z.string().uuid().optional().nullable(),
       }),
       req.body,
     );
@@ -434,7 +445,7 @@ router.post(
       idempotencyKey: data.idempotency_key,
       description: data.description,
       transferSource: data.transfer_source,
-      qrTokenId: data.qr_token_id ?? null,
+      qr: scannedQr(data),
       ip: clientIp(req),
     });
 
@@ -654,34 +665,6 @@ router.post(
       fromGallery: from_gallery,
     });
     res.json(resolved);
-  }),
-);
-
-/* ----------------------------------------------------------- Notifications */
-
-router.get(
-  '/notifications',
-  wrap(async (req, res) => {
-    const rows = await query(
-      `SELECT id, transfer_id, channel, title, message, is_read, created_at
-         FROM transaction_notifications
-        WHERE member_id = ? AND channel = 'in_app'
-        ORDER BY created_at DESC
-        LIMIT 30`,
-      [req.member.id],
-    );
-    res.json(rows);
-  }),
-);
-
-router.post(
-  '/notifications/:id/read',
-  wrap(async (req, res) => {
-    await execute(
-      `UPDATE transaction_notifications SET is_read = 1, read_at = COALESCE(read_at, NOW(6)) WHERE id = ? AND member_id = ? AND channel = 'in_app'`,
-      [req.params.id, req.member.id],
-    );
-    res.json({ ok: true });
   }),
 );
 

@@ -1,3 +1,4 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
@@ -7,6 +8,7 @@ import { clientIp, orNull, parseJson } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
 const router = Router();
+router.use(resolveSociety);
 
 const societySchema = z.object({
   name: z.string().min(1),
@@ -40,12 +42,12 @@ const shapeSociety = (s) =>
 router.get(
   '/',
   requirePermission('society', 'view'),
-  wrap(async (_req, res) => {
-    const society = await queryOne('SELECT * FROM societies ORDER BY created_at LIMIT 1');
+  wrap(async (req, res) => {
+    const society = await queryOne('SELECT * FROM societies WHERE id=?', [req.user.society_id]);
     if (!society) return res.json({ society: null, branches: [], series: [] });
 
     const [branches, series] = await Promise.all([
-      query('SELECT * FROM branches WHERE society_id = ? ORDER BY code', [society.id]),
+      query('SELECT * FROM branches WHERE society_id = ? AND (? IS NULL OR id=?) ORDER BY code', [society.id, req.user.branch_id ?? null, req.user.branch_id ?? null]),
       query('SELECT * FROM numbering_series WHERE society_id = ? ORDER BY series_key', [society.id]),
     ]);
     res.json({ society: shapeSociety(society), branches: branches ?? [], series: series ?? [] });
@@ -54,9 +56,11 @@ router.get(
 
 router.post(
   '/update',
+  requireSocietyBooks,
   requirePermission('society', 'edit'),
   wrap(async (req, res) => {
     const data = parse(z.object({ id: z.string().min(1), values: societySchema }), req.body);
+    if (data.id !== req.user.society_id) throw notFound('Society not found');
     const clean = Object.fromEntries(
       Object.entries(data.values).map(([k, v]) => [k, v === '' ? null : v]),
     );
@@ -108,6 +112,7 @@ router.post(
 
 router.post(
   '/numbering-series/update',
+  requireSocietyBooks,
   requirePermission('settings', 'manage'),
   wrap(async (req, res) => {
     const data = parse(
@@ -121,6 +126,8 @@ router.post(
     );
 
     await transaction(async (tx) => {
+      if (!await tx.queryOne('SELECT id FROM numbering_series WHERE id=? AND society_id=? FOR UPDATE',
+        [data.id, req.user.society_id])) throw notFound('Numbering series not found');
       await tx.execute('UPDATE numbering_series SET prefix=?, next_number=?, padding=? WHERE id=?', [
         data.prefix,
         data.next_number,

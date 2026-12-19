@@ -1,3 +1,4 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
@@ -452,6 +453,8 @@ router.post(
 
 router.post(
   '/:id/reverse',
+  resolveSociety,
+  requireSocietyBooks,
   requireAnyPermission([
     ['membership_fee', 'reverse'],
     ['membership_fee', 'manage'],

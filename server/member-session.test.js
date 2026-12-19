@@ -139,6 +139,31 @@ test('device registration and notification reads are bound to the authenticated 
   assert.equal((await device()).is_active, 0);
 });
 
+test('notification pages keep tied timestamps, member ownership, filters and read counts', async () => {
+  const { token } = await login(1);
+  const owner = fixture.accounts[1].id;
+  const ids = Array.from({length: 4}, () => crypto.randomUUID()).sort().reverse();
+  for (const [i,id] of ids.entries()) {
+    await fixture.db.execute(`INSERT INTO transaction_notifications
+      (id,member_id,channel,category,title,message,created_at) VALUES (?,?,'in_app',?,'Test','Test','2032-01-01')`,
+      [id,owner,i === 3 ? 'loan' : 'deposit']);
+  }
+  const page = async query => (await call('/member/notifications?' + query, undefined, token)).data;
+  const first = await page('limit=2&filter=unread');
+  assert.deepEqual(first.items.map(n => n.id), ids.slice(0,2));
+  assert.equal(first.unread_count, 4);
+  assert.equal(first.next_cursor, ids[1]);
+  await call('/member/notifications/' + first.next_cursor + '/read', {}, token);
+  const next = await page('limit=2&filter=unread&before=' + first.next_cursor);
+  assert.deepEqual(next.items.map(n => n.id), ids.slice(2));
+  assert.equal(next.next_cursor, null);
+  assert.equal((await page('filter=loan')).unread_count, 3);
+  assert.equal((await page('filter=deposit')).items.length, 3);
+  assert.equal((await call('/member/notifications?limit=101', undefined, token)).status, 400);
+  await call('/member/notifications/read-all', {}, token);
+  assert.equal((await page('filter=unread')).items.length, 0);
+});
+
 test('logout invalidates both credentials', async () => {
   const s = await login();
   const p = await proof(s);
@@ -173,7 +198,8 @@ test('member scoping and transaction PIN enforcement', async () => {
 test('staff login, account suspension and staff password reset revoke access', async () => {
   const staff = await call('/auth/login', { email: fixture.email, password: fixture.password });
   assert.equal(staff.status, 200);
-  assert.ok(staff.data.refreshToken);
+  assert.equal(staff.data.refreshToken, undefined);
+  assert.match(staff.set, /HttpOnly/);
   const id = fixture.accounts[1].id;
   const s = await login(1);
   assert.equal((await call('/members/set-status', { id, status: 'inactive' }, staff.token)).status, 200);

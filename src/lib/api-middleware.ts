@@ -1,13 +1,18 @@
 import { createMiddleware } from "@tanstack/react-start";
 
-import { api, getStoredToken } from "./api";
+import { api, getStoredToken, isJwtExpired, refreshAccessToken } from "./api";
+
+async function currentStaffToken() {
+  const value = getStoredToken();
+  return value && isJwtExpired(value) ? refreshAccessToken("staff") : value;
+}
 
 /**
  * Client half: forwards the JWT held in the browser to the app's server
  * functions, which relay it to the Express API.
  */
 export const attachApiAuth = createMiddleware({ type: "function" }).client(async ({ next }) => {
-  const token = getStoredToken();
+  const token = await currentStaffToken();
   return next({ headers: token ? { Authorization: `Bearer ${token}` } : {} });
 });
 
@@ -24,12 +29,12 @@ export type ApiContext = {
 
 /**
  * Middleware that runs on both client and server:
- * - On the client: attaches the Bearer token from localStorage to the server function request headers.
+ * - On the client: attaches the Bearer token from memory to the server function request headers.
  * - On the server: extracts the Bearer token, validates it, and provides an authenticated API client.
  */
 export const requireApiAuth = createMiddleware({ type: "function" })
   .client(async ({ next }) => {
-    const token = getStoredToken();
+    const token = await currentStaffToken();
     return next({ headers: token ? { Authorization: `Bearer ${token}` } : {} });
   })
   .server(async ({ next }) => {

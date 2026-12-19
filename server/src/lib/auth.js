@@ -7,8 +7,8 @@ import { forbidden, unauthorized } from './http.js';
 export const hashPassword = (plain) => bcrypt.hash(plain, 10);
 export const verifyPassword = (plain, hash) => bcrypt.compare(plain, hash || '');
 
-export function signToken(user) {
-  return jwt.sign({ sub: user.id, email: user.email }, config.jwt.secret, {
+export function signToken(user, familyId) {
+  return jwt.sign({ sub: user.id, email: user.email, typ: 'staff', sid: familyId }, config.jwt.secret, {
     expiresIn: config.jwt.expiresIn,
   });
 }
@@ -24,7 +24,7 @@ export function invalidateAccessCache() {
 
 /** Roles + effective permissions for a user (replaces has_role / has_permission). */
 export async function loadAccess(userId) {
-  const roleRows = await query('SELECT role_code FROM user_roles WHERE user_id = ?', [userId]);
+  const roleRows = await query('SELECT ur.role_code FROM user_roles ur JOIN users u ON u.id=ur.user_id WHERE ur.user_id = ? AND (ur.society_id IS NULL OR ur.society_id=u.society_id)', [userId]);
   const roles = roleRows.map((r) => r.role_code);
   const now = Date.now();
 
@@ -57,6 +57,21 @@ export async function loadAccess(userId) {
 }
 
 /** Verify the bearer token and attach req.user / req.access. */
+export async function assertStaffSession(payload) {
+  if (payload?.typ !== 'staff' || !payload.sid || !payload.sub) throw unauthorized('Please sign in again');
+  const session = await queryOne(
+    `SELECT id FROM refresh_tokens WHERE family_id=? AND subject_type='staff' AND subject_id=?
+       AND revoked_at IS NULL AND expires_at > NOW(6) LIMIT 1`, [payload.sid, payload.sub]);
+  if (!session) throw unauthorized('Session expired, please sign in again');
+}
+
+export async function revokeStaffSessions(tx, userId) {
+  await tx.execute(
+    "UPDATE refresh_tokens SET revoked_at=NOW(6) WHERE subject_type='staff' AND subject_id=? AND revoked_at IS NULL",
+    [userId],
+  );
+}
+
 export async function requireAuth(req, _res, next) {
   try {
     const header = req.headers.authorization || '';
@@ -70,6 +85,7 @@ export async function requireAuth(req, _res, next) {
       throw unauthorized('Session expired, please sign in again');
     }
 
+    await assertStaffSession(payload);
     const [user, access] = await Promise.all([
       queryOne(
         `SELECT id, society_id, branch_id, full_name, email, phone, is_active, must_change_password,
@@ -87,6 +103,7 @@ export async function requireAuth(req, _res, next) {
     req.userId = user.id;
     next();
   } catch (error) {
+    if (error.status === 401) error.details = { code: "STAFF_RENEW" };
     next(error);
   }
 }

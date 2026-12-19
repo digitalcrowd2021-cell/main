@@ -12,18 +12,15 @@ export function generateSecureQrToken() {
   return crypto.randomBytes(32).toString('base64url');
 }
 
-export function resolvePublicOrigin(req) {
+export function resolvePublicOrigin() {
+  // Card URLs must use the trusted web origin even when the API is on another
+  // host. Never embed request-supplied forwarding headers in a printed QR.
   const configured = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-  if (process.env.NODE_ENV === 'production') return 'https://unitycredit.in';
-  const proto = req?.headers?.['x-forwarded-proto'] || req?.protocol || 'https';
-  const host = req?.headers?.['x-forwarded-host'] || req?.headers?.host;
-  if (host) return `${proto}://${host}`;
-  return 'https://unitycredit.in';
+  return configured || 'https://unitycredit.in';
 }
 
 export function buildVerificationUrl(token, origin) {
-  const base = (origin || process.env.PUBLIC_APP_URL || 'https://unitycredit.in').replace(/\/+$/, '');
+  const base = (origin || resolvePublicOrigin()).replace(/\/+$/, '');
   return `${base}/verify/member/${encodeURIComponent(token)}`;
 }
 
@@ -243,10 +240,10 @@ export async function buildIdCardPayload(memberId, { origin } = {}) {
   const card = await queryOne(
     `SELECT id, card_number, qr_token, status, card_version, generated_at, updated_at, revoked_at, revoked_reason
        FROM member_id_cards
-      WHERE member_id = ? AND status = 'active'
+      WHERE member_id = ? AND status = 'active' AND revoked_at IS NULL AND society_id = ?
       ORDER BY generated_at DESC
       LIMIT 1`,
-    [memberId],
+    [memberId, member.society_id],
   );
 
   const lastRevoked = !card
@@ -271,8 +268,8 @@ export async function buildIdCardPayload(memberId, { origin } = {}) {
     verificationUrl = buildVerificationUrl(card.qr_token, origin);
     qrDataUrl = await QRCode.toDataURL(verificationUrl, {
       errorCorrectionLevel: 'M',
-      margin: 2,
-      width: 360,
+      margin: 4,
+      scale: 12,
       color: { dark: '#0F1E4A', light: '#FFFFFF' },
     });
   }
@@ -341,7 +338,7 @@ export async function verifyMemberByQrToken(
   const card = await queryOne(
     `SELECT id, society_id, member_id, card_number, status, card_version, generated_at, updated_at, revoked_at, revoked_reason
        FROM member_id_cards
-      WHERE qr_token = ?
+      WHERE qr_token = BINARY ?
       LIMIT 1`,
     [token],
   );

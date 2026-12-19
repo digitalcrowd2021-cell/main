@@ -31,9 +31,6 @@ export function parseCookies(req) {
 export function extractRefreshToken(req, cookieName) {
   const cookies = parseCookies(req);
   if (cookies[cookieName]) return cookies[cookieName];
-  if (typeof req.body?.refreshToken === 'string' && req.body.refreshToken.trim()) {
-    return req.body.refreshToken.trim();
-  }
   return null;
 }
 
@@ -89,7 +86,7 @@ export async function issueRefreshToken(req, res, { subjectType, subjectId, fami
 
   const cookieName = subjectType === 'member' ? MEMBER_REFRESH_COOKIE : STAFF_REFRESH_COOKIE;
   setRefreshCookie(req, res, cookieName, rawToken);
-  return { refreshToken: rawToken, familyId: fam };
+  return { familyId: fam };
 }
 
 export async function rotateRefreshToken(req, res, { subjectType, rawToken }) {
@@ -146,7 +143,7 @@ export async function rotateRefreshToken(req, res, { subjectType, rawToken }) {
       ],
     );
 
-    return { status: 'ok', subjectId: row.subject_id, refreshToken: nextRaw };
+    return { status: 'ok', subjectId: row.subject_id, familyId: row.family_id, refreshToken: nextRaw };
   });
 
   if (txResult.status === 'replayed') {
@@ -158,7 +155,7 @@ export async function rotateRefreshToken(req, res, { subjectType, rawToken }) {
 
   const cookieName = subjectType === 'member' ? MEMBER_REFRESH_COOKIE : STAFF_REFRESH_COOKIE;
   setRefreshCookie(req, res, cookieName, txResult.refreshToken);
-  return { subjectId: txResult.subjectId, refreshToken: txResult.refreshToken };
+  return { subjectId: txResult.subjectId, familyId: txResult.familyId };
 }
 
 export async function revokeRefreshToken(req, res, { subjectType, rawToken }) {

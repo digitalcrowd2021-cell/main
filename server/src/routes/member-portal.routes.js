@@ -1,14 +1,15 @@
+import { depositProgress, installmentCount } from '../services/deposit-progress.js';
 import { registerPushDevice } from '../services/push-devices.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { execute, query, queryOne } from '../db.js';
-import { parse, wrap } from '../lib/http.js';
+import { badRequest, parse, wrap } from '../lib/http.js';
 import { requireMemberAuth } from '../lib/member-auth.js';
 import { readMemberPhoto } from '../lib/member-photos.js';
-import { buildIdCardPayload, resolvePublicOrigin } from '../services/id-cards.js';
+import { buildIdCardPayload } from '../services/id-cards.js';
 import { generateIdCardPdfBuffer } from '../lib/id-card-pdf.js';
 import { notFound } from '../lib/http.js';
-import { clientIp, newId } from '../lib/util.js';
+import { clientIp, newId, today } from '../lib/util.js';
 
 /**
  * Everything a signed-in member may see about THEMSELVES.
@@ -31,8 +32,10 @@ router.get(
     const [member, kyc, nominees, society] = await Promise.all([
       queryOne(
         `SELECT id, member_number, full_name, guardian_name, date_of_birth, gender, mobile, email, address,
-                city, district, state, pincode, occupation, status, joined_date, must_change_password, photo_url
-           FROM members WHERE id = ?`,
+                city, district, state, pincode, occupation, status, joined_date, must_change_password, photo_url,
+                (SELECT i.full_name FROM members i WHERE i.id = m.introducer_id
+                  AND i.society_id = m.society_id AND i.deleted_at IS NULL) AS introducer_name
+           FROM members m WHERE m.id = ?`,
         [req.member.id],
       ),
       queryOne(
@@ -76,9 +79,8 @@ router.get(
           `SELECT id, savings_account_id, receipt_number, txn_number, txn_type, amount, balance_after,
                   payment_mode, txn_date, narration, is_reversed
              FROM savings_transactions
-            WHERE member_id = ?
-            ORDER BY txn_date DESC, created_at DESC
-            LIMIT 100`,
+            WHERE member_id = ? AND consolidated_into_txn_id IS NULL
+            ORDER BY txn_date DESC, created_at DESC, id DESC`,
           [req.member.id],
         )
       : [];
@@ -92,48 +94,31 @@ router.get(
     const accounts = await query(
       `SELECT da.id, da.account_number, da.deposit_type, da.principal_amount, da.installment_amount, da.balance,
               da.interest_rate, da.tenure_months, da.opened_date, da.maturity_date, da.maturity_amount, da.status,
-              dp.name AS product_name, dp.installment_frequency
+              dp.name AS product_name, dp.installment_frequency,
+              CASE WHEN da.deposit_type='recurring' THEN ${installmentCount} END AS payment_count
          FROM deposit_accounts da
-         JOIN deposit_products dp ON dp.id = da.product_id
-        WHERE da.member_id = ?
-        ORDER BY da.opened_date DESC`,
-      [req.member.id],
+         JOIN deposit_products dp ON dp.id = da.product_id AND dp.society_id=da.society_id
+        WHERE da.member_id = ? AND da.society_id = ?
+        ORDER BY da.opened_date DESC, da.id`,
+      [req.member.id, req.member.society_id],
     );
 
     const transactions = accounts.length
       ? await query(
-          `SELECT id, deposit_account_id, receipt_number, txn_number, txn_type, amount, balance_after,
-                  payment_mode, txn_date, narration, is_reversed
-             FROM deposit_transactions
-            WHERE member_id = ?
-            ORDER BY txn_date DESC, created_at DESC
-            LIMIT 100`,
-          [req.member.id],
+          `SELECT dt.id, dt.deposit_account_id, dt.receipt_number, dt.txn_number, dt.txn_type,
+                  dt.amount, dt.balance_after, dt.payment_mode, dt.txn_date, dt.narration,
+                  dt.is_reversed, dt.reversal_of, dt.is_revised
+             FROM deposit_transactions dt
+             JOIN deposit_accounts da ON da.id=dt.deposit_account_id AND da.member_id=dt.member_id
+              AND da.society_id=dt.society_id
+            WHERE dt.member_id = ? AND dt.society_id = ? AND dt.consolidated_into_txn_id IS NULL
+            ORDER BY dt.txn_date DESC, dt.created_at DESC, dt.id DESC`,
+          [req.member.id, req.member.society_id],
         )
       : [];
 
-    // Installment progress for recurring deposits.
-    const enriched = accounts.map((account) => {
-      if (account.deposit_type !== 'recurring') return { ...account, installments_paid: null, next_installment_date: null };
-      const paid = transactions.filter(
-        (t) => t.deposit_account_id === account.id && t.txn_type === 'installment' && !t.is_reversed,
-      ).length;
-      const last = transactions
-        .filter((t) => t.deposit_account_id === account.id && !t.is_reversed)
-        .map((t) => String(t.txn_date).slice(0, 10))
-        .sort()
-        .pop();
-      const step = account.installment_frequency === 'weekly' ? 7 : account.installment_frequency === 'daily' ? 1 : 30;
-      const base = last ? new Date(`${last}T00:00:00Z`) : new Date(`${String(account.opened_date).slice(0, 10)}T00:00:00Z`);
-      base.setUTCDate(base.getUTCDate() + step);
-      return {
-        ...account,
-        installments_paid: paid,
-        installments_total: account.tenure_months ?? null,
-        next_installment_date: account.status === 'active' ? base.toISOString().slice(0, 10) : null,
-      };
-    });
-
+    const asOf = today();
+    const enriched = accounts.map(account => depositProgress(account, asOf));
     res.json({ accounts: enriched, transactions });
   }),
 );
@@ -276,7 +261,7 @@ router.get(
 router.get(
   '/id-card',
   wrap(async (req, res) => {
-    const payload = await buildIdCardPayload(req.member.id, { origin: resolvePublicOrigin(req) });
+    const payload = await buildIdCardPayload(req.member.id);
     res.json(payload);
   }),
 );
@@ -284,11 +269,13 @@ router.get(
 router.get(
   '/id-card/pdf',
   wrap(async (req, res) => {
-    const payload = await buildIdCardPayload(req.member.id, { origin: resolvePublicOrigin(req) });
+    const payload = await buildIdCardPayload(req.member.id);
     if (!payload.generated) {
       throw notFound('Your Membership ID Card has not been generated yet. Please contact the society office.');
     }
-    const pdfBytes = await generateIdCardPdfBuffer(payload);
+    const sides = req.query.sides ?? 'both';
+    if (!['front', 'back', 'both'].includes(sides)) throw badRequest('Invalid ID card side');
+    const pdfBytes = await generateIdCardPdfBuffer(payload, sides);
     const mode = req.query.mode === 'preview' || req.query.mode === 'print' ? req.query.mode : 'download';
 
     await query(
@@ -360,7 +347,11 @@ router.post(
 router.get(
   '/notifications',
   wrap(async (req, res) => {
-    const filter = typeof req.query.filter === 'string' ? req.query.filter : 'all';
+    const { filter, before, limit } = parse(z.object({
+      filter: z.enum(['all', 'unread', 'transaction', 'loan', 'deposit', 'general']).default('all'),
+      before: z.string().uuid().optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(100),
+    }), req.query);
     const where = ['member_id = ?', "channel = 'in_app'"];
     const params = [req.member.id];
 
@@ -371,14 +362,21 @@ router.get(
       params.push(filter);
     }
 
+    if (before) {
+      // Resolve the cursor independently of read status so opening an item keeps its place.
+      where.push(`(created_at, id) < (SELECT created_at, id FROM transaction_notifications
+        WHERE id = ? AND member_id = ? AND channel = 'in_app')`);
+      params.push(before, req.member.id);
+    }
+
     const [items, unreadRow] = await Promise.all([
       query(
         `SELECT id, transfer_id, event_type, category, deep_link, title, message, is_read, read_at, created_at
            FROM transaction_notifications
           WHERE ${where.join(' AND ')}
-          ORDER BY created_at DESC
-          LIMIT 100`,
-        params,
+          ORDER BY created_at DESC, id DESC
+          LIMIT ?`,
+        [...params, limit + 1],
       ),
       queryOne(
         `SELECT COUNT(*) AS c FROM transaction_notifications
@@ -388,7 +386,8 @@ router.get(
     ]);
 
     res.json({
-      items: (items ?? []).map((r) => ({ ...r, is_read: !!r.is_read })),
+      items: items.slice(0, limit).map((r) => ({ ...r, is_read: !!r.is_read })),
+      next_cursor: items.length > limit ? items[limit - 1].id : null,
       unread_count: Number(unreadRow?.c ?? 0),
     });
   }),

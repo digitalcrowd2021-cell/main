@@ -31,8 +31,12 @@ import {
 import { MemberAvatar } from "@/components/member/member-avatar";
 import { AppLockSetupDialog } from "@/components/member/app-lock-setup-dialog";
 import { NotificationPermissionPrompt } from "@/components/member/notification-permission-prompt";
+import { AppUpdatePrompt } from "@/components/member/app-update-prompt";
 import { initPushListeners } from "@/lib/push-notifications";
 import { isAndroidNative, UnityAppLock, type AppLockStatus } from "@/lib/android-app-lock";
+import { UnityNavigation, useAndroidBackNavigation } from "@/lib/android-navigation";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { useMemberProfile, useMemberSignOut } from "@/hooks/use-member-portal";
 import { memberTransferApi } from "@/lib/fund-transfers.functions";
 import { cn } from "@/lib/utils";
@@ -42,7 +46,7 @@ const NAV = [
   { to: "/member/savings", label: "Savings", shortLabel: "Savings", icon: WalletMinimal },
   { to: "/member/fund-transfer", label: "Fund Transfer", shortLabel: "Transfer", icon: ArrowLeftRight },
   { to: "/member/fd", label: "Fixed Deposit", shortLabel: "FD", icon: Wallet },
-  { to: "/member/rd", label: "RD Account", shortLabel: "RD", icon: Repeat },
+  { to: "/member/rd", label: "Deposits", shortLabel: "Deposits", icon: Repeat },
   { to: "/member/loan", label: "Loan", shortLabel: "Loan", icon: Banknote },
   { to: "/member/payment-history", label: "Payments", shortLabel: "Payments", icon: ReceiptText },
   { to: "/member/notifications", label: "Notifications", shortLabel: "Alerts", icon: Bell },
@@ -80,6 +84,11 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   const [signingOut, setSigningOut] = useState(false);
   const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(null);
   const [androidChecked, setAndroidChecked] = useState(() => !isAndroidNative());
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+
+  useAndroidBackNavigation({
+    onRequestExit: () => setExitConfirmOpen(true),
+  });
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -149,7 +158,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   const societyShort = "Unity Co-operative Society";
   const firstName = member?.full_name ? String(member.full_name).trim().split(/\s+/)[0] : undefined;
   const pageTitle = getPageTitle(pathname, firstName);
-  const unreadCount = (Array.isArray(notifQuery.data) ? notifQuery.data : []).filter((n) => !n.is_read).length;
+  const unreadCount = notifQuery.data?.unreadCount ?? 0;
   const isMoreActive = MORE_PATHS.includes(pathname);
 
   if (!androidChecked || (profile.isLoading && !profile.data)) {
@@ -384,6 +393,29 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
         </Sheet>
       </nav>
       <NotificationPermissionPrompt />
+      <AppUpdatePrompt />
+      <Dialog open={exitConfirmOpen} onOpenChange={setExitConfirmOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Exit Unity Credit?</DialogTitle>
+            <DialogDescription>Are you sure you want to exit the application?</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setExitConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setExitConfirmOpen(false);
+                void UnityNavigation.exitApp();
+              }}
+            >
+              Exit App
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

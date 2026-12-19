@@ -62,6 +62,7 @@ type TxnRow = {
   remarks: string | null;
   members: { member_number: string; full_name: string } | null;
   is_reversed?: boolean;
+  is_adjustment?: boolean;
   reversal_of?: string | null;
 };
 
@@ -243,7 +244,7 @@ function SharesPage() {
                       <tr key={t.id} className="border-t hover:bg-muted/40">
                         <td className="p-3 font-medium">
                           {t.txn_number}
-                          {t.is_reversed && (
+                          {Boolean(t.is_reversed) && (
                             <Badge variant="destructive" className="ml-2 text-[10px]">
                               reversed
                             </Badge>
@@ -268,7 +269,7 @@ function SharesPage() {
                         <td className="p-3 text-right tabular-nums">{formatNumber(t.balance_shares)}</td>
                         <td className="p-3 capitalize">{t.payment_mode}</td>
                         <td className="p-3 text-right">
-                          {can("share_capital", "approve") && !t.reversal_of && (
+                          {can("share_capital", "approve") && !t.is_adjustment && !t.reversal_of && (
                             <ReversalDialog
                               kind="share"
                               transactionId={t.id}

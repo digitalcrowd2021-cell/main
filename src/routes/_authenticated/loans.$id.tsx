@@ -13,6 +13,8 @@ import {
   toggleLoanDocument,
 } from "@/lib/loans.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
+import { SuperAdminCorrectButton } from "@/components/correction-centre-modal";
+import { LoanDocumentsMenu } from "@/components/loan-documents-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -91,6 +93,8 @@ function LoanDetail() {
   const [recalcOpen, setRecalcOpen] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   const [recalcPreview, setRecalcPreview] = useState<any>(null);
+  const [scheduleFormatTarget, setScheduleFormatTarget] = useState<"print" | "pdf" | null>(null);
+  const [scheduleFormatChoice, setScheduleFormatChoice] = useState<"with_interest" | "without_interest">("with_interest");
   const [recalcReason, setRecalcReason] = useState("Correct interest to Actual/365 annual reducing balance");
   const [recalcBusy, setRecalcBusy] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
@@ -251,7 +255,7 @@ function LoanDetail() {
     { p: 0, i: 0, t: 0 },
   );
 
-  const handlePrintSchedule = () =>
+  const executePrintSchedule = (includeInterest: boolean) =>
     printLoanSchedule(
       session?.society,
       app,
@@ -265,10 +269,10 @@ function LoanDetail() {
       guarantors,
       schedule,
       disbursements,
-      { showPrincipal, showInterest },
+      { showPrincipal, showInterest: includeInterest },
     );
 
-  const handleDownloadPdf = async () => {
+  const executeDownloadPdf = async (includeInterest: boolean) => {
     setDownloadingPdf(true);
     try {
       await downloadLoanSchedulePdf(
@@ -284,7 +288,7 @@ function LoanDetail() {
         guarantors,
         schedule,
         disbursements,
-        { showPrincipal, showInterest },
+        { showPrincipal, showInterest: includeInterest },
       );
       toast.success("PDF downloaded");
     } catch (err) {
@@ -293,6 +297,9 @@ function LoanDetail() {
       setDownloadingPdf(false);
     }
   };
+
+  const handlePrintSchedule = () => setScheduleFormatTarget("print");
+  const handleDownloadPdf = () => setScheduleFormatTarget("pdf");
 
   const dayBasisNum = upfrontDayCount === "actual_360" ? 360 : 365;
   const upfrontDaysNum = Math.max(0, Math.round(Number(upfrontDays || 0)));
@@ -608,6 +615,8 @@ function LoanDetail() {
                 Member ledger
               </Link>
             </Button>
+            <SuperAdminCorrectButton target={{ module: "loans", record_id: app.id, record_ref: app.application_number, title: app.application_number }} />
+            <LoanDocumentsMenu loanId={app.id} loanNumber={app.application_number} />
             {disbursable && can("loans", "disburse") && (
               <Button onClick={() => setDisburseModalOpen(true)}>
                 <IndianRupee className="mr-1.5 size-4" /> Disburse Loan
@@ -1154,7 +1163,7 @@ function LoanDetail() {
             appliedDate={app.applied_date}
             tenureMonths={app.tenure_months}
             tenureDays={app.tenure_days}
-            maturityDate={app.maturity_date}
+            maturityDate={app.maturity_date ?? null}
             schedule={schedule}
             repayments={((data as { repayments?: unknown[] }).repayments ?? []) as any}
             showPrincipal={showPrincipal}
@@ -1380,6 +1389,62 @@ function LoanDetail() {
               }}
             >
               {recalcBusy ? "Applying…" : "Approve & Apply Correction"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(scheduleFormatTarget)} onOpenChange={(o) => !o && setScheduleFormatTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Loan Schedule Format</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-sm">
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 hover:bg-muted/40">
+              <input
+                type="radio"
+                name="scheduleFormat"
+                checked={scheduleFormatChoice === "with_interest"}
+                onChange={() => setScheduleFormatChoice("with_interest")}
+                className="mt-1"
+              />
+              <div>
+                <p className="font-medium">With Interest Details</p>
+                <p className="text-xs text-muted-foreground">
+                  Includes interest rate, calculation method, individual interest column, and total interest.
+                </p>
+              </div>
+            </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 hover:bg-muted/40">
+              <input
+                type="radio"
+                name="scheduleFormat"
+                checked={scheduleFormatChoice === "without_interest"}
+                onChange={() => setScheduleFormatChoice("without_interest")}
+                className="mt-1"
+              />
+              <div>
+                <p className="font-medium">Without Interest Details</p>
+                <p className="text-xs text-muted-foreground">
+                  Simplified schedule hiding interest rate/method and the interest column while retaining total repayment and outstanding balance.
+                </p>
+              </div>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setScheduleFormatTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                const target = scheduleFormatTarget;
+                const includeInterest = scheduleFormatChoice === "with_interest";
+                setScheduleFormatTarget(null);
+                if (target === "print") executePrintSchedule(includeInterest);
+                else if (target === "pdf") void executeDownloadPdf(includeInterest);
+              }}
+            >
+              Continue
             </Button>
           </DialogFooter>
         </DialogContent>

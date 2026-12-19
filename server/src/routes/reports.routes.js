@@ -1,3 +1,4 @@
+import { resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db.js';
@@ -5,6 +6,8 @@ import { parse, wrap } from '../lib/http.js';
 import { requirePermission, requireAnyPermission } from '../lib/auth.js';
 
 const router = Router();
+router.use(resolveSociety);
+const reportScope = req => [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null];
 
 function daysBetween(from, to) {
   const a = new Date(`${from}T00:00:00`);
@@ -25,8 +28,9 @@ router.post(
          FROM deposit_accounts da
          JOIN members m ON m.id = da.member_id
          JOIN deposit_products dp ON dp.id = da.product_id
-        ORDER BY da.opened_date DESC
-        LIMIT 1000`,
+        WHERE da.society_id=? AND m.society_id=da.society_id AND dp.society_id=da.society_id
+          AND (? IS NULL OR m.branch_id=?)
+        ORDER BY da.opened_date DESC`, reportScope(req),
     );
     const shapedAccounts = accounts.map((a) => ({
       ...a,
@@ -38,9 +42,11 @@ router.post(
       `SELECT dt.txn_type, dt.amount, dt.payment_mode, dt.txn_date, da.deposit_type
          FROM deposit_transactions dt
          JOIN deposit_accounts da ON da.id = dt.deposit_account_id
-        WHERE dt.txn_date >= ? AND dt.txn_date <= ?
-        LIMIT 2000`,
-      [from, to],
+         JOIN members m ON m.id=da.member_id AND m.society_id=da.society_id
+        WHERE da.society_id=? AND (? IS NULL OR m.branch_id=?)
+          AND dt.society_id=da.society_id AND dt.member_id=m.id AND dt.consolidated_into_txn_id IS NULL
+          AND dt.txn_date >= ? AND dt.txn_date <= ?`,
+      [...reportScope(req), from, to],
     );
 
     const byType = ['daily', 'fixed', 'recurring'].map((type) => {
@@ -97,11 +103,12 @@ router.post(
            SELECT application_id,
                   SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS completed_total,
                   SUM(CASE WHEN status = 'pending' THEN amount ELSE 0 END) AS pending_total
-             FROM loan_disbursements
+             FROM loan_disbursements WHERE society_id=?
             GROUP BY application_id
          ) ld_agg ON ld_agg.application_id = la.id
-        ORDER BY la.created_at DESC
-        LIMIT 1000`,
+        WHERE la.society_id=? AND m.society_id=la.society_id AND lp.society_id=la.society_id
+          AND (? IS NULL OR m.branch_id=?)
+        ORDER BY la.created_at DESC`, [req.user.society_id, ...reportScope(req)],
     ).then((rows) =>
       rows.map((r) => {
         const approvedAmt = r.approved_amount != null ? Number(r.approved_amount) : null;
@@ -131,22 +138,22 @@ router.post(
          LEFT JOIN (
            SELECT application_id,
                   SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS completed_total
-             FROM loan_disbursements
+             FROM loan_disbursements WHERE society_id=?
             GROUP BY application_id
          ) ld_agg ON ld_agg.application_id = la.id
-        WHERE ls.due_date <= ?
+        WHERE la.society_id=? AND m.society_id=la.society_id AND (? IS NULL OR m.branch_id=?) AND ls.due_date <= ?
           AND la.status IN ('partially_disbursed', 'disbursed', 'active')
-          AND COALESCE(ld_agg.completed_total, 0) > 0
-        LIMIT 2000`,
-      [asOf],
+          AND COALESCE(ld_agg.completed_total, 0) > 0`,
+      [req.user.society_id, ...reportScope(req), asOf],
     );
 
     const repayments = await query(
       `SELECT amount, principal_component, interest_component, penalty_component, txn_date, member_id, is_reversed
-         FROM loan_repayments
-        WHERE txn_date >= ? AND txn_date <= ? AND is_reversed = 0
-        LIMIT 5000`,
-      [from, to],
+         FROM loan_repayments lr
+        WHERE lr.society_id=? AND EXISTS (SELECT 1 FROM members m WHERE m.id=lr.member_id
+          AND m.society_id=lr.society_id AND (? IS NULL OR m.branch_id=?))
+          AND txn_date >= ? AND txn_date <= ? AND is_reversed = 0 AND consolidated_into_txn_id IS NULL`,
+      [...reportScope(req), from, to],
     );
 
     const overdue = scheduleRows

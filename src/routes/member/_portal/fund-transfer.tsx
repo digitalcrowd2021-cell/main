@@ -59,7 +59,15 @@ function MemberFundTransferPage() {
   const [tab, setTab] = useState("transfer");
   const [searchType, setSearchType] = useState<"mobile" | "account">("mobile");
   const [transferSource, setTransferSource] = useState<"mobile" | "account" | "qr">("mobile");
-  const [qrTokenId, setQrTokenId] = useState<string | null>(null);
+  const [scan, setScan] = useState<ResolvedQrReceiver | null>(null);
+  const source = scan
+    ? {
+        transfer_source: "qr" as const,
+        qr_token_id: scan.qr_token_id,
+        qr_payload: scan.qr_payload,
+        from_gallery: scan.from_gallery,
+      }
+    : { transfer_source: transferSource };
   const [searchValue, setSearchValue] = useState("");
   const [recipient, setRecipient] = useState<RecipientLookup | null>(null);
   const [recipientConfirmed, setRecipientConfirmed] = useState(false);
@@ -104,8 +112,8 @@ function MemberFundTransferPage() {
   const exceedsTransferableLimit = enteredAmount > 0 && estimatedTotalDebit > availableTransferableBalance;
   const beneficiaries = beneficiariesQuery.data ?? [];
   const historyRows = historyQuery.data?.rows ?? [];
-  const notifications = notifQuery.data ?? [];
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const notifications = notifQuery.data?.items ?? [];
+  const unreadCount = notifQuery.data?.unreadCount ?? 0;
   const hasConsent = Boolean(consentQuery.data?.accepted);
 
   async function handleAcceptConsent() {
@@ -138,7 +146,8 @@ function MemberFundTransferPage() {
     setPreview(null);
     setRecipientConfirmed(false);
     setTransferSource(searchType);
-    setQrTokenId(null);
+    setScan(null);
+    setMpinInput("");
     setTransferResult(null);
     try {
       const found = await memberTransferApi.findRecipient(searchType, searchValue.trim());
@@ -181,6 +190,7 @@ function MemberFundTransferPage() {
     setBusy(true);
     try {
       const p = await memberTransferApi.previewTransfer({
+        ...source,
         receiver_member_id: recipient.member_id,
         receiver_account_id: recipient.account_id,
         amount: amt,
@@ -226,8 +236,7 @@ function MemberFundTransferPage() {
         authorization_token: authToken,
         idempotency_key: idemKey,
         description: description.trim() || undefined,
-        transfer_source: transferSource,
-        qr_token_id: qrTokenId,
+        ...source,
       });
 
       setTransferResult({ ok: true, transfer: res.transfer });
@@ -235,7 +244,9 @@ function MemberFundTransferPage() {
       setPreview(null);
       setAmount("");
       setDescription("");
-      setQrTokenId(null);
+      setScan(null);
+      setRecipient(null);
+      setRecipientConfirmed(false);
       setTransferSource(searchType);
       await refreshAll();
       toast.success(`Transfer ${res.transfer.reference_number} successful!`);
@@ -360,7 +371,13 @@ function MemberFundTransferPage() {
         ))}
       </div>
 
-      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          if (!busy) setTab(next);
+        }}
+        className="space-y-4"
+      >
         {!consentQuery.isLoading && !hasConsent && (
           <Card className="rounded-2xl border-amber-300 bg-amber-50/70">
             <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -394,14 +411,16 @@ function MemberFundTransferPage() {
                 member_id: r.member_id,
                 account_id: r.account_id,
                 member_name: r.full_name,
-                member_number: r.member_number,
                 masked_account_number: r.masked_account_number,
-              } as RecipientLookup);
+              });
               setRecipientConfirmed(false);
               setMpinInput("");
               setTransferResult(null);
               setTransferSource("qr");
-              setQrTokenId(r.qr_token_id);
+              setScan(r);
+              setAmount("");
+              setDescription("");
+              setSearchValue("");
               setPreview(null);
               setTab("transfer");
             }}
@@ -505,10 +524,11 @@ function MemberFundTransferPage() {
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={!b.is_eligible}
+                          disabled={busy || !b.is_eligible}
                           onClick={() => {
                             setTransferSource("account");
-                            setQrTokenId(null);
+                            setScan(null);
+                            setMpinInput("");
                             setPreview(null);
                             setRecipient({
                               member_id: b.member_id,
@@ -542,11 +562,37 @@ function MemberFundTransferPage() {
                         <BookmarkPlus className="mr-1 size-4" /> Save
                       </Button>
                     </div>
+                    {scan && scan.accounts.length > 1 && (
+                      <label className="block space-y-1">
+                        <span>Recipient savings account</span>
+                        <select
+                          className="h-10 w-full rounded-md border bg-background px-2"
+                          disabled={busy}
+                          value={recipient.account_id}
+                          onChange={(event) => {
+                            const account = scan.accounts.find((a) => a.account_id === event.target.value);
+                            if (!account) return;
+                            setRecipient({ ...recipient, ...account });
+                            setRecipientConfirmed(false);
+                            setPreview(null);
+                            setMpinInput("");
+                          }}
+                        >
+                          {scan.accounts.map((a) => (
+                            <option key={a.account_id} value={a.account_id}>
+                              {a.masked_account_number}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     <label className="flex items-center gap-2 text-xs font-medium">
                       <input
                         type="checkbox"
                         checked={recipientConfirmed}
+                        disabled={busy}
                         onChange={(e) => {
+                          setMpinInput("");
                           setRecipientConfirmed(e.target.checked);
                           setPreview(null);
                         }}
@@ -667,7 +713,15 @@ function MemberFundTransferPage() {
                     )}
 
                     <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                      <Button type="button" variant="outline" onClick={() => setPreview(null)} disabled={busy}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          setMpinInput("");
+                          setPreview(null);
+                        }}
+                        disabled={busy}
+                      >
                         Back
                       </Button>
                       <Button type="submit" className="w-full sm:flex-1" disabled={busy}>
@@ -704,7 +758,8 @@ function MemberFundTransferPage() {
                           variant="outline"
                           onClick={() => {
                             setTransferSource("account");
-                            setQrTokenId(null);
+                            setScan(null);
+                            setMpinInput("");
                             setPreview(null);
                             setRecipient({
                               member_id: b.member_id,

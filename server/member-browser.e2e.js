@@ -9,7 +9,7 @@ const { chromium } = await import(
 const base = 'http://localhost:5190';
 config.corsOrigins = [base];
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
-const fixture = await createFixture(5190);
+const fixture = await createFixture(5190, { memberFeatures: true });
 const page = await browser.newPage({ viewport: { width: 1366, height: 860 } });
 page.setDefaultTimeout(15000);
 const now = Date.now;
@@ -31,8 +31,18 @@ const dashboard = async () => {
 };
 try {
   await page.goto(base + '/member/login');
+  const field = page.locator('#desktop-login-password');
+  await field.waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  const position = await field.boundingBox();
+  await page.getByRole('button', { name: 'Next scheme' }).first().click();
+  await page.waitForTimeout(650);
+  assert.deepEqual(await field.boundingBox(), position);
+  console.log('PASS desktop login stays in place during scheme change');
+  const deposits = page.waitForResponse(res => res.url().endsWith('/api/member/deposits'));
   await login();
   await dashboard();
+  assert.equal((await deposits).status(), 200);
   assert.ok(
     await page.evaluate(
       () =>

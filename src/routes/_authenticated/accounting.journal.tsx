@@ -60,7 +60,10 @@ function JournalPage() {
     queryFn: () => fetchEntries({ data: { from: fy.start, to: fy.end, module, search } }),
   });
 
+  const [page, setPage] = useState(0);
   const entries = (data ?? []) as unknown as Entry[];
+  const lastPage = Math.max(0, Math.ceil(entries.length / 100) - 1);
+  const current = Math.min(page, lastPage);
   const flat = entries.flatMap((e) =>
     e.journal_lines.map((l) => ({
       voucher: e.voucher_number,
@@ -125,9 +128,9 @@ function JournalPage() {
             placeholder="Search voucher or narration"
             className="max-w-xs"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(0); }}
           />
-          <Select value={module} onValueChange={setModule}>
+          <Select value={module} onValueChange={value => { setModule(value); setPage(0); }}>
             <SelectTrigger className="w-44">
               <SelectValue />
             </SelectTrigger>
@@ -141,7 +144,7 @@ function JournalPage() {
               <SelectItem value="manual">Manual</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={fyIndex} onValueChange={setFyIndex}>
+          <Select value={fyIndex} onValueChange={value => { setFyIndex(value); setPage(0); }}>
             <SelectTrigger className="w-40">
               <SelectValue />
             </SelectTrigger>
@@ -155,10 +158,17 @@ function JournalPage() {
           </Select>
         </CardHeader>
         <CardContent className="space-y-3">
-          {entries.map((e) => (
+          {lastPage > 0 && (
+            <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
+              <Button size="sm" variant="outline" disabled={!current} onClick={() => setPage(current - 1)}>Previous</Button>
+              Page {current + 1} of {lastPage + 1}
+              <Button size="sm" variant="outline" disabled={current === lastPage} onClick={() => setPage(current + 1)}>Next</Button>
+            </div>
+          )}
+          {entries.slice(current * 100, (current + 1) * 100).map((e) => (
             <div key={e.id} className="rounded-lg border">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2">
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-3 [overflow-wrap:anywhere]">
                   <span className="font-medium">{e.voucher_number}</span>
                   <span className="text-sm text-muted-foreground">{formatDate(e.entry_date)}</span>
                   <Badge variant="outline" className="capitalize">
@@ -173,6 +183,7 @@ function JournalPage() {
                 <span className="text-sm font-semibold tabular-nums">{formatCurrency(e.amount)}</span>
               </div>
               {e.narration && <p className="px-4 pt-2 text-sm text-muted-foreground">{e.narration}</p>}
+              <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <tbody>
                   {e.journal_lines.map((l) => (
@@ -191,6 +202,7 @@ function JournalPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ))}
           {entries.length === 0 && (

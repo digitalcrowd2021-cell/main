@@ -100,7 +100,7 @@ ${buildLetterheadHeader(society, meta.reportTitle, meta.range ? `Period: ${meta.
     <thead><tr>${columns.map((c) => `<th${c.align === "right" ? ' class="num"' : ""}>${escHtml(c.header)}</th>`).join("")}</tr></thead>
     <tbody>${rows
       .map((r) => {
-        const isTotal = Boolean((r as Record<string, unknown>)?.isTotal);
+        const isTotal = Boolean((r as Record<string, unknown>)?.["isTotal"]);
         return `<tr${isTotal ? ' style="font-weight:700;background:#eef1f7;"' : ""}>${columns
           .map((c) => {
             const val = c.value(r);
@@ -259,7 +259,7 @@ export async function downloadTablePdf<T>(
   pdf.setFontSize(8);
 
   rows.forEach((row, rIdx) => {
-    const isTotal = Boolean((row as Record<string, unknown>)?.isTotal);
+    const isTotal = Boolean((row as Record<string, unknown>)?.["isTotal"]);
     const cellLines = columns.map((c) => {
       const raw = c.value(row);
       const str = raw === null || raw === undefined ? "" : String(raw);

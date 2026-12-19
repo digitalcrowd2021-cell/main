@@ -1,6 +1,6 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { money, newId, orNull, today } from '../lib/util.js';
-import { defaultSocietyId, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { assertPeriodUnlocked, defaultSocietyId, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
 import { dispatchMemberEventNotification } from './notifications.js';
 
 export const MEMBERSHIP_FEE_AMOUNT = 100;
@@ -377,16 +377,17 @@ export async function cancelMembershipFee(tx, actor, { feeId, reason }, ip) {
  */
 export async function reverseMembershipFee(tx, actor, { feeId, reason, txnDate }, ip) {
   const fee = await tx.queryOne(`SELECT * FROM membership_fees WHERE id = ? FOR UPDATE`, [feeId]);
-  if (!fee) throw notFound('Membership fee record not found');
+  if (!fee || fee.society_id !== actor.society_id) throw notFound('Membership fee record not found');
   if (fee.payment_status !== 'paid') {
     throw badRequest(`Only paid membership fees can be reversed (current status: ${fee.payment_status})`);
   }
 
   const date = txnDate || today();
+  if (!fee.journal_entry_id) await assertPeriodUnlocked(tx, fee.society_id, date);
   const narration = `Reversal of Membership Fee ${fee.receipt_number || fee.id} — ${reason.trim()}`;
   let reversalJournalId = null;
   if (fee.journal_entry_id) {
-    reversalJournalId = await reverseJournal(tx, actor?.id ?? null, fee.journal_entry_id, date, narration);
+    reversalJournalId = await reverseJournal(tx, actor, fee.journal_entry_id, date, narration);
   }
 
   await tx.execute(

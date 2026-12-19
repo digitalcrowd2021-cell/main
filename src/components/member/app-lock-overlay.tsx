@@ -131,11 +131,11 @@ export function AppLockOverlay({
         role="dialog"
         aria-modal="true"
         aria-label="Biometric Authentication"
-        className="fixed inset-0 z-50 flex min-h-[100dvh] flex-col bg-[#001456] text-white antialiased"
+        className="fixed inset-0 z-50 h-dvh overflow-x-hidden overflow-y-auto overscroll-none bg-[#001456] text-white antialiased"
       >
         <div className="relative mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col justify-between overflow-hidden bg-[#001456]">
           {/* Background Navy Hero */}
-          <header className="relative flex flex-col gap-6 px-5 pb-12 pt-5 opacity-95">
+          <header className="relative flex flex-col gap-6 px-5 pb-12 pt-[calc(1.25rem+env(safe-area-inset-top))] opacity-95">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -right-16 -top-16 h-52 w-52 rounded-full bg-[#1A2B6D] opacity-70"
@@ -294,11 +294,11 @@ export function AppLockOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Unity Co-operative App Lock"
-      className="fixed inset-0 z-50 flex min-h-[100dvh] flex-col overflow-y-auto bg-white text-[#1B1B20] antialiased"
+      className="fixed inset-0 z-50 h-dvh overflow-x-hidden overflow-y-auto overscroll-none bg-white text-[#1B1B20] antialiased"
     >
       <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col bg-white">
         {/* Deep Navy Hero & PIN Display */}
-        <header className="relative flex flex-col gap-6 overflow-hidden bg-[#001456] px-5 pb-10 pt-5 text-white">
+        <header className="relative flex flex-col gap-6 overflow-hidden bg-[#001456] px-5 pb-10 pt-[calc(1.25rem+env(safe-area-inset-top))] text-white">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -right-16 -top-16 h-52 w-52 rounded-full bg-[#1A2B6D] opacity-70"

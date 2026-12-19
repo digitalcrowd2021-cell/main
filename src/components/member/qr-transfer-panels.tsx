@@ -35,11 +35,13 @@ export interface QrAccountItem {
 }
 
 export interface ResolvedQrReceiver {
+  qr_payload: string;
+  from_gallery: boolean;
+  accounts: { account_id: string; masked_account_number: string }[];
   qr_token_id: string;
   member_id: string;
   account_id: string;
   full_name: string;
-  member_number: string;
   masked_account_number: string;
 }
 
@@ -49,6 +51,7 @@ const qrApi = {
       qr_transfer_enabled: boolean;
       qr_generation_enabled: boolean;
       qr_gallery_scan_enabled: boolean;
+      member_qr: string | null;
       accounts: QrAccountItem[];
     }>("/member/qr/my", { token: getMemberToken() }),
   regenerate: (savings_account_id: string) =>
@@ -64,7 +67,7 @@ const qrApi = {
       body: { savings_account_id },
     }),
   resolve: (qr_payload: string, from_gallery = false) =>
-    apiRequest<ResolvedQrReceiver>("/member/qr/resolve", {
+    apiRequest<Omit<ResolvedQrReceiver, "qr_payload" | "from_gallery">>("/member/qr/resolve", {
       method: "POST",
       token: getMemberToken(),
       body: { qr_payload, from_gallery },
@@ -78,21 +81,32 @@ export function MyQrCodePanel() {
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
 
   const accounts = qrQuery.data?.accounts ?? [];
+  const memberQr = qrQuery.data?.member_qr;
+  const unified = !!memberQr && (!selectedAcctId || selectedAcctId === "member");
   const activeAcct = accounts.find((a) => a.savings_account_id === selectedAcctId) ?? accounts[0] ?? null;
+  const payload = unified ? memberQr : activeAcct?.qr_payload;
+  const destination = unified ? "Member ID card QR" : activeAcct?.masked_account_number;
 
   useEffect(() => {
-    if (activeAcct?.qr_payload) {
-      QRCode.toDataURL(activeAcct.qr_payload, {
+    let cancelled = false;
+    setQrDataUrl("");
+    if (payload) {
+      QRCode.toDataURL(payload, {
         width: 320,
-        margin: 2,
+        margin: 4,
         color: { dark: "#0f172a", light: "#ffffff" },
       })
-        .then(setQrDataUrl)
-        .catch(() => setQrDataUrl(""));
-    } else {
-      setQrDataUrl("");
+        .then((url) => {
+          if (!cancelled) setQrDataUrl(url);
+        })
+        .catch(() => {
+          if (!cancelled) setQrDataUrl("");
+        });
     }
-  }, [activeAcct?.qr_payload]);
+    return () => {
+      cancelled = true;
+    };
+  }, [payload]);
 
   const regenMut = useMutation({
     mutationFn: (id: string) => qrApi.regenerate(id),
@@ -107,6 +121,7 @@ export function MyQrCodePanel() {
     mutationFn: (id: string) => qrApi.revoke(id),
     onSuccess: () => {
       toast.success("QR code revoked");
+      if (memberQr) setSelectedAcctId("member");
       void queryClient.invalidateQueries({ queryKey: ["member-my-qr"] });
     },
     onError: (e: Error) => toast.error(e.message || "Could not revoke QR"),
@@ -129,7 +144,7 @@ export function MyQrCodePanel() {
       if (navigator.share && navigator.canShare?.({ files: [file] })) {
         await navigator.share({
           title: "Unity Credit Payment QR",
-          text: `Pay ${activeAcct.member_name} (${activeAcct.masked_account_number}) via Unity Credit`,
+          text: `Pay ${activeAcct.member_name} (${destination}) via Unity Credit`,
           files: [file],
         });
       } else {
@@ -155,12 +170,15 @@ export function MyQrCodePanel() {
       <div class="card">
         <p style="font-weight:700;letter-spacing:.05em;color:#1e3a8a">UNITY CREDIT</p>
         <img src="${qrDataUrl}" />
-        <h2>${activeAcct.member_name}</h2>
-        <p>Account: ${activeAcct.masked_account_number}</p>
-        <p>Member No: ${activeAcct.member_number}</p>
+        <h2></h2>
+        <p id="destination"></p>
+        <p id="number"></p>
       </div>
       <script>window.onload=()=>window.print();</script>
     </body></html>`);
+    w.document.querySelector("h2")!.textContent = activeAcct.member_name;
+    w.document.getElementById("destination")!.textContent = destination ?? "";
+    w.document.getElementById("number")!.textContent = activeAcct.member_number;
     w.document.close();
   }
 
@@ -177,17 +195,20 @@ export function MyQrCodePanel() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {accounts.length > 1 && activeAcct && (
-          <Select value={activeAcct.savings_account_id} onValueChange={setSelectedAcctId}>
+        {(memberQr ? accounts.some((a) => a.is_active) : accounts.length > 1) && activeAcct && (
+          <Select value={unified ? "member" : activeAcct.savings_account_id} onValueChange={setSelectedAcctId}>
             <SelectTrigger>
               <SelectValue placeholder="Select savings account" />
             </SelectTrigger>
             <SelectContent>
-              {accounts.map((a) => (
-                <SelectItem key={a.savings_account_id} value={a.savings_account_id}>
-                  {a.masked_account_number}
-                </SelectItem>
-              ))}
+              {memberQr && <SelectItem value="member">Member ID card QR · All eligible accounts</SelectItem>}
+              {accounts
+                .filter((a) => !memberQr || a.is_active)
+                .map((a) => (
+                  <SelectItem key={a.savings_account_id} value={a.savings_account_id}>
+                    {a.masked_account_number}
+                  </SelectItem>
+                ))}
             </SelectContent>
           </Select>
         )}
@@ -217,7 +238,7 @@ export function MyQrCodePanel() {
             <div>
               <p className="font-semibold text-foreground">{activeAcct.member_name}</p>
               <p className="text-xs text-muted-foreground">
-                Savings: {activeAcct.masked_account_number} · {activeAcct.member_number}
+                {destination} · {activeAcct.member_number}
               </p>
             </div>
 
@@ -233,27 +254,34 @@ export function MyQrCodePanel() {
               </Button>
             </div>
 
-            <div className="flex flex-wrap justify-center gap-2 border-t pt-3">
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={regenMut.isPending}
-                onClick={() => regenMut.mutate(activeAcct.savings_account_id)}
-              >
-                <RefreshCw className="mr-1.5 size-3.5" /> Regenerate QR
-              </Button>
-              {activeAcct.is_active && (
+            {unified ? (
+              <p className="text-xs text-muted-foreground">
+                The sender chooses an eligible savings account in Scan &amp; Pay. Contact your branch to replace
+                this card QR.
+              </p>
+            ) : (
+              <div className="flex flex-wrap justify-center gap-2 border-t pt-3">
                 <Button
                   size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  loading={revokeMut.isPending}
-                  onClick={() => revokeMut.mutate(activeAcct.savings_account_id)}
+                  variant="secondary"
+                  loading={regenMut.isPending}
+                  onClick={() => regenMut.mutate(activeAcct.savings_account_id)}
                 >
-                  Revoke QR
+                  <RefreshCw className="mr-1.5 size-3.5" /> Regenerate QR
                 </Button>
-              )}
-            </div>
+                {activeAcct.is_active && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-destructive"
+                    loading={revokeMut.isPending}
+                    onClick={() => revokeMut.mutate(activeAcct.savings_account_id)}
+                  >
+                    Revoke QR
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </CardContent>
@@ -279,14 +307,14 @@ export function ScanAndPayPanel({ onResolved }: { onResolved: (receiver: Resolve
     setResolving(true);
     try {
       const payload = rawPayload.trim();
-      if (!payload.startsWith("UNITYPAY:v1:") || payload.length > 500) {
+      if (payload.length < 10 || payload.length > 500) {
         throw new Error("Invalid QR code. Scan a Unity Credit member payment QR.");
       }
       // Only the server verifies the signature, active account and eligible recipient.
       const resolved = await qrApi.resolve(payload, fromGallery);
       if (!active.current) return;
       toast.success(`Verified: ${resolved.full_name} (${resolved.masked_account_number})`);
-      onResolved(resolved);
+      onResolved({ ...resolved, qr_payload: payload, from_gallery: fromGallery });
     } catch (err) {
       if (active.current) toast.error(err instanceof Error ? err.message : "Invalid or unsupported QR code");
     } finally {

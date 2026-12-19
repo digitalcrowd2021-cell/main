@@ -1,13 +1,15 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { query, queryOne, transaction } from '../db.js';
+import { query, transaction } from '../db.js';
 import { parse, wrap, badRequest, notFound } from '../lib/http.js';
 import { requireAnyPermission } from '../lib/auth.js';
 import { clientIp, newId, money, today, cashOrBankCode } from '../lib/util.js';
-import { defaultSocietyId, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from '../services/core.js';
+import { assertPeriodUnlocked, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from '../services/core.js';
 import { assertSufficientLiquidBalance, getLiquidBalances } from '../services/accounting-balance.js';
 
 const router = Router();
+router.use(resolveSociety, requireSocietyBooks);
 
 const createExpenseSchema = z.object({
   expense_date: z.string().min(1, 'Date is required'),
@@ -32,13 +34,14 @@ router.get(
     ['expenses', 'view'],
     ['accounting', 'view'],
   ]),
-  wrap(async (_req, res) => {
+  wrap(async (req, res) => {
     const rows = await query(
       `SELECT id, code, name, account_type, is_active
          FROM account_heads
-        WHERE (account_type = 'expense' OR code LIKE '15%' OR name LIKE '%Fixed Asset%')
+        WHERE society_id = ? AND (account_type = 'expense' OR code LIKE '15%' OR name LIKE '%Fixed Asset%')
           AND is_active = 1
         ORDER BY code ASC`,
+      [req.user.society_id],
     );
     res.json(rows);
   }),
@@ -51,8 +54,8 @@ router.get(
     ['expenses', 'view'],
     ['accounting', 'view'],
   ]),
-  wrap(async (_req, res) => {
-    const societyId = await defaultSocietyId({ queryOne });
+  wrap(async (req, res) => {
+    const societyId = req.user.society_id;
     const { cash, bank } = await getLiquidBalances(null, societyId);
     res.json({ cash, bank });
   }),
@@ -77,8 +80,8 @@ router.post(
       req.body ?? {},
     );
 
-    const where = [];
-    const params = [];
+    const where = ['e.society_id = ?'];
+    const params = [req.user.society_id];
 
     if (data.from) {
       where.push('e.expense_date >= ?');
@@ -110,9 +113,9 @@ router.post(
               u.full_name AS created_by_name,
               ru.full_name AS reversed_by_name
          FROM expenses e
-         JOIN account_heads ah ON ah.id = e.account_id
-         LEFT JOIN users u ON u.id = e.created_by
-         LEFT JOIN users ru ON ru.id = e.reversed_by
+         JOIN account_heads ah ON ah.id = e.account_id AND ah.society_id = e.society_id
+         LEFT JOIN users u ON u.id = e.created_by AND u.society_id = e.society_id
+         LEFT JOIN users ru ON ru.id = e.reversed_by AND ru.society_id = e.society_id
         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY e.expense_date DESC, e.created_at DESC
         LIMIT 500`,
@@ -136,7 +139,7 @@ router.post(
     }
 
     // Current Cash in Hand and Bank balances from centralized accounting balance service
-    const societyId = await defaultSocietyId({ queryOne });
+    const societyId = req.user.society_id;
     const liquid = await getLiquidBalances(null, societyId);
 
     res.json({
@@ -173,7 +176,7 @@ router.post(
     const date = payload.expense_date || today();
 
     const result = await transaction(async (tx) => {
-      const societyId = await defaultSocietyId(tx);
+      const societyId = req.user.society_id;
 
       // Verify the selected expense account head
       const expenseHead = await tx.queryOne(
@@ -302,19 +305,20 @@ router.post(
       const expense = await tx.queryOne(
         `SELECT e.*, ah.name AS account_name
            FROM expenses e
-           JOIN account_heads ah ON ah.id = e.account_id
-          WHERE e.id = ? FOR UPDATE`,
-        [payload.expense_id],
+           JOIN account_heads ah ON ah.id = e.account_id AND ah.society_id = e.society_id
+          WHERE e.id = ? AND e.society_id = ? FOR UPDATE`,
+        [payload.expense_id, req.user.society_id],
       );
 
-      if (!expense) throw notFound('Expense record not found');
+      if (!expense || expense.society_id !== req.user.society_id) throw notFound('Expense record not found');
+      if (!expense.journal_entry_id) await assertPeriodUnlocked(tx, expense.society_id, date);
       if (expense.is_reversed) throw badRequest(`Expense ${expense.voucher_number} is already reversed`);
 
       const narration = `Reversal of expense ${expense.voucher_number} — ${reason}`;
 
       let reversalJournalId = null;
       if (expense.journal_entry_id) {
-        reversalJournalId = await reverseJournal(tx, req.user?.id, expense.journal_entry_id, date, narration);
+        reversalJournalId = await reverseJournal(tx, req.user, expense.journal_entry_id, date, narration);
       }
 
       await tx.execute(

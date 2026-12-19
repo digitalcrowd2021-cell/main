@@ -24,7 +24,7 @@ export async function migrateIdCards() {
       revoked_by CHAR(36) NULL,
       revoked_at DATETIME(6) NULL,
       revoked_reason VARCHAR(500) NULL,
-      active_member_lock VARCHAR(36) GENERATED ALWAYS AS (CASE WHEN status = 'active' THEN member_id ELSE NULL END) VIRTUAL,
+      active_member_lock VARCHAR(36) GENERATED ALWAYS AS (CASE WHEN status = 'active' THEN RTRIM(member_id) ELSE NULL END) VIRTUAL,
       UNIQUE KEY uq_id_cards_qr_token (qr_token),
       UNIQUE KEY uq_id_cards_active_member (active_member_lock),
       INDEX idx_id_cards_member (member_id),

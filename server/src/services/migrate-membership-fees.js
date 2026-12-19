@@ -11,7 +11,7 @@ export async function migrateMembershipFees() {
       fee_amount            DECIMAL(18,2)   NOT NULL DEFAULT 100.00,
       payment_mode          VARCHAR(20)     NOT NULL DEFAULT 'cash',
       payment_status        VARCHAR(20)     NOT NULL DEFAULT 'pending',
-      active_member_id      CHAR(36)        GENERATED ALWAYS AS (IF(payment_status IN ('pending', 'paid'), member_id, NULL)) VIRTUAL,
+      active_member_id      CHAR(36)        GENERATED ALWAYS AS (IF(payment_status IN ('pending', 'paid'), RTRIM(member_id), NULL)) VIRTUAL,
       receipt_number        VARCHAR(50)     DEFAULT NULL,
       payment_reference     VARCHAR(120)    DEFAULT NULL,
       idempotency_key       VARCHAR(120)    DEFAULT NULL,

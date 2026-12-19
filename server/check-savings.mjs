@@ -69,7 +69,10 @@ try {
       society,
     ]);
     await q("INSERT INTO user_roles(id,user_id,role_code,society_id) VALUES(UUID(),?,?,?)", [id, role, society]);
-    return signToken({ id });
+    const family = uuid();
+    await q(`INSERT INTO refresh_tokens(id,token_hash,family_id,subject_type,subject_id,expires_at)
+      VALUES(UUID(),?,?,'staff',?,DATE_ADD(NOW(), INTERVAL 1 HOUR))`, [crypto.randomBytes(32).toString('hex'), family, id]);
+    return signToken({ id }, family);
   }
   const token = await staff("super_admin"),
     viewer = await staff("staff"),
@@ -269,7 +272,10 @@ try {
   assert.equal(wallet.balances.bank_available, 10);
   assert.equal(wallet.today.net, 300);
   const trial = await api("/accounting/trial-balance", day);
-  assert.deepEqual(trial.totals, { debit: 1720, credit: 1720 });
+  assert.equal(trial.totals.debit, 1720);
+  assert.equal(trial.totals.credit, 1720);
+  assert.equal(trial.totals.closing_debit, 300);
+  assert.equal(trial.totals.closing_credit, 300);
   const register = await api("/collections/list", { ...day, module: "savings" });
   assert.equal(register.totals.total, 1010);
   assert.equal((await api("/collections/list", { ...day, payment_mode: "cash" })).totals.total, 1000);

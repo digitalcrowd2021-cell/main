@@ -46,6 +46,7 @@ const NAV: NavGroup[] = [
     items: [
       { label: "Society Profile", to: "/society", permission: ["society", "view"] },
       { label: "Numbering & Settings", to: "/settings", permission: ["settings", "view"] },
+      { label: "App Version Management", to: "/settings/app-version", superAdminOnly: true },
     ],
   },
   {
@@ -99,7 +100,7 @@ const NAV: NavGroup[] = [
       { label: "Expenses", to: "/expenses", permission: ["expenses", "view"] },
       { label: "Day Book / Journal", to: "/accounting/journal", permission: ["accounting", "view"] },
       { label: "Wallet", to: "/accounting/wallet", permission: ["accounting", "view"] },
-      { label: "Corrections Register", to: "/accounting/corrections", permission: ["accounting", "view"] },
+      { label: "Corrections Register", to: "/accounting/corrections", superAdminOnly: true },
     ],
   },
   {
@@ -126,6 +127,7 @@ const NAV: NavGroup[] = [
     label: "Administration",
     icon: ShieldCheck,
     items: [
+      { label: "Correction Centre", to: "/correction-centre", superAdminOnly: true },
       { label: "Users", to: "/users", permission: ["users", "view"] },
       { label: "Roles & Permissions", to: "/roles", permission: ["roles", "view"] },
       { label: "Audit Logs", to: "/audit", permission: ["audit", "view"] },
@@ -153,7 +155,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     try {
       await queryClient.cancelQueries();
       queryClient.clear();
-      signOut();
+      await signOut();
       navigate({ to: "/auth", replace: true });
     } finally {
       setSigningOut(false);

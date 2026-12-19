@@ -6,6 +6,7 @@ import { badRequest, notFound, parse, wrap } from '../lib/http.js';
 import { requireMemberAuth } from '../lib/member-auth.js';
 import { clientIp, newId } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
+import { CURRENT_TERMS_VERSION } from '../services/fund-transfers.js';
 
 const router = Router();
 
@@ -167,8 +168,6 @@ router.get(
 
 export const memberConsentRouter = Router();
 memberConsentRouter.use(requireMemberAuth);
-
-const CURRENT_TERMS_VERSION = '1.0';
 
 memberConsentRouter.get(
   '/transfer/consent',

@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query, queryOne, transaction } from '../db.js';
+import { query, transaction } from '../db.js';
 import { parse, wrap } from '../lib/http.js';
 import { requirePermission } from '../lib/auth.js';
 import { clientIp } from '../lib/util.js';
-import { defaultSocietyId, writeAudit } from '../services/core.js';
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
+import { writeAudit } from '../services/core.js';
 import { getLiquidBalances } from '../services/accounting-balance.js';
 import { generateContraVoucherPdfBuffer } from '../lib/contra-voucher-pdf.js';
 import {
@@ -18,6 +19,7 @@ import {
 } from '../services/wallet-transfers.js';
 
 const router = Router();
+router.use(resolveSociety, requireSocietyBooks);
 
 /**
  * POST /wallet/summary
@@ -38,7 +40,7 @@ router.post(
     const selectedDate = data.date || todayStr;
 
     // 1. Life-to-date balance on accounts 1000 (Cash) and 1010 (Bank) + account heads
-    const societyId = req.user?.society_id || (await defaultSocietyId({ queryOne }));
+    const societyId = req.user.society_id;
     const [liquid, { cash_account, bank_accounts }] = await Promise.all([
       getLiquidBalances(null, societyId),
       listCashAndBankAccounts(null, societyId),
@@ -67,9 +69,7 @@ router.post(
           WHERE ah.id IN (${placeholders})
             AND je.society_id = ?
             AND je.entry_date = ?
-            AND je.is_reversal = 0
             AND je.module <> 'fund_transfer'
-            AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)
           GROUP BY ah.id, ah.code`,
         [...allIds, societyId, selectedDate],
       );
@@ -104,9 +104,7 @@ router.post(
           WHERE ah.id IN (${placeholders})
             AND je.society_id = ?
             AND je.entry_date = ?
-            AND je.is_reversal = 0
             AND je.module <> 'fund_transfer'
-            AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)
           ORDER BY je.created_at DESC, jl.id DESC`,
         [...allIds, societyId, selectedDate],
       );

@@ -1,3 +1,4 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { execute, query, queryOne, transaction } from '../db.js';
@@ -515,6 +516,8 @@ router.post(
 router.post(
   '/transfers/:id/reverse',
   requirePermission('fund_transfer', 'reverse'),
+  resolveSociety,
+  requireSocietyBooks,
   wrap(async (req, res) => {
     const data = parse(
       z.object({
@@ -524,8 +527,9 @@ router.post(
       req.body,
     );
 
-    const ft = await queryOne(`SELECT * FROM fund_transfers WHERE id = ? LIMIT 1`, [req.params.id]);
+    const ft = await queryOne(`SELECT * FROM fund_transfers WHERE id = ? AND society_id = ? LIMIT 1`, [req.params.id, req.user.society_id]);
     if (!ft) throw notFound('Transfer not found');
+    if (!['SUCCESS', 'UNDER_REVIEW'].includes(ft.status)) throw badRequest('Transfer cannot be reversed.');
 
     const settings = await getEffectiveSettings(null, ft.society_id, null);
     const isHighRisk = Number(ft.amount) >= Number(settings.high_risk_threshold || 25000);
@@ -533,9 +537,10 @@ router.post(
     // Dual approval check for high-risk reversals
     if (isHighRisk) {
       let dispute = data.dispute_id
-        ? await queryOne(`SELECT * FROM transfer_disputes WHERE id = ?`, [data.dispute_id])
+        ? await queryOne(`SELECT * FROM transfer_disputes WHERE id = ? AND transfer_id = ? AND status IN ('open', 'investigating')`, [data.dispute_id, ft.id])
         : await queryOne(`SELECT * FROM transfer_disputes WHERE transfer_id = ? AND status IN ('open', 'investigating') LIMIT 1`, [ft.id]);
 
+      if (data.dispute_id && !dispute) throw notFound('Active dispute not found');
       if (!dispute) {
         const dId = newId();
         await execute(
@@ -567,7 +572,7 @@ router.post(
       if (dispute.first_approved_by === req.user.id) {
         throw forbidden('Dual approval required: a different authorized administrator must perform the second approval.');
       }
-      if (!hasPermission(req.access, 'fund_transfer', 'approve_reversal')) {
+      if (!hasPermission(req, 'fund_transfer', 'approve_reversal')) {
         throw forbidden('fund_transfer:approve_reversal permission is required for second-level reversal approval');
       }
 

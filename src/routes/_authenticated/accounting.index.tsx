@@ -94,6 +94,8 @@ function AccountingPage() {
     { header: "Code", value: (r) => r.code },
     { header: "Account head", value: (r) => r.name },
     { header: "Type", value: (r) => r.account_type },
+    { header: "Opening Dr", value: (r) => r.opening_debit },
+    { header: "Opening Cr", value: (r) => r.opening_credit },
     { header: "Debit", value: (r) => r.debit },
     { header: "Credit", value: (r) => r.credit },
     { header: "Closing Dr", value: (r) => r.closing_debit },
@@ -130,7 +132,7 @@ function AccountingPage() {
       />
 
       <Tabs defaultValue="coa">
-        <TabsList>
+        <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1">
           <TabsTrigger value="coa">Chart of accounts</TabsTrigger>
           <TabsTrigger value="trial">Trial balance</TabsTrigger>
           <TabsTrigger value="cash">Cash book</TabsTrigger>
@@ -241,6 +243,8 @@ function AccountingPage() {
                     <tr>
                       <th className="p-3 text-left">Code</th>
                       <th className="p-3 text-left">Account head</th>
+                      <th className="p-3 text-right">Opening Dr</th>
+                      <th className="p-3 text-right">Opening Cr</th>
                       <th className="p-3 text-right">Debit</th>
                       <th className="p-3 text-right">Credit</th>
                       <th className="p-3 text-right">Closing Dr</th>
@@ -252,6 +256,8 @@ function AccountingPage() {
                       <tr key={r.id} className="border-t hover:bg-muted/40">
                         <td className="p-3 tabular-nums">{r.code}</td>
                         <td className="p-3">{r.name}</td>
+                        <td className="p-3 text-right tabular-nums">{formatCurrency(r.opening_debit)}</td>
+                        <td className="p-3 text-right tabular-nums">{formatCurrency(r.opening_credit)}</td>
                         <td className="p-3 text-right tabular-nums">{formatCurrency(r.debit)}</td>
                         <td className="p-3 text-right tabular-nums">{formatCurrency(r.credit)}</td>
                         <td className="p-3 text-right tabular-nums">{r.closing_debit ? formatCurrency(r.closing_debit) : "—"}</td>
@@ -260,7 +266,7 @@ function AccountingPage() {
                     ))}
                     {trialRows.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="p-10 text-center text-muted-foreground">
+                        <td colSpan={8} className="p-10 text-center text-muted-foreground">
                           No postings in {fy.label} yet.
                         </td>
                       </tr>
@@ -271,9 +277,12 @@ function AccountingPage() {
                       <td className="p-3" colSpan={2}>
                         Totals
                       </td>
+                      <td className="p-3 text-right tabular-nums">{formatCurrency(trialQuery.data?.totals.opening_debit ?? 0)}</td>
+                      <td className="p-3 text-right tabular-nums">{formatCurrency(trialQuery.data?.totals.opening_credit ?? 0)}</td>
                       <td className="p-3 text-right tabular-nums">{formatCurrency(trialQuery.data?.totals.debit ?? 0)}</td>
                       <td className="p-3 text-right tabular-nums">{formatCurrency(trialQuery.data?.totals.credit ?? 0)}</td>
-                      <td className="p-3" colSpan={2} />
+                      <td className="p-3 text-right tabular-nums">{formatCurrency(trialQuery.data?.totals.closing_debit ?? 0)}</td>
+                      <td className="p-3 text-right tabular-nums">{formatCurrency(trialQuery.data?.totals.closing_credit ?? 0)}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -294,6 +303,7 @@ function AccountingPage() {
 }
 
 type BookRow = {
+  account: { code: string; name: string };
   debit: number;
   credit: number;
   narration: string | null;
@@ -301,10 +311,11 @@ type BookRow = {
 };
 
 function Book({ book, from, to, label }: { book: "cash" | "bank"; from: string; to: string; label: string }) {
+  const [accountId, setAccountId] = useState("");
   const fetchBook = useServerFn(getCashBankBook);
   const { data } = useQuery({
-    queryKey: ["cash-bank-book", book, from],
-    queryFn: () => fetchBook({ data: { book, from, to } }),
+    queryKey: ["cash-bank-book", book, from, to, accountId],
+    queryFn: () => fetchBook({ data: { book, from, to, accountId: accountId || undefined } }),
   });
   const rows = (data?.rows ?? []) as unknown as BookRow[];
 
@@ -312,6 +323,7 @@ function Book({ book, from, to, label }: { book: "cash" | "bank"; from: string; 
     { header: "Date", value: (r) => formatDate(r.journal_entries.entry_date) },
     { header: "Voucher", value: (r) => r.journal_entries.voucher_number },
     { header: "Module", value: (r) => r.journal_entries.module },
+    { header: "Account", value: (r) => `${r.account.code} ${r.account.name}` },
     { header: "Narration", value: (r) => r.narration ?? r.journal_entries.narration },
     { header: "Receipt (Dr)", value: (r) => r.debit },
     { header: "Payment (Cr)", value: (r) => r.credit },
@@ -319,11 +331,18 @@ function Book({ book, from, to, label }: { book: "cash" | "bank"; from: string; 
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between pb-3">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
         <CardTitle className="text-base capitalize">
           {book} book — {label} {data?.head ? `(${data.head.name})` : ""}
         </CardTitle>
-        <div className="flex gap-2">
+        <select aria-label="Book account" className="max-w-full rounded-md border bg-background p-2 text-sm"
+          value={accountId} onChange={e => setAccountId(e.target.value)}>
+          <option value="">All accounts</option>
+          {(data?.heads ?? []).map((head: { id: string; name: string; code: string }) => (
+            <option key={head.id} value={head.id}>{head.code} {head.name}</option>
+          ))}
+        </select>
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => exportToCsv(`Unity_${book}_Book_${label}`, columns, rows)}>
             <Download className="mr-1.5 size-4" /> Excel/CSV
           </Button>
@@ -366,12 +385,16 @@ function Book({ book, from, to, label }: { book: "cash" | "bank"; from: string; 
         </div>
       </CardHeader>
       <CardContent className="p-0">
+        <div className="px-4 pb-3 text-sm">
+          Opening {formatCurrency(data?.openingBalance ?? 0)} · Closing {formatCurrency(data?.closingBalance ?? 0)}
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
                 <th className="p-3 text-left">Date</th>
                 <th className="p-3 text-left">Voucher</th>
+                <th className="p-3 text-left">Account</th>
                 <th className="p-3 text-left">Particulars</th>
                 <th className="p-3 text-right">Receipts</th>
                 <th className="p-3 text-right">Payments</th>
@@ -382,6 +405,7 @@ function Book({ book, from, to, label }: { book: "cash" | "bank"; from: string; 
                 <tr key={`${r.journal_entries.voucher_number}-${i}`} className="border-t hover:bg-muted/40">
                   <td className="p-3">{formatDate(r.journal_entries.entry_date)}</td>
                   <td className="p-3 font-medium">{r.journal_entries.voucher_number}</td>
+                  <td className="p-3">{r.account.code} {r.account.name}</td>
                   <td className="p-3">{r.narration ?? r.journal_entries.narration}</td>
                   <td className="p-3 text-right tabular-nums text-success">{r.debit ? formatCurrency(r.debit) : ""}</td>
                   <td className="p-3 text-right tabular-nums text-destructive">{r.credit ? formatCurrency(r.credit) : ""}</td>
@@ -389,7 +413,7 @@ function Book({ book, from, to, label }: { book: "cash" | "bank"; from: string; 
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="p-10 text-center text-muted-foreground">
+                  <td colSpan={6} className="p-10 text-center text-muted-foreground">
                     No {book} entries in {label}.
                   </td>
                 </tr>
@@ -397,7 +421,7 @@ function Book({ book, from, to, label }: { book: "cash" | "bank"; from: string; 
             </tbody>
             <tfoot className="border-t bg-muted/60 font-semibold">
               <tr>
-                <td className="p-3" colSpan={3}>
+                <td className="p-3" colSpan={4}>
                   Totals
                 </td>
                 <td className="p-3 text-right tabular-nums">{formatCurrency(data?.totals.debit ?? 0)}</td>

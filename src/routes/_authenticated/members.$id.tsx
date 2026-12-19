@@ -34,6 +34,7 @@ import { MembershipFeeReceiptDialog } from "@/components/membership-fee-receipt-
 import { MemberForm } from "@/components/member-form";
 import { MemberIdentityMediaPanels, MemberIdentityOverviewCard } from "@/components/member-photo-panel";
 import { EditDateButton } from "@/components/edit-date-dialog";
+import { SuperAdminCorrectButton } from "@/components/correction-centre-modal";
 
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -115,6 +116,7 @@ function MemberDetail() {
   const { member, kyc, nominees, kycRevealed } = data;
 
   const formValues: MemberFormValues = {
+    introducer_id: member.introducer_id ?? null,
     full_name: member.full_name,
     guardian_name: member.guardian_name ?? "",
     date_of_birth: member.date_of_birth ?? "",
@@ -211,6 +213,7 @@ function MemberDetail() {
             <Button variant="outline" onClick={() => window.print()}>
               <Printer className="mr-1.5 size-4" /> Print profile
             </Button>
+            <SuperAdminCorrectButton target={{ module: "members", record_id: member.id, record_ref: member.member_number, title: member.full_name }} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline">
@@ -284,6 +287,16 @@ function MemberDetail() {
               <Row label="Occupation" value={member.occupation} />
               <Row label="Mobile" value={member.mobile} />
               <Row label="Email" value={member.email} />
+              <Row
+                label="Introducer"
+                value={
+                  member.introducer
+                    ? `${member.introducer.full_name} (${member.introducer.member_number})`
+                    : member.introducer_id
+                      ? "Unavailable"
+                      : "No Introducer"
+                }
+              />
             </CardContent>
           </Card>
 
@@ -527,6 +540,8 @@ function MemberDetail() {
             canEdit={can("members", "edit")}
           />
           <MemberForm
+            key={member.id}
+            memberId={member.id}
             mode="edit"
             initial={formValues}
             submitLabel="Save changes"

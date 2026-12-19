@@ -28,11 +28,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   IdCardPreviewDialog,
+  CardSideSelect,
   IdCardQrDialog,
   MembershipIdCardView,
 } from "@/components/id-card/membership-id-card-view";
 import {
   downloadBlobFile,
+  type CardSides,
   printPdfBlob,
   staffIdCardApi,
 } from "@/lib/id-cards.functions";
@@ -47,6 +49,7 @@ export function MemberIdCardPanel({
 }) {
   const queryClient = useQueryClient();
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [sides, setSides] = useState<CardSides>("both");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [rotateOpen, setRotateOpen] = useState(false);
@@ -93,7 +96,7 @@ export function MemberIdCardPanel({
     if (!data?.member) return;
     setBusyAction("download");
     try {
-      const blob = await staffIdCardApi.fetchPdfBlob(memberId, "download");
+      const blob = await staffIdCardApi.fetchPdfBlob(memberId, "download", sides);
       const safeNo = String(data.member.member_number || "MEMBER").replace(/[^a-zA-Z0-9._-]+/g, "-");
       downloadBlobFile(blob, `Unity_ID_Card_${safeNo}.pdf`);
       toast.success("Membership ID Card PDF downloaded.");
@@ -107,8 +110,8 @@ export function MemberIdCardPanel({
   async function handlePrintPdf() {
     setBusyAction("print");
     try {
-      const blob = await staffIdCardApi.fetchPdfBlob(memberId, "print");
-      printPdfBlob(blob);
+      const blob = await staffIdCardApi.fetchPdfBlob(memberId, "print", sides);
+      printPdfBlob(blob, "card");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to print ID Card");
     } finally {
@@ -190,6 +193,7 @@ export function MemberIdCardPanel({
             </div>
 
             <MembershipIdCardView payload={data} />
+            <CardSideSelect sides={sides} onChange={setSides} />
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button type="button" variant="outline" size="sm" onClick={() => setPreviewOpen(true)}>
@@ -265,6 +269,8 @@ export function MemberIdCardPanel({
       </CardContent>
 
       <IdCardPreviewDialog
+        sides={sides}
+        onSidesChange={setSides}
         open={previewOpen}
         onOpenChange={setPreviewOpen}
         payload={data ?? null}

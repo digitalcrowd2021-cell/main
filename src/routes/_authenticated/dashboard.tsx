@@ -90,7 +90,7 @@ function Dashboard() {
         </div>
       )}
 
-      <Stagger className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Stagger className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((c) => (
           <StaggerItem key={c.label}>
             <Card className="h-full transition-shadow hover:shadow-md">
@@ -115,7 +115,7 @@ function Dashboard() {
       </Stagger>
 
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Membership growth (12 months)</CardTitle>
@@ -182,7 +182,7 @@ function Dashboard() {
               </Link>
             </Button>
           </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-md border p-3">
               <p className="text-xs text-muted-foreground">Requested loan total</p>
               {isLoading ? (
@@ -227,11 +227,11 @@ function Dashboard() {
         </Card>
       </div>
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
         <OverdueWidget />
       </div>
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
 
         <Card className="lg:col-span-2">
           <CardHeader className="flex-row items-center justify-between space-y-0">
@@ -248,7 +248,7 @@ function Dashboard() {
               <p className="text-sm text-muted-foreground">No activity recorded yet.</p>
             )}
             {data?.recentActivity.map((log: any) => (
-              <div key={log.id} className="flex items-start justify-between gap-4 border-b pb-3 last:border-0">
+              <div key={log.id} className="flex flex-wrap items-start justify-between gap-2 [overflow-wrap:anywhere] sm:flex-nowrap sm:gap-4 border-b pb-3 last:border-0">
                 <div>
                   <p className="text-sm">{log.description}</p>
                   <p className="text-xs text-muted-foreground">

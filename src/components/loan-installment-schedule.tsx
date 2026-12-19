@@ -96,7 +96,7 @@ export function LoanInstallmentSchedule({
   disbursementDate?: string | null;
   appliedDate: string;
   tenureMonths: number;
-  tenureDays?: number;
+  tenureDays?: number | undefined;
   maturityDate?: string | null;
   schedule: ScheduleRowItem[];
   repayments?: RepaymentRefItem[];

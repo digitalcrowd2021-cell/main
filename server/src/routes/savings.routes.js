@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, queryOne, transaction } from '../db.js';
-import { wrap, parse, notFound, badRequest } from '../lib/http.js';
+import { wrap, parse, notFound, badRequest, forbidden } from '../lib/http.js';
 import { requirePermission } from '../lib/auth.js';
 import { writeAudit } from '../services/core.js';
-import { resolveSociety } from '../lib/society-scope.js';
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { issueVerification, verifyRequest } from '../services/withdrawal-verification.js';
 import { clientIp } from '../lib/util.js';
 import { readMemberPhoto, readMemberSignature } from '../lib/member-photos.js';
@@ -14,7 +14,7 @@ const router = Router();
 router.use(resolveSociety);
 
 /** Transaction types that increase the savings balance (reversal contras included). */
-export const CREDIT_TYPES = ['deposit', 'interest', 'transfer_in', 'reversal_credit'];
+export const CREDIT_TYPES = ['deposit', 'interest', 'transfer_in', 'reversal_credit', 'adjustment_credit', 'principal_correction_credit'];
 
 function signed(t) {
   return CREDIT_TYPES.includes(t.txn_type) ? Number(t.amount) : -Number(t.amount);
@@ -69,6 +69,7 @@ router.post(
 
     const conditions = ['m.society_id = ?', 'm.deleted_at IS NULL'];
     const params = [req.user.society_id];
+    if (req.user.branch_id) { conditions.push('m.branch_id=?'); params.push(req.user.branch_id); }
     if (member_id) { conditions.push('sa.member_id = ?'); params.push(member_id); }
     if (status && status !== 'all') { conditions.push('sa.status = ?'); params.push(status); }
     if (search?.trim()) {
@@ -111,13 +112,13 @@ router.post(
                           'city', m.city, 'state', m.state, 'pincode', m.pincode) AS members
          FROM savings_accounts sa
          JOIN members m ON m.id = sa.member_id
-        WHERE sa.id = ? AND m.society_id = ?`,
-      [accountId, req.user.society_id],
+        WHERE sa.id = ? AND m.society_id = ? AND (? IS NULL OR m.branch_id=?)`,
+      [accountId, req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null],
     );
     if (!accountRow) throw notFound('Savings account not found');
     const account = { ...accountRow, members: typeof accountRow.members === 'string' ? JSON.parse(accountRow.members) : accountRow.members };
 
-    const clauses = ['savings_account_id = ?'];
+    const clauses = ['savings_account_id = ?', 'consolidated_into_txn_id IS NULL'];
     const params = [accountId];
     if (from) {
       clauses.push('txn_date >= ?');
@@ -171,9 +172,9 @@ router.post(
               m.photo_url, m.signature_url, m.photo_version, m.signature_version
          FROM savings_accounts sa
          JOIN members m ON m.id = sa.member_id
-        WHERE sa.id = ? AND m.deleted_at IS NULL AND m.society_id = ?
+        WHERE sa.id = ? AND m.deleted_at IS NULL AND m.society_id = ? AND (? IS NULL OR m.branch_id=?)
         LIMIT 1`,
-      [savings_account_id, req.user.society_id],
+      [savings_account_id, req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null],
     );
     if (!row) throw notFound('Savings account not found');
 
@@ -242,6 +243,7 @@ router.post(
 /** reverseSavingsTransaction */
 router.post(
   '/reverse',
+  requireSocietyBooks,
   requirePermission('savings', 'approve'),
   wrap(async (req, res) => {
     const payload = parse(reversalSchema, req.body);
@@ -255,13 +257,14 @@ router.post(
 /** listCorrections: every correction across savings, share capital, deposits and loan repayments */
 router.post(
   '/corrections-register',
-  requirePermission('savings', 'view'),
+  requireSocietyBooks,
   wrap(async (req, res) => {
+    if (!req.access?.roles?.includes('super_admin')) throw forbidden('Super Admin required');
     const { from, to } = parse(z.object({ from: z.string().optional(), to: z.string().optional() }), req.body ?? {});
 
     const dateClause = (alias) => {
-      const clauses = [`${alias}.reversal_of IS NOT NULL`];
-      const params = [];
+      const clauses = [`${alias}.reversal_of IS NOT NULL`, `${alias}.society_id=?`, `m.society_id=${alias}.society_id`];
+      const params = [req.user.society_id];
       if (from) {
         clauses.push(`${alias}.txn_date >= ?`);
         params.push(from);
@@ -327,8 +330,8 @@ router.post(
 
     let expensesRows = [];
     try {
-      const expensesClauses = ['ex.is_reversed = 1'];
-      const expParams = [];
+      const expensesClauses = ['ex.is_reversed = 1', 'ex.society_id=?', 'ah.society_id=ex.society_id'];
+      const expParams = [req.user.society_id];
       if (from) {
         expensesClauses.push('ex.expense_date >= ?');
         expParams.push(from);

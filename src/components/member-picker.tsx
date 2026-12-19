@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Check, ChevronsUpDown, Loader2, X } from "lucide-react";
@@ -21,10 +21,16 @@ export function MemberPicker({
   value,
   onChange,
   placeholder = "Search member by name, ID, mobile or account #",
+  excludeIds = [],
+  clearLabel,
+  multiple = false,
 }: {
   value?: string;
   onChange: (id: string, member: MemberRow | null) => void;
   placeholder?: string;
+  excludeIds?: string[];
+  clearLabel?: string;
+  multiple?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -32,6 +38,7 @@ export function MemberPicker({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [cachedSelected, setCachedSelected] = useState<MemberRow | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
 
   const fetchMembers = useServerFn(listMembers);
   const fetchMemberById = useServerFn(getMember);
@@ -74,7 +81,7 @@ export function MemberPicker({
     staleTime: 30_000,
   });
 
-  const rows = (data?.items ?? []) as unknown as MemberRow[];
+  const rows = ((data?.items ?? []) as unknown as MemberRow[]).filter((m) => !excludeIds.includes(m.id));
   const matchedInRows = rows.find((r) => r.id === value);
 
   const { data: fetchedSingle } = useQuery({
@@ -98,7 +105,7 @@ export function MemberPicker({
     onChange(m.id, m);
     setSearch("");
     setDebouncedSearch("");
-    setOpen(false);
+    setOpen(multiple);
   };
 
   const handleClear = () => {
@@ -116,11 +123,18 @@ export function MemberPicker({
   return (
     <div ref={containerRef} className="relative">
       <div className="flex gap-1.5">
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1">
           <Input
+            aria-label={placeholder}
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            aria-activedescendant={open && rows[highlightedIndex] ? listId + "-" + highlightedIndex : undefined}
+            role="combobox"
+            autoComplete="off"
             value={open || !selected ? search : displayLabel}
-            placeholder={selected && open ? displayLabel : placeholder}
+            placeholder={selected && open ? displayLabel : !open && clearLabel ? clearLabel : placeholder}
             onFocus={() => setOpen(true)}
+            onClick={() => setOpen(true)}
             onChange={(e) => {
               setSearch(e.target.value);
               setOpen(true);
@@ -137,9 +151,10 @@ export function MemberPicker({
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setHighlightedIndex((prev) => Math.max(0, prev - 1));
-              } else if (e.key === "Enter" && rows[highlightedIndex]) {
+              } else if (e.key === "Enter") {
                 e.preventDefault();
-                handleSelect(rows[highlightedIndex]);
+                const choice = rows[highlightedIndex];
+                if (choice && search === debouncedSearch) handleSelect(choice);
               } else if (e.key === "Escape") {
                 setOpen(false);
               }
@@ -154,12 +169,33 @@ export function MemberPicker({
             <X className="size-4" />
           </Button>
         )}
-        <Button type="button" variant="outline" size="icon" onClick={() => setOpen((o) => !o)}>
+        <Button
+          type="button"
+          aria-label="Toggle member search"
+          variant="outline"
+          size="icon"
+          onClick={() => setOpen((o) => !o)}
+        >
           <ChevronsUpDown className="size-4" />
         </Button>
       </div>
       {open && (
-        <div className="absolute z-50 mt-1 max-h-64 w-full overflow-auto rounded-md border bg-popover p-1 shadow-lg">
+        <div
+          id={listId}
+          role="listbox"
+          className="absolute z-50 mt-1 max-h-64 w-full overflow-auto rounded-md border bg-popover p-1 shadow-lg"
+        >
+          {clearLabel && (
+            <button
+              type="button"
+              role="option"
+              aria-selected={!value}
+              className="w-full rounded px-2 py-2 text-left text-sm hover:bg-muted"
+              onClick={handleClear}
+            >
+              {clearLabel}
+            </button>
+          )}
           {isError && (
             <p className="p-3 text-xs text-destructive">
               {error instanceof Error ? error.message : "Failed to load members"}
@@ -174,6 +210,9 @@ export function MemberPicker({
           {rows.map((m, idx) => (
             <button
               key={m.id}
+              role="option"
+              id={listId + "-" + idx}
+              aria-selected={m.id === value}
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               className={cn(
@@ -182,9 +221,9 @@ export function MemberPicker({
               )}
               onClick={() => handleSelect(m)}
             >
-              <span className="min-w-0 truncate">
+              <span className="min-w-0 break-words">
                 <span className="font-medium">{m.full_name}</span>
-                <span className="ml-2 text-xs text-muted-foreground">
+                <span className="block text-xs text-muted-foreground">
                   {m.member_number} · {m.mobile}
                   {m.primary_account ? ` · ${m.primary_account}` : ""}
                 </span>

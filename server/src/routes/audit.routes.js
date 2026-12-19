@@ -1,3 +1,4 @@
+import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -12,6 +13,7 @@ const router = Router();
 
 router.post(
   '/list',
+  resolveSociety, requireSocietyBooks,
   requirePermission('audit', 'view'),
   wrap(async (req, res) => {
     const data = parse(
@@ -27,8 +29,8 @@ router.post(
       req.body ?? {},
     );
 
-    const where = [];
-    const params = [];
+    const where = ['EXISTS (SELECT 1 FROM users u WHERE u.id=audit_logs.user_id AND u.society_id=?)'];
+    const params = [req.user.society_id];
     if (data.search) {
       where.push('description LIKE ?');
       params.push(`%${data.search}%`);
@@ -56,7 +58,7 @@ router.post(
 
     const start = (data.page - 1) * data.pageSize;
     const rows = await query(
-      `SELECT * FROM audit_logs ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      `SELECT id, user_id, user_name, module, action, record_id, description, ip_address, created_at FROM audit_logs ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
       [...params, data.pageSize, start],
     );
 

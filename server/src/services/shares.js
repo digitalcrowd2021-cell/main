@@ -1,6 +1,6 @@
 import { badRequest, notFound } from '../lib/http.js';
 import { cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
-import { nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
+import { assertPeriodUnlocked, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
 import { dispatchMemberEventNotification } from './notifications.js';
 
 async function ensureShareAccount(tx, memberId, societyId, shareValue, date) {
@@ -28,7 +28,7 @@ export async function recordShareTransaction(tx, actor, payload, ip) {
 
   if (count <= 0) throw badRequest('Share count must be greater than zero');
 
-  const member = await tx.queryOne('SELECT society_id FROM members WHERE id = ?', [memberId]);
+  const member = await tx.queryOne('SELECT society_id FROM members WHERE id=? AND society_id=? AND deleted_at IS NULL AND (? IS NULL OR branch_id=?)', [memberId, actor.society_id, actor.branch_id ?? null, actor.branch_id ?? null]);
   if (!member) throw notFound('Member not found');
   const societyId = member.society_id;
   const amount = money(count * shareValue);
@@ -88,6 +88,10 @@ export async function recordShareTransaction(tx, actor, payload, ip) {
   } else if (type === 'transfer_out') {
     if (!toMemberId) throw badRequest('Select the member receiving the shares');
     if (account.shares_count < count) throw badRequest(`Member holds only ${account.shares_count} shares`);
+    if (toMemberId === memberId || !await tx.queryOne(
+      'SELECT id FROM members WHERE id=? AND society_id=? AND deleted_at IS NULL', [toMemberId, societyId])) {
+      throw badRequest('Select another member in the same society');
+    }
     let dest = await ensureShareAccount(tx, toMemberId, societyId, shareValue, date);
 
     const fromCount = account.shares_count - count;
@@ -240,7 +244,8 @@ export async function reverseShareTransaction(tx, actor, payload, ip) {
   const date = payload.txn_date || today();
 
   const src = await tx.queryOne('SELECT * FROM share_transactions WHERE id = ? FOR UPDATE', [payload.transaction_id]);
-  if (!src) throw notFound('Transaction not found');
+  if (!src || src.society_id !== actor.society_id) throw notFound('Transaction not found');
+  if (!src.journal_entry_id) await assertPeriodUnlocked(tx, src.society_id, date);
   if (src.is_reversed) throw badRequest(`Transaction ${src.txn_number} is already reversed`);
   if (src.reversal_of) throw badRequest('A reversal entry cannot itself be reversed');
 
@@ -274,7 +279,7 @@ export async function reverseShareTransaction(tx, actor, payload, ip) {
   const narration = `Reversal of ${src.txn_number} — ${reason}`;
   let journalId = null;
   if (src.journal_entry_id) {
-    journalId = await reverseJournal(tx, actor.id, src.journal_entry_id, date, narration);
+    journalId = await reverseJournal(tx, actor, src.journal_entry_id, date, narration);
   }
 
   const txnId = newId();

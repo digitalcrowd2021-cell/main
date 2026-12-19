@@ -35,24 +35,48 @@ export type ApiSession = {
 
 /* ------------------------------------------------------------------ tokens */
 
+// Only a non-secret session-change marker is shared between tabs.
+let accessToken: string | null = null;
+let generation = 0;
+const sessionEvent = "cs.staff.event";
+const logoutPending = "cs.staff.logout";
+
 export function getStoredToken(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return window.localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
+  return typeof window === "undefined" ? null : accessToken;
 }
 
-export function setStoredToken(token: string | null) {
+function setStoredToken(token: string | null) {
   if (typeof window === "undefined") return;
+  accessToken = token;
+  authListeners.forEach(listener => listener(token));
+}
+
+function publishSessionChange(event: "login" | "logout") {
+  generation++;
   try {
-    if (token) window.localStorage.setItem(TOKEN_KEY, token);
-    else window.localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* storage unavailable — session stays in memory only */
-  }
-  authListeners.forEach((listener) => listener(token));
+    if (event === "login") localStorage.removeItem(logoutPending);
+    else localStorage.setItem(logoutPending, "1");
+    localStorage.setItem(sessionEvent, `${event}-${Date.now()}-${Math.random()}`);
+  } catch { /* Storage may be disabled. */ }
+}
+
+if (typeof window !== "undefined") {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(STAFF_REFRESH_KEY);
+  } catch { /* Legacy credentials are never read. */ }
+  window.addEventListener("storage", event => {
+    if (event.key !== sessionEvent || !event.newValue) return;
+    generation++;
+    if (location.pathname.startsWith("/member")) {
+      accessToken = null;
+      return;
+    }
+    setStoredToken(null);
+    registeredQueryClient?.clear();
+    if (event.newValue.startsWith("logout-")) location.replace("/auth");
+    else location.reload();
+  });
 }
 
 type AuthListener = (token: string | null) => void;
@@ -71,65 +95,36 @@ export function registerAuthQueryClient(qc: QueryClient) {
   registeredQueryClient = qc;
 }
 
-export function setStoredRefreshToken(token: string | null) {
-  if (typeof window === "undefined") return;
-  const key = STAFF_REFRESH_KEY;
-  try {
-    if (token) window.localStorage.setItem(key, token);
-    else window.localStorage.removeItem(key);
-  } catch {
-    /* ignore */
-  }
+// Refresh tokens rotate on every use. Serialize cookie changes across tabs.
+async function withStaffLock<T>(task: () => Promise<T>): Promise<T> {
+  return navigator.locks ? navigator.locks.request("cs.staff.cookie", task) : task();
 }
 
-export function getStoredRefreshToken(): string | null {
-  if (typeof window === "undefined") return null;
-  const key = STAFF_REFRESH_KEY;
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Single-flight token refresh: if multiple requests fail with 401 simultaneously,
- * only one /refresh request is sent and all callers await the same promise.
- */
-export async function refreshAccessToken(portal: "staff"): Promise<string | null> {
-  if (typeof window === "undefined") return null;
+export function refreshAccessToken(portal: "staff"): Promise<string | null> {
+  if (typeof window === "undefined") return Promise.resolve(null);
   if (refreshInFlight[portal]) return refreshInFlight[portal];
-
-  const promise = (async (): Promise<string | null> => {
+  const epoch = generation;
+  const request = withStaffLock(async () => {
+    if (epoch !== generation) return null;
     try {
-      const endpoint = "/auth/refresh";
-      const fallbackRt = getStoredRefreshToken();
-      const res = await fetch(`${API_BASE_URL}${endpoint}`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(fallbackRt ? { refreshToken: fallbackRt } : {}),
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as { token?: string; refreshToken?: string };
-      if (!data?.token) return null;
-
-      if (data.refreshToken) {
-        setStoredRefreshToken(data.refreshToken);
-      }
-
-      setStoredToken(data.token);
-      resetSessionExpiryLock(portal);
-      return data.token;
-    } catch {
-      return null;
-    } finally {
-      refreshInFlight[portal] = null;
-    }
-  })();
-
-  refreshInFlight[portal] = promise;
-  return promise;
+      if (localStorage.getItem(logoutPending)) return null;
+    } catch { /* Cookies may still be available. */ }
+    const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json", "X-Unity-Staff": "1" },
+      body: "{}", signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    const data = await response.json() as { token?: string };
+    if (!data.token || epoch !== generation) return null;
+    setStoredToken(data.token);
+    resetSessionExpiryLock(portal);
+    return data.token;
+  }).catch(() => null).finally(() => {
+    if (refreshInFlight[portal] === request) refreshInFlight[portal] = null;
+  });
+  refreshInFlight[portal] = request;
+  return request;
 }
 
 export function consumeSessionExpiredNotice(portal: "staff"): boolean {
@@ -253,7 +248,8 @@ export async function apiRequest<T = unknown>(path: string, options: ApiRequestO
         ? String((payload as { error: unknown }).error)
         : null) ?? `Request failed with status ${response.status}`;
 
-    if (!member && response.status === 401 && typeof window !== "undefined" && !_isRetry) {
+    const renew = (payload as { details?: { code?: string } } | null)?.details?.code === "STAFF_RENEW";
+    if (renew && !member && response.status === 401 && typeof window !== "undefined" && !_isRetry) {
       const normalizedPath = path.startsWith("/") ? path : `/${path}`;
       const isAuthEndpoint =
         normalizedPath.startsWith("/auth/login") ||
@@ -266,7 +262,11 @@ export async function apiRequest<T = unknown>(path: string, options: ApiRequestO
         normalizedPath.startsWith("/member-auth/forgot-password");
       if (!isAuthEndpoint) {
         const portal = "staff";
-        const freshToken = await refreshAccessToken(portal);
+        const current = getStoredToken();
+        const freshToken = current && current !== token ? current : await refreshAccessToken(portal);
+        if (freshToken && method !== "GET") {
+          throw new ApiError(401, "Session renewed. Check the result before submitting again.");
+        }
         if (freshToken) {
           return apiRequest<T>(path, { ...options, token: freshToken, _isRetry: true });
         }
@@ -300,26 +300,26 @@ export const api = {
 
 /* -------------------------------------------------------------------- auth */
 
-export async function signIn(email: string, password: string): Promise<ApiSession & { refreshToken?: string }> {
-  const session = await apiRequest<ApiSession & { refreshToken?: string }>("/auth/login", {
+export async function signIn(email: string, password: string): Promise<ApiSession> {
+  const session = await apiRequest<ApiSession>("/auth/login", {
     method: "POST",
     body: { email, password },
     token: null,
   });
   resetSessionExpiryLock("staff");
-  if (session.refreshToken) setStoredRefreshToken(session.refreshToken);
+  publishSessionChange("login");
   setStoredToken(session.token);
   return session;
 }
 
-export async function signUp(fullName: string, email: string, password: string): Promise<ApiSession & { refreshToken?: string }> {
-  const session = await apiRequest<ApiSession & { refreshToken?: string }>("/auth/register", {
+export async function signUp(fullName: string, email: string, password: string): Promise<ApiSession> {
+  const session = await apiRequest<ApiSession>("/auth/register", {
     method: "POST",
     body: { full_name: fullName, email, password },
     token: null,
   });
   resetSessionExpiryLock("staff");
-  if (session.refreshToken) setStoredRefreshToken(session.refreshToken);
+  publishSessionChange("login");
   setStoredToken(session.token);
   return session;
 }
@@ -334,17 +334,16 @@ export async function isSignupOpen(): Promise<boolean> {
 }
 
 export function signOut() {
-  const rt = getStoredRefreshToken();
-  setStoredRefreshToken(null);
+  if (typeof window === "undefined") return;
+  publishSessionChange("logout");
   setStoredToken(null);
-  if (typeof window !== "undefined") {
-    void fetch(`${API_BASE_URL}/auth/logout`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(rt ? { refreshToken: rt } : {}),
-    }).catch(() => {});
-  }
+  const logout = withStaffLock(async () => {
+    await fetch(`${API_BASE_URL}/auth/logout`, {
+      method: "POST", credentials: "include", keepalive: true,
+      headers: { "Content-Type": "application/json", "X-Unity-Staff": "1" },
+      body: "{}", signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+  }).catch(() => {});
   if (registeredQueryClient) {
     try {
       void registeredQueryClient.cancelQueries();
@@ -353,6 +352,7 @@ export function signOut() {
       /* ignore */
     }
   }
+  return logout;
 }
 
 export const isSignedIn = () => {
