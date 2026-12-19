@@ -51,6 +51,7 @@ savings-schema-*.sql
 android/signing/
 android/signing*.zip
 server/secrets/
+server/firebase-service-account.json
 *firebase-adminsdk*.json
 *.jks
 *.keystore
