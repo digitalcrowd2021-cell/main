@@ -249,7 +249,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Mobile Sticky Banking Top Header */}
-        <header className="sticky top-0 z-30 border-b border-[#E5ECF6]/80 bg-[#F4F7FC]/95 backdrop-blur-md md:hidden">
+        <header className="sticky top-0 z-30 border-b border-[#E5ECF6]/80 bg-[#F4F7FC]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden">
           <div className="mx-auto flex items-center justify-between gap-3 px-3.5 py-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <Link to="/member/profile" className="relative shrink-0">
@@ -312,7 +312,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
         )}
 
       {/* Mobile Fixed 5-Tab Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[#E5ECF6] bg-white/95 px-1 pb-1.5 pt-1.5 backdrop-blur-md shadow-[0_-4px_20px_-6px_rgba(15,35,95,0.08)] md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[#E5ECF6] bg-white/95 px-1 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-md shadow-[0_-4px_20px_-6px_rgba(15,35,95,0.08)] md:hidden">
         {BOTTOM_TABS.map((item) => {
           const active = pathname === item.to;
           return (

@@ -17,6 +17,10 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -38,6 +42,7 @@ public class MainActivity extends BridgeActivity {
         // Capacitor appends initialPlugins after plugins discovered from assets.
         initialPlugins.add(GuardedPushNotificationsPlugin.class);
         super.onCreate(savedInstanceState);
+        applySystemBarInsets();
 
         if (getBridge() != null) {
             getBridge().getWebView().setWebChromeClient(new UnityCameraChromeClient(getBridge()));
@@ -153,6 +158,20 @@ public class MainActivity extends BridgeActivity {
                         })
                         .start();
             }
+        });
+    }
+
+    private void applySystemBarInsets() {
+        View root = findViewById(android.R.id.content);
+        if (root == null) return;
+        root.setBackgroundColor(Color.parseColor("#F4F7FC"));
+        WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(true);
+        controller.setAppearanceLightNavigationBars(true);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
         });
     }
 
