@@ -51,11 +51,14 @@ savings-schema-*.sql
 android/signing/
 android/signing*.zip
 server/secrets/
-server/firebase-service-account.json
+firebase-service-account.json
+**/firebase-service-account.json
+**/*-firebase-adminsdk-*.json
 *firebase-adminsdk*.json
 *.jks
 *.keystore
 *.pem
+*.key
 *.der
 
 # Database snapshots may contain private member data and audit history.
