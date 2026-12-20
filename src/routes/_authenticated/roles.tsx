@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Check } from "lucide-react";
@@ -31,7 +32,10 @@ function RolesPage() {
   const queryClient = useQueryClient();
   const fetchRbac = useServerFn(listRolesAndPermissions);
   const toggle = useServerFn(toggleRolePermission);
-  const { data, isLoading } = useQuery({ queryKey: ["rbac"], queryFn: () => fetchRbac() });
+  const { data, isLoading } = useQuery({
+    queryKey: ["rbac"],
+    queryFn: () => (typeof window !== "undefined" ? api.get("/rbac/roles-permissions") : fetchRbac()),
+  });
   const [role, setRole] = useState<string | null>(null);
 
   if (isLoading || !data) return <Skeleton className="h-96 w-full" />;

@@ -58,11 +58,13 @@ router.post(
   '/list',
   requirePermission('savings', 'view'),
   wrap(async (req, res) => {
-    const { search, status, member_id } = parse(
+    const { search, status, member_id, page, pageSize } = parse(
       z.object({
         search: z.string().optional(),
         status: z.string().optional(),
         member_id: z.string().uuid().optional(),
+        page: z.number().int().min(1).default(1),
+        pageSize: z.number().int().min(5).max(500).default(500),
       }),
       req.body ?? {},
     );
@@ -77,21 +79,37 @@ router.post(
       params.push(...Array(4).fill('%' + search.trim() + '%'));
     }
     const where = 'WHERE ' + conditions.join(' AND ');
-    const rows = await query(
-      `SELECT sa.*,
-              JSON_OBJECT('id', m.id, 'member_number', m.member_number, 'full_name', m.full_name,
-                          'mobile', m.mobile, 'status', m.status) AS members
-         FROM savings_accounts sa
-         JOIN members m ON m.id = sa.member_id
-         ${where}
-        ORDER BY sa.created_at DESC
-        LIMIT 500`,
-      params,
-    );
+    const offset = (page - 1) * pageSize;
+
+    const [aggRow, rows] = await Promise.all([
+      queryOne(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(sa.balance), 0) AS totalBalance
+           FROM savings_accounts sa
+           JOIN members m ON m.id = sa.member_id
+           ${where}`,
+        params,
+      ),
+      query(
+        `SELECT sa.*,
+                JSON_OBJECT('id', m.id, 'member_number', m.member_number, 'full_name', m.full_name,
+                            'mobile', m.mobile, 'status', m.status) AS members
+           FROM savings_accounts sa
+           JOIN members m ON m.id = sa.member_id
+           ${where}
+          ORDER BY sa.created_at DESC
+          LIMIT ? OFFSET ?`,
+        [...params, pageSize, offset],
+      ),
+    ]);
 
     const items = rows.map(r => ({ ...r, members: typeof r.members === 'string' ? JSON.parse(r.members) : r.members }));
-    const totalBalance = items.reduce((sum, r) => sum + Number(r.balance ?? 0), 0);
-    res.json({ items, totalBalance });
+    res.json({
+      items,
+      total: Number(aggRow?.total ?? items.length),
+      totalBalance: Number(aggRow?.totalBalance ?? 0),
+      page,
+      pageSize,
+    });
   }),
 );
 

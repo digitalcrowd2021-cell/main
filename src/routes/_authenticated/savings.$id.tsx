@@ -3,6 +3,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { ArrowLeft, ArrowLeftRight, BookOpen, Download, Printer } from "lucide-react";
 import { getSavingsStatement } from "@/lib/savings.functions";
 import { SavingsActions } from "@/components/savings-actions";
@@ -71,7 +72,10 @@ function StatementPage() {
   const fetchStatement = useServerFn(getSavingsStatement);
   const { data, isLoading } = useQuery({
     queryKey: ["savings-statement", id, fy.start],
-    queryFn: () => fetchStatement({ data: { accountId: id, from: fy.start, to: fy.end } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/savings/statement", { accountId: id, from: fy.start, to: fy.end })
+        : fetchStatement({ data: { accountId: id, from: fy.start, to: fy.end } }),
   });
 
   const account = data?.account as

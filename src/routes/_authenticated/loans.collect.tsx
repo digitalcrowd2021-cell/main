@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import {
   ArrowLeft,
   Banknote,
@@ -166,12 +167,18 @@ function CollectLoanPage() {
 
   const collectorsQuery = useQuery({
     queryKey: ["loan-collectors"],
-    queryFn: () => fetchCollectors({}),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post<Array<{ id: string; name: string }>>("/loans/repayments/collectors", {})
+        : fetchCollectors({}),
   });
 
   const activeLoansQuery = useQuery({
     queryKey: ["member-active-loans", memberId],
-    queryFn: () => fetchActiveLoans({ data: { member_id: memberId } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/loans/member-active-loans", { member_id: memberId })
+        : fetchActiveLoans({ data: { member_id: memberId } }),
     enabled: Boolean(memberId),
   });
 
@@ -187,13 +194,19 @@ function CollectLoanPage() {
   const previewQuery = useQuery({
     queryKey: ["repayment-preview", selectedLoan?.id, parsedAmount, parsedPenalty],
     queryFn: () =>
-      fetchPreview({
-        data: {
-          application_id: selectedLoan!.id,
-          amount: parsedAmount,
-          penalty_component: parsedPenalty,
-        },
-      }),
+      typeof window !== "undefined"
+        ? api.post("/loans/repayments/preview", {
+            application_id: selectedLoan!.id,
+            amount: parsedAmount,
+            penalty_component: parsedPenalty,
+          })
+        : fetchPreview({
+            data: {
+              application_id: selectedLoan!.id,
+              amount: parsedAmount,
+              penalty_component: parsedPenalty,
+            },
+          }),
     enabled: Boolean(selectedLoan && amountValid && !exceedsOutstanding),
   });
 

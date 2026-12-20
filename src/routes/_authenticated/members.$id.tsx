@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { ArrowLeft, Banknote, ChevronDown, Download, FileText, Printer, Receipt } from "lucide-react";
 import { useSession } from "@/hooks/use-session";
@@ -104,7 +105,7 @@ function MemberDetail() {
 
   const { data, isLoading } = useQuery({
     queryKey: ["member", id],
-    queryFn: () => fetchMember({ data: { id } }),
+    queryFn: () => (typeof window !== "undefined" ? api.post("/members/get", { id }) : fetchMember({ data: { id } })),
   });
 
   const feeQuery = useQuery({

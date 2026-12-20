@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Check, ChevronsUpDown, Loader2, X } from "lucide-react";
 import { getMember, listMembers } from "@/lib/members.functions";
+import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -66,18 +67,23 @@ export function MemberPicker({
 
   const { data, isFetching, isError, error } = useQuery({
     queryKey: ["member-picker", debouncedSearch],
-    queryFn: () =>
-      fetchMembers({
-        data: {
-          search: debouncedSearch,
-          status: "all",
-          kycStatus: "all",
-          page: 1,
-          pageSize: 15,
-          sortBy: "full_name",
-          sortDir: "asc",
-        },
-      }),
+    queryFn: () => {
+      const payload = {
+        search: debouncedSearch,
+        status: "all",
+        kycStatus: "all",
+        page: 1,
+        pageSize: 15,
+        sortBy: "full_name" as const,
+        sortDir: "asc" as const,
+        compact: true,
+        include_photos: false,
+      };
+      if (typeof window !== "undefined") {
+        return api.post<{ items: MemberRow[] }>("/members/list", payload);
+      }
+      return fetchMembers({ data: payload });
+    },
     staleTime: 30_000,
   });
 

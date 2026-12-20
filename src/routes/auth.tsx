@@ -67,12 +67,21 @@ function AuthPage() {
     e.preventDefault();
     setBusy(true);
     try {
-      if (mode === "signup") {
-        await signUp(fullName, email, password);
+      const session =
+        mode === "signup"
+          ? await signUp(fullName, email, password)
+          : await signIn(email, password);
+      if (mode === "signin" && session.society !== undefined) {
+        queryClient.setQueryData(["session"], {
+          userId: session.user.id,
+          profile: session.user,
+          roles: session.roles,
+          permissions: session.permissions,
+          society: session.society ?? null,
+        });
       } else {
-        await signIn(email, password);
+        queryClient.removeQueries({ queryKey: ["session"] });
       }
-      queryClient.removeQueries({ queryKey: ["session"] });
       toast.success("Signed in");
       navigate({ to: target, replace: true });
     } catch (err) {

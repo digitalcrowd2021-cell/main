@@ -250,11 +250,11 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
     });
 
     await snapshot.rollback();
-    const stats = fs.statSync(filePath);
+    const stats = await fs.promises.stat(filePath);
     const sha256 = computeFileSha256(filePath);
-    fs.writeFileSync(path.join(BACKUP_DIR, `${filename}.sha256`), `${sha256}  ${filename}\n`, 'utf8');
+    await fs.promises.writeFile(path.join(BACKUP_DIR, `${filename}.sha256`), `${sha256}  ${filename}\n`, 'utf8');
 
-    const offsite = copyToOffsiteBackup(filePath, filename);
+    const offsite = await copyToOffsiteBackup(filePath, filename);
 
     // Save companion metadata JSON
     const metaPath = path.join(BACKUP_DIR, `${filename}.meta.json`);
@@ -270,7 +270,7 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
       createdByName: creator?.full_name || (creator ? 'Authorized Staff' : 'Auto Backup System'),
       isSafety,
     };
-    fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+    await fs.promises.writeFile(metaPath, JSON.stringify(meta, null, 2), 'utf8');
 
     // Auto-prune older backups if this is a standard backup
     if (!isSafety) {
@@ -444,29 +444,27 @@ export function computeFileSha256(filePath) {
   return hash.digest('hex');
 }
 
-function copyToOffsiteBackup(filePath, filename) {
+async function copyToOffsiteBackup(filePath, filename) {
   const offsiteDir = process.env.OFFSITE_BACKUP_DIR?.trim();
   if (!offsiteDir) {
     return { copied: false, encrypted: false, path: null };
   }
   try {
-    if (!fs.existsSync(offsiteDir)) {
-      fs.mkdirSync(offsiteDir, { recursive: true });
-    }
+    await fs.promises.mkdir(offsiteDir, { recursive: true });
     const encKey = process.env.BACKUP_ENCRYPTION_KEY?.trim();
     if (encKey && encKey.length >= 16) {
       const key = crypto.createHash('sha256').update(encKey).digest();
       const iv = crypto.randomBytes(12);
       const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-      const plain = fs.readFileSync(filePath);
+      const plain = await fs.promises.readFile(filePath);
       const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
       const tag = cipher.getAuthTag();
       const outPath = path.join(offsiteDir, `${filename}.enc`);
-      fs.writeFileSync(outPath, Buffer.concat([iv, tag, encrypted]));
+      await fs.promises.writeFile(outPath, Buffer.concat([iv, tag, encrypted]));
       return { copied: true, encrypted: true, path: outPath };
     }
     const outPath = path.join(offsiteDir, filename);
-    fs.copyFileSync(filePath, outPath);
+    await fs.promises.copyFile(filePath, outPath);
     return { copied: true, encrypted: false, path: outPath };
   } catch (err) {
     console.error('[backup offsite copy error]', err.message);

@@ -47,6 +47,8 @@ const memberFilterSchema = z.object({
   pageSize: z.number().int().min(5).max(200).default(20),
   sortBy: z.string().default('created_at'),
   sortDir: z.enum(['asc', 'desc']).default('desc'),
+  compact: z.boolean().default(false),
+  include_photos: z.boolean().default(false),
 });
 
 const memberSchema = z.object({
@@ -134,12 +136,29 @@ router.post(
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const from = (data.page - 1) * data.pageSize;
+    const joinKyc = !data.compact || (data.kycStatus && data.kycStatus !== 'all');
+    const kycJoinSql = joinKyc ? 'LEFT JOIN member_kyc k ON k.member_id = m.id' : '';
+
+    if (data.compact) {
+      const rows = await query(
+        `SELECT m.id, m.member_number, m.full_name, m.mobile, m.status,
+                (SELECT sa.account_number FROM savings_accounts sa WHERE sa.member_id = m.id
+                  ORDER BY (sa.account_number LIKE ?) DESC, sa.created_at DESC LIMIT 1) AS primary_account
+           FROM members m
+           ${kycJoinSql}
+           ${whereSql}
+           ORDER BY m.${sortBy} ${sortDir}
+           LIMIT ? OFFSET ?`,
+        [`%${data.search?.trim() ?? ''}%`, ...params, data.pageSize, from],
+      );
+      return res.json({ items: rows, total: rows.length, page: data.page, pageSize: data.pageSize });
+    }
 
     const [countRow, rows] = await Promise.all([
       queryOne(
         `SELECT COUNT(*) AS c
            FROM members m
-           LEFT JOIN member_kyc k ON k.member_id = m.id
+           ${kycJoinSql}
            ${whereSql}`,
         params,
       ),
@@ -161,16 +180,25 @@ router.post(
     ]);
 
     const total = Number(countRow?.c ?? 0);
-    const items = await Promise.all(
-      rows.map(async ({ photo_url, ...row }) => ({
-        ...row,
-        has_portal_password: !!row.has_portal_password,
-        kyc_status: row.kyc_status ?? 'pending',
-        nominee_count: Number(row.nominee_count ?? 0),
-        has_photo: Boolean(photo_url),
-        photo_data_url: photo_url ? await readMemberPhoto(photo_url).catch(() => null) : null,
-      })),
-    );
+    const items = data.include_photos
+      ? await Promise.all(
+          rows.map(async ({ photo_url, ...row }) => ({
+            ...row,
+            has_portal_password: !!row.has_portal_password,
+            kyc_status: row.kyc_status ?? 'pending',
+            nominee_count: Number(row.nominee_count ?? 0),
+            has_photo: Boolean(photo_url),
+            photo_data_url: photo_url ? await readMemberPhoto(photo_url).catch(() => null) : null,
+          })),
+        )
+      : rows.map(({ photo_url, ...row }) => ({
+          ...row,
+          has_portal_password: !!row.has_portal_password,
+          kyc_status: row.kyc_status ?? 'pending',
+          nominee_count: Number(row.nominee_count ?? 0),
+          has_photo: Boolean(photo_url),
+          photo_data_url: null,
+        }));
 
     res.json({ items, total, page: data.page, pageSize: data.pageSize });
   }),

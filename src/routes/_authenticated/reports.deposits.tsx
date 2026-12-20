@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { ArrowLeft, Banknote, Landmark, WalletMinimal, Receipt } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { getDepositReport } from "@/lib/reports.functions";
@@ -33,7 +34,10 @@ function DepositReports() {
   const fetchReport = useServerFn(getDepositReport);
   const { data } = useQuery({
     queryKey: ["deposit-report", period.from, period.to],
-    queryFn: () => fetchReport({ data: { from: period.from, to: period.to } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/reports/deposits", { from: period.from, to: period.to })
+        : fetchReport({ data: { from: period.from, to: period.to } }),
   });
   const accounts = (data?.accounts ?? []) as unknown as Account[];
   const byType = (data?.byType ?? []) as TypeRow[];

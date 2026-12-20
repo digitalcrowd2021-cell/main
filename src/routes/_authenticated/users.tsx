@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useState } from "react";
 import {
@@ -60,8 +61,14 @@ function UsersPage() {
   const assign = useServerFn(setUserRole);
   const activate = useServerFn(setUserActive);
 
-  const users = useQuery({ queryKey: ["users"], queryFn: () => fetchUsers() });
-  const rbac = useQuery({ queryKey: ["rbac"], queryFn: () => fetchRoles() });
+  const users = useQuery({
+    queryKey: ["users"],
+    queryFn: () => (typeof window !== "undefined" ? api.get("/rbac/users") : fetchUsers()),
+  });
+  const rbac = useQuery({
+    queryKey: ["rbac"],
+    queryFn: () => (typeof window !== "undefined" ? api.get("/rbac/roles-permissions") : fetchRoles()),
+  });
 
   if (users.isLoading || rbac.isLoading) return <Skeleton className="h-96 w-full" />;
 

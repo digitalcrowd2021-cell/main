@@ -1,7 +1,7 @@
 import { resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../db.js';
+import { query, queryOne } from '../db.js';
 import { parse, wrap } from '../lib/http.js';
 import { requirePermission, requireAnyPermission } from '../lib/auth.js';
 
@@ -23,31 +23,36 @@ router.post(
     const from = data.from ?? '1900-01-01';
     const to = data.to ?? '2999-12-31';
 
-    const accounts = await query(
-      `SELECT da.*, m.member_number, m.full_name, dp.code AS product_code, dp.name AS product_name, dp.product_type
-         FROM deposit_accounts da
-         JOIN members m ON m.id = da.member_id
-         JOIN deposit_products dp ON dp.id = da.product_id
-        WHERE da.society_id=? AND m.society_id=da.society_id AND dp.society_id=da.society_id
-          AND (? IS NULL OR m.branch_id=?)
-        ORDER BY da.opened_date DESC`, reportScope(req),
-    );
+    const [accounts, txnAgg] = await Promise.all([
+      query(
+        `SELECT da.*, m.member_number, m.full_name, dp.code AS product_code, dp.name AS product_name, dp.product_type
+           FROM deposit_accounts da
+           JOIN members m ON m.id = da.member_id
+           JOIN deposit_products dp ON dp.id = da.product_id
+          WHERE da.society_id=? AND m.society_id=da.society_id AND dp.society_id=da.society_id
+            AND (? IS NULL OR m.branch_id=?)
+          ORDER BY da.opened_date DESC`,
+        reportScope(req),
+      ),
+      queryOne(
+        `SELECT COUNT(*) AS cnt,
+                COALESCE(SUM(dt.amount), 0) AS total,
+                COALESCE(SUM(CASE WHEN dt.payment_mode = 'cash' THEN dt.amount ELSE 0 END), 0) AS cash,
+                COALESCE(SUM(CASE WHEN dt.payment_mode = 'bank' THEN dt.amount ELSE 0 END), 0) AS bank
+           FROM deposit_transactions dt
+           JOIN deposit_accounts da ON da.id = dt.deposit_account_id
+           JOIN members m ON m.id=da.member_id AND m.society_id=da.society_id
+          WHERE da.society_id=? AND (? IS NULL OR m.branch_id=?)
+            AND dt.society_id=da.society_id AND dt.member_id=m.id AND dt.consolidated_into_txn_id IS NULL
+            AND dt.txn_date >= ? AND dt.txn_date <= ?`,
+        [...reportScope(req), from, to],
+      ),
+    ]);
     const shapedAccounts = accounts.map((a) => ({
       ...a,
       members: { member_number: a.member_number, full_name: a.full_name },
       deposit_products: { code: a.product_code, name: a.product_name, product_type: a.product_type },
     }));
-
-    const txns = await query(
-      `SELECT dt.txn_type, dt.amount, dt.payment_mode, dt.txn_date, da.deposit_type
-         FROM deposit_transactions dt
-         JOIN deposit_accounts da ON da.id = dt.deposit_account_id
-         JOIN members m ON m.id=da.member_id AND m.society_id=da.society_id
-        WHERE da.society_id=? AND (? IS NULL OR m.branch_id=?)
-          AND dt.society_id=da.society_id AND dt.member_id=m.id AND dt.consolidated_into_txn_id IS NULL
-          AND dt.txn_date >= ? AND dt.txn_date <= ?`,
-      [...reportScope(req), from, to],
-    );
 
     const byType = ['daily', 'fixed', 'recurring'].map((type) => {
       const own = shapedAccounts.filter((a) => a.deposit_type === type);
@@ -70,10 +75,10 @@ router.post(
       accounts: shapedAccounts,
       maturityPipeline,
       collections: {
-        total: txns.reduce((s, t) => s + Number(t.amount ?? 0), 0),
-        cash: txns.filter((t) => t.payment_mode === 'cash').reduce((s, t) => s + Number(t.amount ?? 0), 0),
-        bank: txns.filter((t) => t.payment_mode === 'bank').reduce((s, t) => s + Number(t.amount ?? 0), 0),
-        count: txns.length,
+        total: Number(txnAgg?.total ?? 0),
+        cash: Number(txnAgg?.cash ?? 0),
+        bank: Number(txnAgg?.bank ?? 0),
+        count: Number(txnAgg?.cnt ?? 0),
       },
     });
   }),

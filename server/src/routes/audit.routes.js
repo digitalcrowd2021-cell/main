@@ -53,14 +53,15 @@ router.post(
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-    const countRow = await queryOne(`SELECT COUNT(*) AS c FROM audit_logs ${whereSql}`, params);
-    const total = Number(countRow?.c ?? 0);
-
     const start = (data.page - 1) * data.pageSize;
-    const rows = await query(
-      `SELECT id, user_id, user_name, module, action, record_id, description, ip_address, created_at FROM audit_logs ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-      [...params, data.pageSize, start],
-    );
+    const [countRow, rows] = await Promise.all([
+      queryOne(`SELECT COUNT(*) AS c FROM audit_logs ${whereSql}`, params),
+      query(
+        `SELECT id, user_id, user_name, module, action, record_id, description, ip_address, created_at FROM audit_logs ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        [...params, data.pageSize, start],
+      ),
+    ]);
+    const total = Number(countRow?.c ?? 0);
 
     res.json({ items: rows ?? [], total, page: data.page, pageSize: data.pageSize });
   }),

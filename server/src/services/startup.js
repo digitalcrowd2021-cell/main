@@ -12,6 +12,7 @@ import { migrateIntroducer } from './migrate-introducer.js';
 import { migrateWalletTransfers } from './migrate-wallet-transfers.js';
 import { migrateCorrectionCentre } from './migrate-correction-centre.js';
 import { migrateAppVersion } from './migrate-app-version.js';
+import { migratePerformanceIndexes } from './migrate-performance-indexes.js';
 
 const migrations = [
   migrateExpenses,
@@ -27,6 +28,7 @@ const migrations = [
   migrateNotificationsAndQr,
   migrateCorrectionCentre,
   migrateAppVersion,
+  migratePerformanceIndexes,
 ];
 
 // The expense and CA migrations insert grants referencing these existing roles.

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { ArrowLeft, Download, Printer } from "lucide-react";
 import { getMemberLedger } from "@/lib/ledger.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
@@ -52,7 +53,10 @@ function LedgerPage() {
   const fetchLedger = useServerFn(getMemberLedger);
   const { data, isLoading } = useQuery({
     queryKey: ["member-ledger", memberId, fy.start, fy.end],
-    queryFn: () => fetchLedger({ data: { memberId, from: fy.start, to: fy.end } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/ledger/member", { memberId, from: fy.start, to: fy.end })
+        : fetchLedger({ data: { memberId, from: fy.start, to: fy.end } }),
   });
 
   if (isLoading || !data) {

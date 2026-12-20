@@ -12,6 +12,7 @@ import {
   saveDepositProduct,
 } from "@/lib/deposits.functions";
 import { useSession } from "@/hooks/use-session";
+import { api } from "@/lib/api";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { MemberPicker } from "@/components/member-picker";
 import { Button } from "@/components/ui/button";
@@ -88,9 +89,15 @@ function DepositsPage() {
   const fetchProducts = useServerFn(listDepositProducts);
   const { data, isLoading } = useQuery({
     queryKey: ["deposit-accounts", type, status, search],
-    queryFn: () => fetchAccounts({ data: { type: type as "all", status, search } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/deposits/accounts/list", { type: type as "all", status, search })
+        : fetchAccounts({ data: { type: type as "all", status, search } }),
   });
-  const { data: productsData } = useQuery({ queryKey: ["deposit-products"], queryFn: () => fetchProducts() });
+  const { data: productsData } = useQuery({
+    queryKey: ["deposit-products"],
+    queryFn: () => (typeof window !== "undefined" ? api.post("/deposits/products/list", {}) : fetchProducts()),
+  });
 
   const rows = (data?.items ?? []) as unknown as DepositAccountRow[];
   const products = (productsData ?? []) as unknown as DepositProduct[];

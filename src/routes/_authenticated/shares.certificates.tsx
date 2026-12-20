@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { ArrowLeft, Download, Printer } from "lucide-react";
 import { listShareCertificates } from "@/lib/shares.functions";
 import { useSession } from "@/hooks/use-session";
@@ -55,7 +56,8 @@ function CertificatesPage() {
 
   const { data } = useQuery({
     queryKey: ["share-certificates", status],
-    queryFn: () => fetchCerts({ data: { status } }),
+    queryFn: () =>
+      typeof window !== "undefined" ? api.post("/shares/certificates", { status }) : fetchCerts({ data: { status } }),
   });
 
   const term = search.trim().toLowerCase();
