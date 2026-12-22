@@ -14,8 +14,11 @@ export async function collectionExpectedTotals(db, societyId, date) {
          AND txn_type IN ('opening','collection','installment','deposit')
      UNION ALL
      SELECT payment_mode, amount FROM loan_repayments
-       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0 AND consolidated_into_txn_id IS NULL`,
-    [societyId, date, societyId, date, societyId, date],
+       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0 AND consolidated_into_txn_id IS NULL
+     UNION ALL
+     SELECT payment_mode, amount FROM share_transactions
+       WHERE society_id = ? AND txn_date = ? AND is_reversed = 0 AND txn_type = 'purchase' AND payment_mode IN ('cash', 'bank')`,
+    [societyId, date, societyId, date, societyId, date, societyId, date],
   );
 
   const sumBy = (mode) => money(rows.filter((r) => r.payment_mode === mode).reduce((a, r) => a + Number(r.amount), 0));

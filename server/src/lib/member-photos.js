@@ -8,8 +8,14 @@ import { badRequest } from './http.js';
  * Member profile photos and specimen signatures live on the API server's disk,
  * never in a public folder — they are only ever handed out through authenticated endpoints.
  */
-const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'members');
-const SIGNATURE_DIR = path.resolve(process.cwd(), 'uploads', 'signatures');
+const SERVER_ROOT = path.resolve(import.meta.dirname, '..', '..');
+const UPLOAD_DIR = path.join(SERVER_ROOT, 'uploads', 'members');
+const THUMB_DIR = path.join(UPLOAD_DIR, '.thumbs');
+const SIGNATURE_DIR = path.join(SERVER_ROOT, 'uploads', 'signatures');
+const LEGACY_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'members');
+const LEGACY_SIGNATURE_DIR = path.resolve(process.cwd(), 'uploads', 'signatures');
+const THUMB_MEMORY_CACHE = new Map();
+const MAX_THUMB_CACHE = 500;
 
 const MIME_EXT = {
   'image/jpeg': 'jpg',
@@ -53,24 +59,45 @@ async function saveImageToDir(dir, prefix, allowedMap, memberId, dataUrl) {
   return `${prefix}/${fileName}`;
 }
 
-async function readImageFromDir(dir, storedPath, allowedMap) {
+async function readFileFromDirs(dirs, fileName) {
+  for (const dir of dirs) {
+    if (!dir) continue;
+    try {
+      return await fs.readFile(path.join(dir, fileName));
+    } catch {
+      // Try next candidate directory (supports files saved under legacy cwd).
+    }
+  }
+  return null;
+}
+
+async function readImageFromDir(dirs, storedPath, allowedMap) {
   if (!storedPath) return null;
   const fileName = path.basename(String(storedPath));
   const ext = path.extname(fileName).slice(1).toLowerCase();
   const mime = Object.keys(allowedMap).find((m) => allowedMap[m] === ext);
   if (!mime) return null;
-  try {
-    const buffer = await fs.readFile(path.join(dir, fileName));
-    return `data:${mime};base64,${buffer.toString('base64')}`;
-  } catch {
-    return null;
+  const buffer = await readFileFromDirs(dirs, fileName);
+  if (!buffer) return null;
+  return `data:${mime};base64,${buffer.toString('base64')}`;
+}
+
+async function deleteImageFromDir(dirs, storedPath) {
+  if (!storedPath) return;
+  const fileName = path.basename(String(storedPath));
+  for (const dir of dirs) {
+    if (!dir) continue;
+    await fs.rm(path.join(dir, fileName), { force: true }).catch(() => {});
   }
 }
 
-async function deleteImageFromDir(dir, storedPath) {
-  if (!storedPath) return;
-  const fileName = path.basename(String(storedPath));
-  await fs.rm(path.join(dir, fileName), { force: true });
+function setThumbMemoryCache(key, value) {
+  if (THUMB_MEMORY_CACHE.has(key)) THUMB_MEMORY_CACHE.delete(key);
+  THUMB_MEMORY_CACHE.set(key, value);
+  if (THUMB_MEMORY_CACHE.size > MAX_THUMB_CACHE) {
+    const oldestKey = THUMB_MEMORY_CACHE.keys().next().value;
+    if (oldestKey) THUMB_MEMORY_CACHE.delete(oldestKey);
+  }
 }
 
 export async function saveMemberPhoto(memberId, dataUrl) {
@@ -78,11 +105,72 @@ export async function saveMemberPhoto(memberId, dataUrl) {
 }
 
 export async function readMemberPhoto(photoPath) {
-  return readImageFromDir(UPLOAD_DIR, photoPath, MIME_EXT);
+  return readImageFromDir([UPLOAD_DIR, LEGACY_UPLOAD_DIR], photoPath, MIME_EXT);
+}
+
+export async function readMemberPhotoThumbnail(photoPath, size = 80) {
+  if (!photoPath) return null;
+  const fileName = path.basename(String(photoPath));
+  const ext = path.extname(fileName).slice(1).toLowerCase();
+  if (!Object.values(MIME_EXT).includes(ext)) return null;
+
+  const safeSize = Math.max(40, Math.min(200, Number(size) || 80));
+  const cacheKey = `${fileName}:${safeSize}`;
+  if (THUMB_MEMORY_CACHE.has(cacheKey)) {
+    const hit = THUMB_MEMORY_CACHE.get(cacheKey);
+    setThumbMemoryCache(cacheKey, hit);
+    return hit;
+  }
+
+  const thumbFileName = `${path.basename(fileName, path.extname(fileName))}_${safeSize}.webp`;
+  const thumbFilePath = path.join(THUMB_DIR, thumbFileName);
+  try {
+    const cachedBuf = await fs.readFile(thumbFilePath);
+    const dataUrl = `data:image/webp;base64,${cachedBuf.toString('base64')}`;
+    setThumbMemoryCache(cacheKey, dataUrl);
+    return dataUrl;
+  } catch {
+    // Thumbnail not yet generated on disk.
+  }
+
+  const sourceBuf = await readFileFromDirs([UPLOAD_DIR, LEGACY_UPLOAD_DIR], fileName);
+  if (!sourceBuf) return null;
+
+  try {
+    const thumbBuf = await sharp(sourceBuf, { limitInputPixels: 24_000_000, failOn: 'warning' })
+      .rotate()
+      .resize(safeSize, safeSize, { fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 75 })
+      .toBuffer();
+    await fs.mkdir(THUMB_DIR, { recursive: true, mode: 0o700 });
+    await fs.writeFile(thumbFilePath, thumbBuf, { mode: 0o600 }).catch(() => {});
+    const dataUrl = `data:image/webp;base64,${thumbBuf.toString('base64')}`;
+    setThumbMemoryCache(cacheKey, dataUrl);
+    return dataUrl;
+  } catch {
+    return null;
+  }
 }
 
 export async function deleteMemberPhoto(photoPath) {
-  return deleteImageFromDir(UPLOAD_DIR, photoPath);
+  if (photoPath) {
+    const fileName = path.basename(String(photoPath));
+    const base = path.basename(fileName, path.extname(fileName));
+    for (const key of Array.from(THUMB_MEMORY_CACHE.keys())) {
+      if (key.startsWith(`${fileName}:`)) THUMB_MEMORY_CACHE.delete(key);
+    }
+    try {
+      const files = await fs.readdir(THUMB_DIR);
+      await Promise.all(
+        files
+          .filter((f) => f.startsWith(`${base}_`))
+          .map((f) => fs.rm(path.join(THUMB_DIR, f), { force: true }).catch(() => {})),
+      );
+    } catch {
+      // Ignore if thumbnail directory does not exist yet.
+    }
+  }
+  return deleteImageFromDir([UPLOAD_DIR, LEGACY_UPLOAD_DIR], photoPath);
 }
 
 export async function saveMemberSignature(memberId, dataUrl) {
@@ -90,9 +178,9 @@ export async function saveMemberSignature(memberId, dataUrl) {
 }
 
 export async function readMemberSignature(sigPath) {
-  return readImageFromDir(SIGNATURE_DIR, sigPath, SIGNATURE_MIME_EXT);
+  return readImageFromDir([SIGNATURE_DIR, LEGACY_SIGNATURE_DIR], sigPath, SIGNATURE_MIME_EXT);
 }
 
 export async function deleteMemberSignature(sigPath) {
-  return deleteImageFromDir(SIGNATURE_DIR, sigPath);
+  return deleteImageFromDir([SIGNATURE_DIR, LEGACY_SIGNATURE_DIR], sigPath);
 }

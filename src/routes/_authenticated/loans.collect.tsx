@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -67,6 +67,12 @@ type ActiveLoan = {
   overdue_amount: number;
   next_due_date: string | null;
   next_installment_amount: number;
+  next_original_emi?: number;
+  next_round_off?: number;
+  next_paid_amount?: number;
+  next_scheduled_payable?: number;
+  emi_rounding_enabled?: boolean;
+  emi_rounding_treatment?: string | null;
   maturity_date: string | null;
   status: string;
   interest_rate: number;
@@ -112,6 +118,15 @@ function CollectLoanPage() {
   const [memberId, setMemberId] = useState("");
   const [selectedMember, setSelectedMember] = useState<MemberRow | null>(null);
   const [selectedLoanId, setSelectedLoanId] = useState("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const qMember = params.get("member_id");
+    const qLoan = params.get("loan_id");
+    if (qMember) setMemberId(qMember);
+    if (qLoan) setSelectedLoanId(qLoan);
+  }, []);
 
   const [txnDate, setTxnDate] = useState(new Date().toISOString().slice(0, 10));
   const [amount, setAmount] = useState("");
@@ -310,6 +325,10 @@ function CollectLoanPage() {
         queryClient.invalidateQueries({ queryKey: ["loan-collection-history"] }),
         queryClient.invalidateQueries({ queryKey: ["loan-application", selectedLoan?.id] }),
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["staff-emi-summary"] }),
+        queryClient.invalidateQueries({ queryKey: ["staff-emi-notifications"] }),
+        queryClient.invalidateQueries({ queryKey: ["staff-emi-list"] }),
+        queryClient.invalidateQueries({ queryKey: ["staff-emi-popup"] }),
       ]);
     },
     onError: (e: Error) => {
@@ -506,6 +525,40 @@ function CollectLoanPage() {
                     </div>
                   </div>
 
+                  {selectedLoan.next_installment_amount > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5 rounded-md border border-blue-200 bg-blue-50/50 p-3 text-xs dark:border-blue-900/60 dark:bg-blue-950/20">
+                      <span className="text-muted-foreground">Original EMI:</span>
+                      <span className="text-right tabular-nums">
+                        {formatCurrency(selectedLoan.next_original_emi ?? selectedLoan.next_scheduled_payable ?? selectedLoan.next_installment_amount)}
+                      </span>
+                      {(selectedLoan.next_round_off ?? 0) !== 0 && (
+                        <>
+                          <span className="text-muted-foreground">Round-Off Amount:</span>
+                          <span className="text-right tabular-nums">
+                            {(selectedLoan.next_round_off ?? 0) > 0 ? "+" : ""}
+                            {formatCurrency(selectedLoan.next_round_off ?? 0)}
+                          </span>
+                        </>
+                      )}
+                      <span className="text-muted-foreground">Final Payable EMI:</span>
+                      <span className="text-right font-semibold tabular-nums">
+                        {formatCurrency(selectedLoan.next_scheduled_payable ?? selectedLoan.next_installment_amount)}
+                      </span>
+                      {(selectedLoan.next_paid_amount ?? 0) > 0 && (
+                        <>
+                          <span className="text-muted-foreground">Previously Paid:</span>
+                          <span className="text-right tabular-nums text-emerald-700">
+                            {formatCurrency(selectedLoan.next_paid_amount ?? 0)}
+                          </span>
+                        </>
+                      )}
+                      <span className="font-semibold">Remaining Payable:</span>
+                      <span className="text-right font-bold text-primary tabular-nums">
+                        {formatCurrency(selectedLoan.next_installment_amount)}
+                      </span>
+                    </div>
+                  )}
+
                   <div>
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                       <Label>Amount Received (₹)</Label>
@@ -625,6 +678,14 @@ function CollectLoanPage() {
                         <span className="text-right font-semibold tabular-nums">
                           {formatCurrency(previewQuery.data.interest_allocation)}
                         </span>
+                        {(previewQuery.data.round_off_allocation ?? 0) > 0 && (
+                          <>
+                            <span className="text-muted-foreground">Round-Off Gain Allocation:</span>
+                            <span className="text-right font-semibold tabular-nums text-emerald-700">
+                              {formatCurrency(previewQuery.data.round_off_allocation ?? 0)}
+                            </span>
+                          </>
+                        )}
                         {previewQuery.data.penalty_allocation > 0 && (
                           <>
                             <span className="text-muted-foreground">Penalty Allocation:</span>

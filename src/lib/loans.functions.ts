@@ -194,6 +194,7 @@ export const previewLoanRepayment = createServerFn({ method: "POST" })
     context.api.post<{
       principal_allocation: number;
       interest_allocation: number;
+      round_off_allocation?: number;
       penalty_allocation: number;
       total_collection: number;
       installments_covered: number;
@@ -292,6 +293,17 @@ export type EmiCalculatorResult = {
     processing_fee_rate: number;
     late_penalty_rate: number;
   } | null;
+  application?: {
+    id: string;
+    application_number: string;
+    approved_amount: number;
+    disbursed_amount: number;
+    remaining_amount: number;
+    member_number: string;
+    member_full_name: string;
+    product_code: string;
+    product_name: string;
+  };
 };
 
 export const calculateStaffEmi = createServerFn({ method: "POST" })
@@ -317,4 +329,23 @@ export const calculateStaffEmi = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) =>
     context.api.post<EmiCalculatorResult>("/loans/emi-calculator/calculate", data),
+  );
+export const previewPreDisbursementSchedule = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) =>
+    z
+      .object({
+        application_id: z.string().uuid(),
+        amount: z.coerce.number().positive().optional(),
+        net_amount: z.coerce.number().positive().optional(),
+        txn_date: z.string().optional().or(z.literal("")),
+        upfront_interest_enabled: z.boolean().optional().default(false),
+        upfront_interest_days: z.coerce.number().int().min(0).max(3650).optional(),
+        interest_collection_policy: z.enum(["periodic", "upfront_only", "upfront_and_periodic"]).optional().default("periodic"),
+        day_count_convention: z.enum(["actual_365", "actual_360"]).optional(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) =>
+    context.api.post<EmiCalculatorResult>("/loans/applications/pre-disbursement-preview", data),
   );

@@ -3,15 +3,17 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { api } from "@/lib/api";
-import { ArrowLeft, Check, Download, IndianRupee, Printer, X } from "lucide-react";
+import { ArrowLeft, Check, Download, IndianRupee, Printer, Table2, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   decideLoanApplication,
   disburseLoan,
+  previewPreDisbursementSchedule,
   resolveLoanDisbursement,
   getLoanApplication,
   recordLoanRepayment,
   toggleLoanDocument,
+  type EmiCalculatorResult,
 } from "@/lib/loans.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { SuperAdminCorrectButton } from "@/components/correction-centre-modal";
@@ -102,6 +104,12 @@ function LoanDetail() {
   const [showPrincipal, setShowPrincipal] = useState(true);
   const [showInterest, setShowInterest] = useState(true);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const runPreDisbPreview = useServerFn(previewPreDisbursementSchedule);
+  const [preDisbPreview, setPreDisbPreview] = useState<EmiCalculatorResult | null>(null);
+  const [preDisbOpen, setPreDisbOpen] = useState(false);
+  const [preDisbLoading, setPreDisbLoading] = useState(false);
+  const [preDisbFormatTarget, setPreDisbFormatTarget] = useState<"print" | "pdf" | null>(null);
+  const [preDisbFormatChoice, setPreDisbFormatChoice] = useState<"with_interest" | "without_interest">("with_interest");
   const toggleDoc = useServerFn(toggleLoanDocument);
   const postRepayment = useServerFn(recordLoanRepayment);
 
@@ -302,6 +310,115 @@ function LoanDetail() {
 
   const handlePrintSchedule = () => setScheduleFormatTarget("print");
   const handleDownloadPdf = () => setScheduleFormatTarget("pdf");
+
+  const handleOpenPreDisbursementPreview = async () => {
+    setPreDisbLoading(true);
+    try {
+      const res = await runPreDisbPreview({
+        data: {
+          application_id: app.id,
+          amount: grossDisburseAmt > 0 ? grossDisburseAmt : undefined,
+          net_amount: effectiveUpfrontEnabled && computedNetDisbursement > 0 ? computedNetDisbursement : undefined,
+          txn_date: disburseDate || new Date().toISOString().slice(0, 10),
+          upfront_interest_enabled: effectiveUpfrontEnabled,
+          upfront_interest_days: effectiveUpfrontEnabled ? upfrontDaysNum : 0,
+          interest_collection_policy: effectiveUpfrontEnabled ? upfrontPolicy : "periodic",
+          day_count_convention: upfrontDayCount,
+        },
+      });
+      setPreDisbPreview(res);
+      setPreDisbOpen(true);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Unable to generate pre-disbursement schedule preview");
+    } finally {
+      setPreDisbLoading(false);
+    }
+  };
+
+  const executePreDisbPrint = (includeInterest: boolean) => {
+    if (!preDisbPreview) return;
+    const mappedRows = preDisbPreview.rows.map((r) => ({
+      installment_no: r.installment_no,
+      due_date: r.due_date,
+      opening_principal: r.opening_principal,
+      principal: r.principal,
+      interest: r.interest,
+      total_due: r.total_due,
+      paid_amount: 0,
+      outstanding: r.outstanding,
+      status: "upcoming",
+    }));
+    printLoanSchedule(
+      session?.society,
+      {
+        ...app,
+        approved_amount: preDisbPreview.loanAmount,
+        disbursed_date: preDisbPreview.proposedDisbursementDate,
+        maturity_date: preDisbPreview.maturityDate,
+        day_count_convention: preDisbPreview.dayCountConvention,
+      },
+      app.members,
+      app.loan_products,
+      guarantors,
+      mappedRows,
+      [],
+      {
+        showPrincipal: true,
+        showInterest: includeInterest,
+        isProvisional: true,
+        bannerText: "Provisional Instalment Schedule – Loan Not Yet Disbursed",
+        upfrontInterest: preDisbPreview.upfrontInterestDeduction,
+        netDisbursement: preDisbPreview.netDisbursementAmount,
+        proposedDisbursementDate: preDisbPreview.proposedDisbursementDate,
+      },
+    );
+  };
+
+  const executePreDisbPdf = async (includeInterest: boolean) => {
+    if (!preDisbPreview) return;
+    setDownloadingPdf(true);
+    try {
+      const mappedRows = preDisbPreview.rows.map((r) => ({
+        installment_no: r.installment_no,
+        due_date: r.due_date,
+        opening_principal: r.opening_principal,
+        principal: r.principal,
+        interest: r.interest,
+        total_due: r.total_due,
+        paid_amount: 0,
+        outstanding: r.outstanding,
+        status: "upcoming",
+      }));
+      await downloadLoanSchedulePdf(
+        session?.society,
+        {
+          ...app,
+          approved_amount: preDisbPreview.loanAmount,
+          disbursed_date: preDisbPreview.proposedDisbursementDate,
+          maturity_date: preDisbPreview.maturityDate,
+          day_count_convention: preDisbPreview.dayCountConvention,
+        },
+        app.members,
+        app.loan_products,
+        guarantors,
+        mappedRows,
+        [],
+        {
+          showPrincipal: true,
+          showInterest: includeInterest,
+          isProvisional: true,
+          bannerText: "Provisional Instalment Schedule – Loan Not Yet Disbursed",
+          upfrontInterest: preDisbPreview.upfrontInterestDeduction,
+          netDisbursement: preDisbPreview.netDisbursementAmount,
+          proposedDisbursementDate: preDisbPreview.proposedDisbursementDate,
+        },
+      );
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to generate provisional schedule PDF");
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   const dayBasisNum = upfrontDayCount === "actual_360" ? 360 : 365;
   const upfrontDaysNum = Math.max(0, Math.round(Number(upfrontDays || 0)));
@@ -620,9 +737,14 @@ function LoanDetail() {
             <SuperAdminCorrectButton target={{ module: "loans", record_id: app.id, record_ref: app.application_number, title: app.application_number }} />
             <LoanDocumentsMenu loanId={app.id} loanNumber={app.application_number} />
             {disbursable && can("loans", "disburse") && (
-              <Button onClick={() => setDisburseModalOpen(true)}>
-                <IndianRupee className="mr-1.5 size-4" /> Disburse Loan
-              </Button>
+              <>
+                <Button variant="outline" onClick={handleOpenPreDisbursementPreview} disabled={preDisbLoading}>
+                  <Table2 className="mr-1.5 size-4" /> {preDisbLoading ? "Loading Preview…" : "Preview Instalment Schedule"}
+                </Button>
+                <Button onClick={() => setDisburseModalOpen(true)}>
+                  <IndianRupee className="mr-1.5 size-4" /> Disburse Loan
+                </Button>
+              </>
             )}
             <Button variant="outline" disabled={schedule.length === 0 || downloadingPdf} onClick={handleDownloadPdf}>
               <Download className="mr-1.5 size-4" /> {downloadingPdf ? "Generating…" : "Download PDF"}
@@ -1067,9 +1189,20 @@ function LoanDetail() {
                     onChange={(e) => setDisburseRemarks(e.target.value)}
                   />
                 </div>
-                <Button className="w-full" disabled={disbursing || amountExceedsMax} onClick={submitDisbursement}>
-                  {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse Now" : `Record as ${disburseStatus}`}
-                </Button>
+                <div className="flex flex-col gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={preDisbLoading || amountExceedsMax || upfrontPeriodExceedsTenure}
+                    onClick={handleOpenPreDisbursementPreview}
+                  >
+                    <Table2 className="mr-1.5 size-4" /> {preDisbLoading ? "Generating Preview…" : "Preview Instalment Schedule"}
+                  </Button>
+                  <Button className="w-full" disabled={disbursing || amountExceedsMax} onClick={submitDisbursement}>
+                    {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse Now" : `Record as ${disburseStatus}`}
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           )}
@@ -1294,6 +1427,14 @@ function LoanDetail() {
             <Button variant="outline" onClick={() => setDisburseModalOpen(false)} disabled={disbursing}>
               Cancel
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleOpenPreDisbursementPreview}
+              disabled={disbursing || preDisbLoading || amountExceedsMax || upfrontPeriodExceedsTenure}
+            >
+              <Table2 className="mr-1.5 size-4" /> {preDisbLoading ? "Loading…" : "Preview Instalment Schedule"}
+            </Button>
             <Button onClick={submitDisbursement} disabled={disbursing || amountExceedsMax || upfrontPeriodExceedsTenure}>
               {disbursing ? "Processing…" : disburseStatus === "completed" ? "Disburse Now" : `Record as ${disburseStatus}`}
             </Button>
@@ -1444,6 +1585,193 @@ function LoanDetail() {
                 setScheduleFormatTarget(null);
                 if (target === "print") executePrintSchedule(includeInterest);
                 else if (target === "pdf") void executeDownloadPdf(includeInterest);
+              }}
+            >
+              Continue
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Pre-Disbursement Provisional Schedule Preview Dialog */}
+      <Dialog open={preDisbOpen} onOpenChange={setPreDisbOpen}>
+        <DialogContent className="max-w-4xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Table2 className="size-4 text-primary" />
+              Pre-Disbursement Schedule Preview — {app.application_number}
+            </DialogTitle>
+          </DialogHeader>
+          {preDisbPreview && (
+            <div className="space-y-3">
+              <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                Provisional Instalment Schedule – Loan Not Yet Disbursed
+              </div>
+              <div className="grid grid-cols-2 gap-3 rounded-md border bg-muted/30 p-3 text-xs sm:grid-cols-4">
+                <div>
+                  <span className="text-muted-foreground">Sanctioned / Gross</span>
+                  <p className="font-semibold tabular-nums">{formatCurrency(preDisbPreview.loanAmount)}</p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Upfront Interest</span>
+                  <p className="font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                    {formatCurrency(preDisbPreview.upfrontInterestDeduction)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Net Disbursement</span>
+                  <p className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                    {formatCurrency(preDisbPreview.netDisbursementAmount)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Total Repayment</span>
+                  <p className="font-semibold tabular-nums">{formatCurrency(preDisbPreview.totalRepayableAmount)}</p>
+                  {preDisbPreview.roundingEnabled && (
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      Original: {formatCurrency(preDisbPreview.originalTotalRepayableAmount ?? preDisbPreview.totalRepayableAmount)} • Round-Off: {formatCurrency(preDisbPreview.totalRoundOffAmount ?? 0)}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Instalment Amount</span>
+                  <p className="font-semibold tabular-nums">
+                    {formatCurrency(preDisbPreview.regularInstalmentAmount)}
+                    {preDisbPreview.hasDifferentFinalInstalment
+                      ? ` (Final: ${formatCurrency(preDisbPreview.finalInstalmentAmount)})`
+                      : ""}
+                  </p>
+                  {preDisbPreview.roundingEnabled && (
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      Original EMI: {formatCurrency(preDisbPreview.originalRegularInstalmentAmount ?? preDisbPreview.regularInstalmentAmount)}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Proposed Date</span>
+                  <p className="font-semibold">{formatDate(preDisbPreview.proposedDisbursementDate)}</p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">First EMI Date</span>
+                  <p className="font-semibold">{preDisbPreview.firstEmiDate ? formatDate(preDisbPreview.firstEmiDate) : "—"}</p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Maturity Date</span>
+                  <p className="font-semibold">{preDisbPreview.maturityDate ? formatDate(preDisbPreview.maturityDate) : "—"}</p>
+                </div>
+              </div>
+
+              <div className="max-h-[380px] overflow-y-auto rounded-md border">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 z-10 border-b bg-muted text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2">S.No.</th>
+                      <th className="px-3 py-2">EMI Date</th>
+                      <th className="px-3 py-2 text-right">Opening Principal</th>
+                      <th className="px-3 py-2 text-right">Principal Amount</th>
+                      <th className="px-3 py-2 text-right">Interest Amount</th>
+                      <th className="px-3 py-2 text-right">Instalment Amount</th>
+                      <th className="px-3 py-2 text-right">Closing Principal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {preDisbPreview.rows.map((r) => (
+                      <tr key={r.installment_no} className="hover:bg-muted/30">
+                        <td className="px-3 py-1.5 font-medium tabular-nums">{r.installment_no}</td>
+                        <td className="px-3 py-1.5 whitespace-nowrap">{formatDate(r.due_date)}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(r.opening_principal)}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(r.principal)}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(r.interest)}</td>
+                        <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{formatCurrency(r.total_due)}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(r.outstanding)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="sticky bottom-0 z-10 border-t bg-muted font-semibold">
+                    <tr>
+                      <td className="px-3 py-2" colSpan={3}>Totals ({preDisbPreview.installmentCount} instalments)</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(preDisbPreview.totalPrincipal)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(preDisbPreview.totalPeriodicInterest)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(preDisbPreview.totalRepayableAmount)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">₹0.00</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPreDisbFormatChoice("with_interest");
+                setPreDisbFormatTarget("print");
+              }}
+            >
+              <Printer className="mr-1.5 size-4" /> Print Schedule
+            </Button>
+            <Button
+              variant="outline"
+              disabled={downloadingPdf}
+              onClick={() => {
+                setPreDisbFormatChoice("with_interest");
+                setPreDisbFormatTarget("pdf");
+              }}
+            >
+              <Download className="mr-1.5 size-4" /> {downloadingPdf ? "Generating…" : "Download PDF"}
+            </Button>
+            <Button onClick={() => setPreDisbOpen(false)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Pre-Disbursement Format Modal */}
+      <Dialog open={Boolean(preDisbFormatTarget)} onOpenChange={(o) => !o && setPreDisbFormatTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Loan Schedule Format</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-sm">
+            <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3 hover:bg-muted/40">
+              <input
+                type="radio"
+                name="preDisbScheduleFormat"
+                checked={preDisbFormatChoice === "with_interest"}
+                onChange={() => setPreDisbFormatChoice("with_interest")}
+                className="mt-0.5"
+              />
+              <div>
+                <p className="font-medium">With Interest Details</p>
+                <p className="text-xs text-muted-foreground">
+                  Includes interest rate, method, interest column, and total interest breakdown.
+                </p>
+              </div>
+            </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3 hover:bg-muted/40">
+              <input
+                type="radio"
+                name="preDisbScheduleFormat"
+                checked={preDisbFormatChoice === "without_interest"}
+                onChange={() => setPreDisbFormatChoice("without_interest")}
+                className="mt-0.5"
+              />
+              <div>
+                <p className="font-medium">Without Interest Details</p>
+                <p className="text-xs text-muted-foreground">
+                  Simplified schedule hiding interest rate/method and the interest column while retaining total repayment.
+                </p>
+              </div>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPreDisbFormatTarget(null)}>Cancel</Button>
+            <Button
+              onClick={() => {
+                const target = preDisbFormatTarget;
+                const includeInterest = preDisbFormatChoice === "with_interest";
+                setPreDisbFormatTarget(null);
+                if (target === "print") executePreDisbPrint(includeInterest);
+                else if (target === "pdf") void executePreDisbPdf(includeInterest);
               }}
             >
               Continue

@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { api } from "@/lib/api";
-import { Award, Download, PieChart, Plus, Printer } from "lucide-react";
+import { Award, Download, Eye, PieChart, Plus, Printer } from "lucide-react";
 import { toast } from "sonner";
-import { listShareAccounts, listShareTransactions, recordShareTransaction } from "@/lib/shares.functions";
+import { listShareAccounts, listShareCertificates, listShareTransactions, recordShareTransaction } from "@/lib/shares.functions";
 import { useSession } from "@/hooks/use-session";
 import { ReversalDialog } from "@/components/reversal-dialog";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
@@ -21,6 +21,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
+import {
+  buildBulkShareCertificatesHtml,
+  downloadBulkShareCertificatesPdf,
+  printBulkShareCertificates,
+  type PrintableShareCertificateItem,
+} from "@/lib/print";
 
 export const Route = createFileRoute("/_authenticated/shares/")({
   head: () => ({
@@ -116,6 +122,7 @@ function SharesPage() {
                 <Award className="mr-1.5 size-4" /> Certificates
               </Link>
             </Button>
+            <BulkPrintSharesDialog />
             <Button variant="outline" onClick={() => exportToCsv("share-accounts", accountColumns, accounts)}>
               <Download className="mr-1.5 size-4" /> Excel/CSV
             </Button>
@@ -447,5 +454,254 @@ function ShareTransactionDialog() {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+type CertApiRow = PrintableShareCertificateItem["cert"] & {
+  id: string;
+  member_id: string;
+  members: PrintableShareCertificateItem["member"] & {
+    mobile?: string | null;
+    savings_account_number?: string | null;
+  };
+};
+
+function BulkPrintSharesDialog() {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"all" | "selected">("all");
+  const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  const fetchCerts = useServerFn(listShareCertificates);
+  const certsQuery = useQuery({
+    queryKey: ["share-certificates", "active-bulk"],
+    queryFn: () => fetchCerts({ data: { status: "active" } }),
+    enabled: open,
+  });
+
+  const allCerts = ((certsQuery.data ?? []) as unknown as CertApiRow[]).filter(
+    (c) => Number(c.shares_count ?? 0) > 0,
+  );
+
+  const filteredCerts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return allCerts;
+    return allCerts.filter((c) => {
+      const m = c.members;
+      return (
+        (m?.full_name ?? "").toLowerCase().includes(q) ||
+        (m?.member_number ?? "").toLowerCase().includes(q) ||
+        (m?.savings_account_number ?? "").toLowerCase().includes(q) ||
+        (m?.mobile ?? "").toLowerCase().includes(q) ||
+        c.certificate_number.toLowerCase().includes(q)
+      );
+    });
+  }, [allCerts, search]);
+
+  const targetCerts = useMemo(() => {
+    if (mode === "all") return allCerts;
+    const set = new Set(selectedIds);
+    return allCerts.filter((c) => set.has(c.id));
+  }, [mode, allCerts, selectedIds]);
+
+  const printableItems: PrintableShareCertificateItem[] = useMemo(
+    () => targetCerts.map((c) => ({ cert: c, member: c.members })),
+    [targetCerts],
+  );
+
+  const a4SheetsRequired = Math.ceil(printableItems.length / 2);
+
+  const toggleId = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedIds((prev) => Array.from(new Set([...prev, ...filteredCerts.map((c) => c.id)])));
+  };
+
+  const handleClearSelection = () => setSelectedIds([]);
+
+  const handleDownloadPdf = async () => {
+    if (printableItems.length === 0) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadBulkShareCertificatesPdf(
+        printableItems,
+        mode === "all" ? "all-share-certificates.pdf" : "selected-share-certificates.pdf",
+      );
+      toast.success(`Downloaded PDF with ${printableItems.length} certificate(s) on ${a4SheetsRequired} A4 sheet(s)`);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to generate PDF");
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const previewHtml = useMemo(
+    () => (previewOpen && printableItems.length > 0 ? buildBulkShareCertificatesHtml(printableItems) : ""),
+    [previewOpen, printableItems],
+  );
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild>
+          <Button variant="outline">
+            <Printer className="mr-1.5 size-4" /> Print Shares
+          </Button>
+        </DialogTrigger>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Print Share Certificates (Half A4 · 2 per A4 Portrait)</DialogTitle>
+          </DialogHeader>
+
+          <Tabs value={mode} onValueChange={(v) => setMode(v as "all" | "selected")} className="space-y-4">
+            <TabsList>
+              <TabsTrigger value="all">Print All Members</TabsTrigger>
+              <TabsTrigger value="selected">Print Selected Members</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="all" className="space-y-3">
+              <div className="rounded-lg border bg-muted/40 p-4 text-sm space-y-1.5">
+                <p>
+                  Eligible issued share certificates: <strong>{allCerts.length}</strong>
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Arranged automatically at 2 certificates per A4 portrait sheet (210 × 148.5 mm each with a dotted cutting guideline). Odd counts leave the bottom half blank.
+                </p>
+                <p className="text-xs font-medium text-primary">
+                  Total A4 sheets required: <strong>{Math.ceil(allCerts.length / 2)}</strong>
+                </p>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="selected" className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  className="flex-1 min-w-[220px]"
+                  placeholder="Search member name, membership ID, savings A/c, mobile…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                <Button type="button" size="sm" variant="outline" onClick={handleSelectAllFiltered}>
+                  Select All
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={handleClearSelection}>
+                  Clear Selection
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
+                <span>
+                  Selected certificates: <strong>{selectedIds.length}</strong>
+                </span>
+                <span>
+                  Total A4 sheets required: <strong>{Math.ceil(selectedIds.length / 2)}</strong>
+                </span>
+              </div>
+
+              <div className="max-h-64 overflow-y-auto rounded-md border">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 z-10 border-b bg-muted text-left uppercase text-muted-foreground">
+                    <tr>
+                      <th className="p-2.5 w-8"></th>
+                      <th className="p-2.5">Cert No.</th>
+                      <th className="p-2.5">Member</th>
+                      <th className="p-2.5">Savings A/c</th>
+                      <th className="p-2.5 text-right">Shares</th>
+                      <th className="p-2.5 text-right">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {filteredCerts.map((c) => {
+                      const checked = selectedIds.includes(c.id);
+                      return (
+                        <tr
+                          key={c.id}
+                          className={`cursor-pointer hover:bg-muted/40 ${checked ? "bg-primary/5" : ""}`}
+                          onClick={() => toggleId(c.id)}
+                        >
+                          <td className="p-2.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleId(c.id)}
+                              onClick={(e) => e.stopPropagation()}
+                            />
+                          </td>
+                          <td className="p-2.5 font-medium">{c.certificate_number}</td>
+                          <td className="p-2.5">
+                            {c.members.full_name}
+                            <div className="text-[11px] text-muted-foreground">
+                              {c.members.member_number} {c.members.mobile ? `· ${c.members.mobile}` : ""}
+                            </div>
+                          </td>
+                          <td className="p-2.5 text-muted-foreground">{c.members.savings_account_number ?? "—"}</td>
+                          <td className="p-2.5 text-right tabular-nums">{c.shares_count}</td>
+                          <td className="p-2.5 text-right tabular-nums font-medium">{formatCurrency(c.total_value)}</td>
+                        </tr>
+                      );
+                    })}
+                    {filteredCerts.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-muted-foreground">
+                          {certsQuery.isLoading ? "Loading share certificates…" : "No matching share certificates found."}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </TabsContent>
+          </Tabs>
+
+          <DialogFooter className="flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              disabled={printableItems.length === 0}
+              onClick={() => setPreviewOpen(true)}
+            >
+              <Eye className="mr-1.5 size-4" /> Preview
+            </Button>
+            <Button
+              variant="outline"
+              disabled={printableItems.length === 0}
+              onClick={() => printBulkShareCertificates(printableItems, "Share Certificates (Half A4)")}
+            >
+              <Printer className="mr-1.5 size-4" /> Print
+            </Button>
+            <Button disabled={printableItems.length === 0 || downloadingPdf} onClick={() => void handleDownloadPdf()}>
+              <Download className="mr-1.5 size-4" /> {downloadingPdf ? "Generating…" : "Download PDF"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent className="max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>
+              Share Certificate Half-A4 Preview ({printableItems.length} certificate(s) · {a4SheetsRequired} A4 sheet(s))
+            </DialogTitle>
+          </DialogHeader>
+          <div className="h-[70vh] overflow-hidden rounded-md border bg-muted/30">
+            <iframe title="Share Certificate Preview" srcDoc={previewHtml} className="h-full w-full border-0" />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPreviewOpen(false)}>
+              Close
+            </Button>
+            <Button onClick={() => printBulkShareCertificates(printableItems, "Share Certificates (Half A4)")}>
+              <Printer className="mr-1.5 size-4" /> Print
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

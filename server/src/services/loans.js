@@ -2,6 +2,8 @@ import { badRequest, notFound } from '../lib/http.js';
 import { addMonths, cashOrBankCode, money, newId, orNull, today } from '../lib/util.js';
 import { assertPeriodUnlocked, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from './core.js';
 import { dispatchMemberEventNotification } from './notifications.js';
+import { notifyStaffLoanRepayment, notifyStaffLoanReversal } from './staff-emi-notifications.js';
+import { resolveEffectiveRoundingPolicy } from './emi-rounding.js';
 import { addDaysIso, buildScheduleRows, computeMaturityDate, computeUpfrontInterest, daysBetweenIso, generateDueDates, toIsoDate } from './loan-math.js';
 import { amountInWords } from '../lib/amount-in-words.js';
 
@@ -177,6 +179,14 @@ async function rebuildLoanSchedule(tx, app, principalAmount, startDate, firstDue
   const policy = app.interest_collection_policy || 'periodic';
   const upfrontDays = policy === 'upfront_and_periodic' ? Number(upfrontRow?.upfront_days ?? 0) : 0;
 
+  const roundingConfig = app.emi_rounding_enabled
+    ? {
+        enabled: true,
+        rounding_method: app.emi_rounding_method || 'ceil_rupee',
+        treatment: app.emi_rounding_treatment || 'adjust_final_installment',
+      }
+    : null;
+
   const sched = buildScheduleRows({
     principalAmount: amount,
     annualRate: Number(app.interest_rate),
@@ -192,13 +202,14 @@ async function rebuildLoanSchedule(tx, app, principalAmount, startDate, firstDue
     dayOfMonth: app.repayment_day_of_month ?? null,
     interestCollectionPolicy: policy,
     upfrontDays,
+    roundingConfig,
   });
 
   for (const r of sched.rows) {
     await tx.execute(
-      `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, total_due, outstanding)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.total_due, r.outstanding],
+      `INSERT INTO loan_schedules (id, application_id, installment_no, due_date, actual_days, opening_principal, principal, interest, original_total_due, round_off_amount, total_due, outstanding)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [newId(), app.id, r.installment_no, r.due_date, r.actual_days, r.opening_principal, r.principal, r.interest, r.original_total_due ?? r.total_due, r.round_off_amount ?? 0, r.total_due, r.outstanding],
     );
   }
   return sched.installmentCount;
@@ -209,7 +220,83 @@ export function previewLoanSchedule(params) {
 }
 
 /**
- * Staff EMI Calculator & Pre-Disbursement Instalment Schedule preview using
+ * Idempotently transfer any unrecognized upfront loan interest from Liability 2410
+ * to Income 4000 when a loan is repaid/closed.
+ */
+export async function recognizeUpfrontInterestForLoan(tx, actor, app, entryDate, ip = null) {
+  const disbRow = await tx.queryOne(
+    `SELECT COALESCE(SUM(upfront_interest_amount), 0) AS total_upfront
+       FROM loan_disbursements
+      WHERE application_id = ?
+        AND status = 'completed'
+        AND upfront_interest_enabled = 1
+        AND upfront_interest_amount > 0
+        AND interest_destination_code = '2410'`,
+    [app.id],
+  );
+  const totalUpfront = money(disbRow?.total_upfront ?? 0);
+  if (totalUpfront <= 0) return { recognized: 0, journal_entry_id: null };
+
+  const refId = `UIR-REC-${app.application_number}`;
+  const recRow = await tx.queryOne(
+    `SELECT COALESCE(SUM(jl.debit), 0) AS already_recognized
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN account_heads ah ON ah.id = jl.account_id
+      WHERE je.society_id = ?
+        AND ah.society_id = ?
+        AND ah.code = '2410'
+        AND je.module = 'loan_interest_recognition'
+        AND je.reference_id = ?
+        AND je.is_reversal = 0
+        AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)`,
+    [app.society_id, app.society_id, refId],
+  );
+  const alreadyRecognized = money(recRow?.already_recognized ?? 0);
+  const remaining = money(totalUpfront - alreadyRecognized);
+  if (remaining <= 0) return { recognized: 0, journal_entry_id: null };
+
+  const recDate = toIsoDate(entryDate) || today();
+  const journalId = await postJournal(tx, actor?.id ?? null, {
+    societyId: app.society_id,
+    entryDate: recDate,
+    narration: `Earned upfront loan interest recognized on closure (${app.application_number})`,
+    module: 'loan_interest_recognition',
+    referenceId: refId,
+    lines: [
+      {
+        code: '2410',
+        debit: remaining,
+        credit: 0,
+        member_id: app.member_id,
+        narration: `Recognize unearned upfront interest (${app.application_number})`,
+      },
+      {
+        code: '4000',
+        debit: 0,
+        credit: remaining,
+        member_id: app.member_id,
+        narration: `Earned loan interest on closure (${app.application_number})`,
+      },
+    ],
+  });
+
+  if (actor?.id) {
+    await writeAudit(tx, actor, {
+      action: 'recognize_interest',
+      module: 'loans',
+      recordId: app.id,
+      description: `Recognized ₹${remaining.toFixed(2)} upfront interest (2410 -> 4000) on closure of ${app.application_number}`,
+      newValue: { application_number: app.application_number, amount: remaining, journal_entry_id: journalId },
+      ip,
+    });
+  }
+
+  return { recognized: remaining, journal_entry_id: journalId };
+}
+
+/**
+ * Read-only EMI & pre-disbursement schedule calculation strictly reusing Unity's
  * buildScheduleRows and computeUpfrontInterest decimal-safe math.
  */
 export function calculateEmiSchedulePreview({
@@ -228,6 +315,7 @@ export function calculateEmiSchedulePreview({
   interestCollectionPolicy = 'periodic',
   upfrontDays = null,
   applicableCharges = 0,
+  roundingConfig = null,
 }) {
   const start = toIsoDate(startDate) || today();
   const months = Math.max(0, Math.round(Number(tenureMonths || 0)));
@@ -288,6 +376,7 @@ export function calculateEmiSchedulePreview({
     dayOfMonth,
     interestCollectionPolicy: policy,
     upfrontDays: policy === 'upfront_and_periodic' ? resolvedUpfrontDays : 0,
+    roundingConfig,
   });
 
   const charges = money(Math.max(0, Number(applicableCharges || 0)));
@@ -296,9 +385,14 @@ export function calculateEmiSchedulePreview({
   const totalPeriodicInterest = money(schedule.totalInterest);
   const totalInterest = money(upfrontInterestDeduction + totalPeriodicInterest);
   const totalRepayableAmount = money(schedule.totalRepayment);
+  const originalTotalRepayableAmount = money(schedule.originalTotalRepayment ?? schedule.totalRepayment);
+  const totalRoundOffAmount = money(schedule.totalRoundOff ?? 0);
   const rows = schedule.rows || [];
   const regularInstalmentAmount = rows.length > 0 ? money(rows[0].total_due) : 0;
+  const originalRegularInstalmentAmount = rows.length > 0 ? money(rows[0].original_total_due ?? rows[0].total_due) : 0;
+  const roundOffPerInstalment = rows.length > 0 ? money(rows[0].round_off_amount ?? 0) : 0;
   const finalInstalmentAmount = rows.length > 0 ? money(rows[rows.length - 1].total_due) : 0;
+  const originalFinalInstalmentAmount = rows.length > 0 ? money(rows[rows.length - 1].original_total_due ?? rows[rows.length - 1].total_due) : 0;
   const hasDifferentFinalInstalment =
     rows.length > 1 && Math.abs(regularInstalmentAmount - finalInstalmentAmount) >= 0.01;
 
@@ -320,10 +414,17 @@ export function calculateEmiSchedulePreview({
     netDisbursementAmount,
     totalPeriodicInterest,
     totalInterest,
+    originalTotalRepayableAmount,
+    totalRoundOffAmount,
     totalRepayableAmount,
+    originalRegularInstalmentAmount,
     regularInstalmentAmount,
+    roundOffPerInstalment,
+    originalFinalInstalmentAmount,
     finalInstalmentAmount,
     hasDifferentFinalInstalment,
+    roundingEnabled: Boolean(schedule.roundingEnabled),
+    roundingTreatment: schedule.roundingTreatment || 'adjust_final_installment',
   };
 }
 
@@ -402,6 +503,8 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
   // Do not anchor first_due_date to approval date; leave null until actual disbursement unless explicitly specified.
   const firstDue = orNull(payload.first_due_date) || orNull(app.first_due_date) || null;
 
+  const roundingPolicy = await resolveEffectiveRoundingPolicy(app.society_id, app.product_id, today());
+
   await tx.execute(
     `UPDATE loan_applications
         SET status = 'approved',
@@ -413,9 +516,28 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
             decided_by = ?,
             decided_at = NOW(6),
             decision_remarks = ?,
-            first_due_date = ?
+            first_due_date = ?,
+            emi_rounding_enabled = ?,
+            emi_rounding_method = ?,
+            emi_rounding_treatment = ?,
+            emi_round_off_account_code = ?,
+            emi_rounding_snapshot_json = ?
       WHERE id = ?`,
-    [amount, frequency, interestPeriod, amount, actor.id, orNull(payload.remarks), firstDue, app.id],
+    [
+      amount,
+      frequency,
+      interestPeriod,
+      amount,
+      actor.id,
+      orNull(payload.remarks),
+      firstDue,
+      roundingPolicy.enabled ? 1 : 0,
+      roundingPolicy.rounding_method,
+      roundingPolicy.treatment,
+      roundingPolicy.round_off_account_code,
+      JSON.stringify(roundingPolicy),
+      app.id,
+    ],
   );
 
   await tx.execute('DELETE FROM loan_schedules WHERE application_id = ?', [app.id]);
@@ -444,22 +566,39 @@ export async function decideLoanApplication(tx, actor, payload, ip) {
 }
 
 /** Compute FIFO repayment allocation without mutating state (shared by preview & posting). */
-export function computeRepaymentAllocation(schedules, amount, penaltyInput = 0) {
+export function computeRepaymentAllocation(schedules, amount, penaltyInput = 0, roundingTreatment = 'adjust_final_installment') {
   let remaining = money(amount - penaltyInput);
   let principalTotal = 0;
   let interestTotal = 0;
+  let roundOffTotal = 0;
   let installmentsCovered = 0;
   let totalScheduledPrincipalBefore = 0;
   let totalScheduledInterestBefore = 0;
+  let totalScheduledRoundOffBefore = 0;
+
+  const isGainMode = roundingTreatment === 'recognize_gain';
 
   for (const schedule of schedules) {
     const due = money(Number(schedule.total_due) - Number(schedule.paid_amount));
     if (due <= 0) continue;
-    const schedPrinRatio = Number(schedule.total_due) > 0 ? Number(schedule.principal) / Number(schedule.total_due) : 1;
-    const duePrin = money(due * schedPrinRatio);
-    const dueInt = money(due - duePrin);
-    totalScheduledPrincipalBefore = money(totalScheduledPrincipalBefore + duePrin);
-    totalScheduledInterestBefore = money(totalScheduledInterestBefore + dueInt);
+    const origTotal = Number(schedule.original_total_due ?? schedule.total_due);
+    const prevPaid = Number(schedule.paid_amount || 0);
+    if (isGainMode && Number(schedule.round_off_amount || 0) > 0 && Number(schedule.total_due) > origTotal) {
+      const dueContractual = money(Math.max(0, origTotal - prevPaid));
+      const dueRoundOff = money(Math.max(0, due - dueContractual));
+      const prinRatio = origTotal > 0 ? Number(schedule.principal) / origTotal : 1;
+      const duePrin = money(dueContractual * prinRatio);
+      const dueInt = money(dueContractual - duePrin);
+      totalScheduledPrincipalBefore = money(totalScheduledPrincipalBefore + duePrin);
+      totalScheduledInterestBefore = money(totalScheduledInterestBefore + dueInt);
+      totalScheduledRoundOffBefore = money(totalScheduledRoundOffBefore + dueRoundOff);
+    } else {
+      const schedPrinRatio = Number(schedule.total_due) > 0 ? Number(schedule.principal) / Number(schedule.total_due) : 1;
+      const duePrin = money(due * schedPrinRatio);
+      const dueInt = money(due - duePrin);
+      totalScheduledPrincipalBefore = money(totalScheduledPrincipalBefore + duePrin);
+      totalScheduledInterestBefore = money(totalScheduledInterestBefore + dueInt);
+    }
   }
 
   const allocations = [];
@@ -468,11 +607,29 @@ export function computeRepaymentAllocation(schedules, amount, penaltyInput = 0) 
     const due = money(Number(schedule.total_due) - Number(schedule.paid_amount));
     if (due <= 0) continue;
     const applied = money(Math.min(remaining, due));
-    const principal = Number(schedule.total_due) > 0 ? money(applied * (Number(schedule.principal) / Number(schedule.total_due))) : applied;
-    const interest = money(applied - principal);
+    const origTotal = Number(schedule.original_total_due ?? schedule.total_due);
+    const prevPaid = Number(schedule.paid_amount || 0);
+
+    let principal = 0;
+    let interest = 0;
+    let roundOff = 0;
+
+    if (isGainMode && Number(schedule.round_off_amount || 0) > 0 && Number(schedule.total_due) > origTotal) {
+      const dueContractual = money(Math.max(0, origTotal - prevPaid));
+      const contractualApplied = money(Math.min(applied, dueContractual));
+      roundOff = money(Math.max(0, applied - contractualApplied));
+      const prinRatio = origTotal > 0 ? Number(schedule.principal) / origTotal : 1;
+      principal = money(contractualApplied * prinRatio);
+      interest = money(contractualApplied - principal);
+    } else {
+      principal = Number(schedule.total_due) > 0 ? money(applied * (Number(schedule.principal) / Number(schedule.total_due))) : applied;
+      interest = money(applied - principal);
+    }
+
     principalTotal = money(principalTotal + principal);
     interestTotal = money(interestTotal + interest);
-    const paid = money(Number(schedule.paid_amount) + applied);
+    roundOffTotal = money(roundOffTotal + roundOff);
+    const paid = money(prevPaid + applied);
     if (paid >= Number(schedule.total_due)) installmentsCovered += 1;
     allocations.push({
       schedule_id: schedule.id,
@@ -486,17 +643,20 @@ export function computeRepaymentAllocation(schedules, amount, penaltyInput = 0) 
 
   const remainingPrincipal = money(Math.max(0, totalScheduledPrincipalBefore - principalTotal));
   const remainingInterest = money(Math.max(0, totalScheduledInterestBefore - interestTotal));
-  const totalOutstandingBefore = money(totalScheduledPrincipalBefore + totalScheduledInterestBefore);
+  const remainingRoundOff = money(Math.max(0, totalScheduledRoundOffBefore - roundOffTotal));
+  const totalOutstandingBefore = money(totalScheduledPrincipalBefore + totalScheduledInterestBefore + totalScheduledRoundOffBefore);
   const remainingOutstanding = money(Math.max(0, totalOutstandingBefore - (amount - penaltyInput)));
 
   return {
     principalTotal,
     interestTotal,
+    roundOffTotal,
     penaltyTotal: penaltyInput,
     installmentsCovered,
     totalOutstandingBefore,
     remainingPrincipal,
     remainingInterest,
+    remainingRoundOff,
     remainingOutstanding,
     allocations,
   };
@@ -546,7 +706,12 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
     [app.id],
   );
 
-  const alloc = computeRepaymentAllocation(schedules, amount, penaltyInput);
+  const roundingTreatment = app.emi_rounding_enabled
+    ? (app.emi_rounding_treatment || 'adjust_final_installment')
+    : 'none';
+  const roundOffCode = app.emi_round_off_account_code || '4400';
+
+  const alloc = computeRepaymentAllocation(schedules, amount, penaltyInput, roundingTreatment);
   if (alloc.totalOutstandingBefore > 0 && money(amount - penaltyInput) > money(alloc.totalOutstandingBefore + 0.01)) {
     throw badRequest(
       `Collection amount (${money(amount - penaltyInput).toFixed(2)}) exceeds remaining loan outstanding (${alloc.totalOutstandingBefore.toFixed(2)})`,
@@ -563,12 +728,14 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
 
   const principalTotal = alloc.principalTotal;
   const interestTotal = alloc.interestTotal;
+  const roundOffTotal = money(alloc.roundOffTotal || 0);
 
   const txnNumber = await nextSeriesNumber(tx, app.society_id, 'loan_repayment');
   const receiptNumber = await nextSeriesNumber(tx, app.society_id, 'receipt');
   const jLines = [{ code: cashOrBankCode(mode), debit: amount, credit: 0 }];
   if (principalTotal > 0) jLines.push({ code: '1200', credit: principalTotal, debit: 0, member_id: app.member_id });
   if (interestTotal > 0) jLines.push({ code: '4000', credit: interestTotal, debit: 0, member_id: app.member_id });
+  if (roundOffTotal > 0) jLines.push({ code: roundOffCode, credit: roundOffTotal, debit: 0, member_id: app.member_id, narration: `EMI Round-Off Gain (${txnNumber})` });
   if (penaltyInput > 0) jLines.push({ code: '4300', credit: penaltyInput, debit: 0, member_id: app.member_id });
 
   const journalId = await postJournal(tx, actor.id, {
@@ -583,9 +750,9 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
   const txnId = newId();
   await tx.execute(
     `INSERT INTO loan_repayments (id, society_id, application_id, member_id, schedule_id, receipt_number, txn_number,
-        amount, principal_component, interest_component, penalty_component, payment_mode, txn_date, narration,
-        reference_no, idempotency_key, journal_entry_id, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        amount, principal_component, interest_component, penalty_component, round_off_component, round_off_account_code, round_off_treatment,
+        payment_mode, txn_date, narration, reference_no, idempotency_key, journal_entry_id, created_by)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       txnId,
       app.society_id,
@@ -598,6 +765,9 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
       principalTotal,
       interestTotal,
       penaltyInput,
+      roundOffTotal,
+      roundOffTotal > 0 ? roundOffCode : null,
+      app.emi_rounding_enabled ? roundingTreatment : null,
       mode,
       date,
       orNull(payload.narration),
@@ -615,6 +785,7 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
   const isClosed = Number(open.c) === 0;
   if (isClosed) {
     await tx.execute(`UPDATE loan_applications SET status = 'closed' WHERE id = ?`, [app.id]);
+    await recognizeUpfrontInterestForLoan(tx, actor, app, date, ip);
   }
 
   await writeAudit(tx, actor, {
@@ -627,6 +798,18 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
   });
 
   tx.onCommit(() => {
+    const hasPartialRemaining = alloc.allocations.some((a) => a.status === 'partial');
+    void notifyStaffLoanRepayment({
+      societyId: app.society_id,
+      repaymentId: txnId,
+      loanId: app.id,
+      memberId: app.member_id,
+      applicationNumber: app.application_number,
+      receiptNumber,
+      amount,
+      hasPartialRemaining,
+      remainingLoanOutstanding: alloc.remainingOutstanding,
+    }).catch(() => {});
     void dispatchMemberEventNotification({
       memberId: app.member_id,
       eventType: 'emi_paid',
@@ -662,6 +845,7 @@ export async function recordLoanRepayment(tx, actor, payload, ip) {
     principal_component: principalTotal,
     interest_component: interestTotal,
     penalty_component: penaltyInput,
+    round_off_component: roundOffTotal,
     amount,
     payment_mode: mode,
     txn_date: date,
@@ -714,9 +898,10 @@ export async function reverseLoanRepayment(tx, actor, payload, ip) {
   const txnId = newId();
   await tx.execute(
     `INSERT INTO loan_repayments (id, society_id, application_id, member_id, receipt_number, txn_number,
-        amount, principal_component, interest_component, payment_mode, txn_date, narration, journal_entry_id,
+        amount, principal_component, interest_component, round_off_component, round_off_account_code, round_off_treatment,
+        payment_mode, txn_date, narration, journal_entry_id,
         created_by, reversal_of, reversal_reason)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       txnId,
       src.society_id,
@@ -727,6 +912,9 @@ export async function reverseLoanRepayment(tx, actor, payload, ip) {
       money(-Number(src.amount)),
       money(-Number(src.principal_component)),
       money(-Number(src.interest_component)),
+      money(-Number(src.round_off_component || 0)),
+      src.round_off_account_code || null,
+      src.round_off_treatment || null,
       src.payment_mode,
       date,
       narration,
@@ -750,6 +938,19 @@ export async function reverseLoanRepayment(tx, actor, payload, ip) {
     oldValue: src,
     newValue: { reversal_txn: txnNumber, reason },
     ip,
+  });
+
+  tx.onCommit(() => {
+    void notifyStaffLoanReversal({
+      societyId: src.society_id,
+      reversalTxnId: txnId,
+      originalTxnNumber: src.txn_number,
+      loanId: src.application_id,
+      memberId: src.member_id,
+      applicationNumber: src.application_number || '',
+      amount: src.amount,
+      reason,
+    }).catch(() => {});
   });
 
   return { id: txnId, txn_number: txnNumber, receipt_number: receiptNumber };

@@ -226,9 +226,14 @@ function CaAuditPortalPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => {
+                    const totals = pnlQuery.data?.totals;
                     const rows = [
                       ...(pnlQuery.data?.income ?? []).map((r: any) => ({ type: "Income", ...r })),
+                      { type: "Summary", code: "", name: "Total Income", current: totals?.totalIncome ?? 0, previous: totals?.prevTotalIncome ?? 0, isTotal: true },
                       ...(pnlQuery.data?.expenses ?? []).map((r: any) => ({ type: "Expense", ...r })),
+                      { type: "Summary", code: "", name: "Total Expenses", current: totals?.totalExpenses ?? 0, previous: totals?.prevTotalExpenses ?? 0, isTotal: true },
+                      { type: "Summary", code: "", name: "Net Profit / (Loss)", current: totals?.netProfit ?? 0, previous: totals?.prevNetProfit ?? 0, isTotal: true },
+                      { type: "Disclosure", code: "2410", name: "Unearned Loan Interest (Liability Balance)", current: pnlQuery.data?.unearnedInterest?.periodLedgerBalance ?? 0, previous: pnlQuery.data?.unearnedInterest?.prevPeriodLedgerBalance ?? 0 },
                     ];
                     void doExport("profit-loss-statement", "csv", [
                       { header: "Type", value: (r: any) => r.type },
@@ -245,9 +250,14 @@ function CaAuditPortalPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => {
+                    const totals = pnlQuery.data?.totals;
                     const rows = [
                       ...(pnlQuery.data?.income ?? []).map((r: any) => ({ type: "Income", ...r })),
+                      { type: "Summary", code: "", name: "Total Income", current: totals?.totalIncome ?? 0, previous: totals?.prevTotalIncome ?? 0, isTotal: true },
                       ...(pnlQuery.data?.expenses ?? []).map((r: any) => ({ type: "Expense", ...r })),
+                      { type: "Summary", code: "", name: "Total Expenses", current: totals?.totalExpenses ?? 0, previous: totals?.prevTotalExpenses ?? 0, isTotal: true },
+                      { type: "Summary", code: "", name: "Net Profit / (Loss)", current: totals?.netProfit ?? 0, previous: totals?.prevNetProfit ?? 0, isTotal: true },
+                      { type: "Disclosure", code: "2410", name: "Unearned Loan Interest (Liability Balance)", current: pnlQuery.data?.unearnedInterest?.periodLedgerBalance ?? 0, previous: pnlQuery.data?.unearnedInterest?.prevPeriodLedgerBalance ?? 0 },
                     ];
                     void doExport("profit-loss-statement", "pdf", [
                       { header: "Type", value: (r: any) => r.type },
@@ -264,9 +274,14 @@ function CaAuditPortalPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => {
+                    const totals = pnlQuery.data?.totals;
                     const rows = [
                       ...(pnlQuery.data?.income ?? []).map((r: any) => ({ type: "Income", ...r })),
+                      { type: "Summary", code: "", name: "Total Income", current: totals?.totalIncome ?? 0, previous: totals?.prevTotalIncome ?? 0, isTotal: true },
                       ...(pnlQuery.data?.expenses ?? []).map((r: any) => ({ type: "Expense", ...r })),
+                      { type: "Summary", code: "", name: "Total Expenses", current: totals?.totalExpenses ?? 0, previous: totals?.prevTotalExpenses ?? 0, isTotal: true },
+                      { type: "Summary", code: "", name: "Net Profit / (Loss)", current: totals?.netProfit ?? 0, previous: totals?.prevNetProfit ?? 0, isTotal: true },
+                      { type: "Disclosure", code: "2410", name: "Unearned Loan Interest (Liability Balance)", current: pnlQuery.data?.unearnedInterest?.periodLedgerBalance ?? 0, previous: pnlQuery.data?.unearnedInterest?.prevPeriodLedgerBalance ?? 0 },
                     ];
                     void doExport("profit-loss-statement", "print", [
                       { header: "Type", value: (r: any) => r.type },
@@ -289,10 +304,10 @@ function CaAuditPortalPage() {
                   <p className="text-xs text-muted-foreground">Account 4000</p>
                 </div>
                 <div className="rounded-md border p-3">
-                  <p className="text-xs text-muted-foreground">Estimated interest excluded from profit</p>
-                  <p className="text-base font-semibold tabular-nums text-primary">{formatCurrency(pnlQuery.data?.totals?.eligibleUnearnedInterest ?? 0)}</p>
+                  <p className="text-xs text-muted-foreground">Unearned Loan Interest (2410)</p>
+                  <p className="text-base font-semibold tabular-nums text-primary">{formatCurrency(pnlQuery.data?.unearnedInterest?.periodLedgerBalance ?? 0)}</p>
                   <p className="text-xs text-muted-foreground">
-                    2410 closing liability {formatCurrency(pnlQuery.data?.unearnedInterest?.periodLedgerBalance ?? 0)}
+                    Time-earned pending transfer: {formatCurrency(pnlQuery.data?.totals?.eligibleUnearnedInterest ?? 0)}
                   </p>
                 </div>
                 <div className="rounded-md border p-3">

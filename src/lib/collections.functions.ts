@@ -9,7 +9,7 @@ export const listCollections = createServerFn({ method: "POST" })
       .object({
         from: z.string().optional(),
         to: z.string().optional(),
-        module: z.enum(["all", "savings", "deposits", "loans"]).default("all"),
+        module: z.enum(["all", "savings", "deposits", "loans", "shares"]).default("all"),
         payment_mode: z.string().optional(),
         search: z.string().optional(),
       })

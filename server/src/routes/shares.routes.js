@@ -113,7 +113,13 @@ router.post(
     const rows = await query(
       `SELECT sc.*,
               JSON_OBJECT('member_number', m.member_number, 'full_name', m.full_name,
-                          'guardian_name', m.guardian_name, 'address', m.address, 'city', m.city) AS members
+                          'guardian_name', m.guardian_name, 'address', m.address, 'city', m.city,
+                          'mobile', m.mobile,
+                          'savings_account_number', (
+                            SELECT sa2.account_number FROM savings_accounts sa2
+                             WHERE sa2.member_id = m.id
+                             ORDER BY sa2.created_at ASC LIMIT 1
+                          )) AS members
          FROM share_certificates sc
          JOIN members m ON m.id = sc.member_id
          ${where}

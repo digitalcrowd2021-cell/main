@@ -2,11 +2,16 @@ import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, transaction } from '../db.js';
-import { parse, wrap, badRequest, notFound } from '../lib/http.js';
+import { parse, wrap } from '../lib/http.js';
 import { requireAnyPermission } from '../lib/auth.js';
-import { clientIp, newId, money, today, cashOrBankCode } from '../lib/util.js';
-import { assertPeriodUnlocked, nextSeriesNumber, postJournal, reverseJournal, writeAudit } from '../services/core.js';
-import { assertSufficientLiquidBalance, getLiquidBalances } from '../services/accounting-balance.js';
+import { clientIp, money } from '../lib/util.js';
+import { getLiquidBalances } from '../services/accounting-balance.js';
+import {
+  cancelExpenseEntry,
+  createExpenseEntry,
+  editExpenseEntry,
+  getExpenseDetails,
+} from '../services/expenses.js';
 
 const router = Router();
 router.use(resolveSociety, requireSocietyBooks);
@@ -14,11 +19,21 @@ router.use(resolveSociety, requireSocietyBooks);
 const createExpenseSchema = z.object({
   expense_date: z.string().min(1, 'Date is required'),
   account_id: z.string().uuid('Please select an expense account'),
+  expense_category: z.string().max(120).optional().or(z.literal('')),
   amount: z.coerce.number().positive('Amount must be greater than zero'),
   payment_mode: z.enum(['cash', 'bank']),
+  payment_instrument: z.string().max(30).optional().or(z.literal('')),
   paid_to: z.string().optional().or(z.literal('')),
   reference_no: z.string().optional().or(z.literal('')),
   remarks: z.string().optional().or(z.literal('')),
+  supporting_doc_name: z.string().max(255).optional().or(z.literal('')),
+  supporting_doc_data: z.string().max(3_000_000).optional().or(z.literal('')),
+  idempotency_key: z.string().max(120).optional().or(z.literal('')),
+});
+
+const editExpenseSchema = createExpenseSchema.extend({
+  expense_id: z.string().uuid(),
+  edit_reason: z.string().min(5, 'An edit reason is required (at least 5 characters)'),
 });
 
 const reverseExpenseSchema = z.object({
@@ -47,6 +62,22 @@ router.get(
   }),
 );
 
+/** List staff who have recorded or edited expenses */
+router.get(
+  '/staff',
+  requireAnyPermission([
+    ['expenses', 'view'],
+    ['accounting', 'view'],
+  ]),
+  wrap(async (req, res) => {
+    const rows = await query(
+      `SELECT id, full_name, email FROM users WHERE society_id = ? AND is_active = 1 ORDER BY full_name ASC`,
+      [req.user.society_id],
+    );
+    res.json(rows);
+  }),
+);
+
 /** Get current Cash in Hand and Bank balances from centralized accounting balance service */
 router.get(
   '/cash-balance',
@@ -55,13 +86,12 @@ router.get(
     ['accounting', 'view'],
   ]),
   wrap(async (req, res) => {
-    const societyId = req.user.society_id;
-    const { cash, bank } = await getLiquidBalances(null, societyId);
+    const { cash, bank } = await getLiquidBalances(null, req.user.society_id);
     res.json({ cash, bank });
   }),
 );
 
-/** List expenses with filters, search, and totals */
+/** List expenses with full history filters, sorting, pagination, and totals */
 router.post(
   '/list',
   requireAnyPermission([
@@ -75,7 +105,15 @@ router.post(
         to: z.string().optional(),
         search: z.string().optional(),
         account_id: z.string().optional(),
+        category: z.string().optional(),
         payment_mode: z.string().optional(),
+        payment_instrument: z.string().optional(),
+        status: z.string().optional(),
+        staff_id: z.string().optional(),
+        sort_by: z.enum(['expense_date', 'amount', 'voucher_number', 'created_at']).optional().default('expense_date'),
+        sort_dir: z.enum(['asc', 'desc']).optional().default('desc'),
+        page: z.coerce.number().int().min(1).optional().default(1),
+        limit: z.coerce.number().int().min(10).max(500).optional().default(50),
       }),
       req.body ?? {},
     );
@@ -95,30 +133,68 @@ router.post(
       where.push('e.account_id = ?');
       params.push(data.account_id);
     }
+    if (data.category && data.category !== 'all') {
+      where.push('COALESCE(e.expense_category, ah.name) = ?');
+      params.push(data.category);
+    }
     if (data.payment_mode && data.payment_mode !== 'all') {
       where.push('e.payment_mode = ?');
       params.push(data.payment_mode);
     }
+    if (data.payment_instrument && data.payment_instrument !== 'all') {
+      where.push('COALESCE(e.payment_instrument, e.payment_mode) = ?');
+      params.push(data.payment_instrument);
+    }
+    if (data.status && data.status !== 'all') {
+      if (data.status === 'cancelled') {
+        where.push('(e.is_reversed = 1 OR e.status = ?)');
+        params.push('cancelled');
+      } else if (data.status === 'revised') {
+        where.push('e.is_reversed = 0 AND e.is_revised = 1');
+      } else if (data.status === 'posted') {
+        where.push('e.is_reversed = 0 AND e.is_revised = 0');
+      }
+    }
+    if (data.staff_id && data.staff_id !== 'all') {
+      where.push('(e.created_by = ? OR e.updated_by = ?)');
+      params.push(data.staff_id, data.staff_id);
+    }
 
     const term = data.search?.trim();
     if (term) {
-      where.push('(e.voucher_number LIKE ? OR e.paid_to LIKE ? OR e.reference_no LIKE ? OR e.remarks LIKE ? OR ah.name LIKE ?)');
-      params.push(`%${term}%`, `%${term}%`, `%${term}%`, `%${term}%`, `%${term}%`);
+      where.push(
+        '(COALESCE(e.expense_number, e.voucher_number) LIKE ? OR e.voucher_number LIKE ? OR e.paid_to LIKE ? OR e.reference_no LIKE ? OR e.remarks LIKE ? OR ah.name LIKE ? OR COALESCE(e.expense_category, \'\') LIKE ? OR CAST(e.amount AS CHAR) LIKE ?)',
+      );
+      const like = `%${term}%`;
+      params.push(like, like, like, like, like, like, like, like);
     }
 
-    const rows = await query(
+    const whereSql = where.join(' AND ');
+    const sortColMap = {
+      expense_date: 'e.expense_date',
+      amount: 'e.amount',
+      voucher_number: 'e.voucher_number',
+      created_at: 'e.created_at',
+    };
+    const sortCol = sortColMap[data.sort_by] || 'e.expense_date';
+    const sortDir = data.sort_dir === 'asc' ? 'ASC' : 'DESC';
+
+    const allMatching = await query(
       `SELECT e.*,
               ah.code AS account_code,
               ah.name AS account_name,
+              je.voucher_number AS journal_voucher_number,
               u.full_name AS created_by_name,
+              uu.full_name AS updated_by_name,
               ru.full_name AS reversed_by_name
          FROM expenses e
          JOIN account_heads ah ON ah.id = e.account_id AND ah.society_id = e.society_id
+         LEFT JOIN journal_entries je ON je.id = e.journal_entry_id
          LEFT JOIN users u ON u.id = e.created_by AND u.society_id = e.society_id
+         LEFT JOIN users uu ON uu.id = e.updated_by AND uu.society_id = e.society_id
          LEFT JOIN users ru ON ru.id = e.reversed_by AND ru.society_id = e.society_id
-        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-        ORDER BY e.expense_date DESC, e.created_at DESC
-        LIMIT 500`,
+        WHERE ${whereSql}
+        ORDER BY ${sortCol} ${sortDir}, e.created_at DESC`,
       params,
     );
 
@@ -126,34 +202,48 @@ router.post(
     let reversedAmount = 0;
     let cashTotal = 0;
     let bankTotal = 0;
+    let activeCount = 0;
+    let cancelledCount = 0;
 
-    for (const r of rows) {
+    for (const r of allMatching) {
       const amt = Number(r.amount);
-      if (r.is_reversed) {
+      if (r.is_reversed || r.status === 'cancelled') {
         reversedAmount += amt;
+        cancelledCount += 1;
       } else {
         totalAmount += amt;
+        activeCount += 1;
         if (r.payment_mode === 'cash') cashTotal += amt;
         else if (r.payment_mode === 'bank') bankTotal += amt;
       }
     }
 
-    // Current Cash in Hand and Bank balances from centralized accounting balance service
-    const societyId = req.user.society_id;
-    const liquid = await getLiquidBalances(null, societyId);
+    const offset = (data.page - 1) * data.limit;
+    const paged = allMatching.slice(offset, offset + data.limit);
+    const liquid = await getLiquidBalances(null, req.user.society_id);
 
     res.json({
-      items: rows.map((r) => ({
+      items: paged.map((r) => ({
         ...r,
+        expense_number: r.expense_number || r.voucher_number,
+        expense_category: r.expense_category || r.account_name,
+        payment_instrument: r.payment_instrument || r.payment_mode,
+        status: r.is_reversed ? 'cancelled' : r.is_revised ? 'revised' : r.status || 'posted',
         amount: Number(r.amount),
         is_reversed: !!r.is_reversed,
+        is_revised: !!r.is_revised,
+        revision_count: Number(r.revision_count || 1),
       })),
       totals: {
         totalAmount: money(totalAmount),
         reversedAmount: money(reversedAmount),
         cashTotal: money(cashTotal),
         bankTotal: money(bankTotal),
-        count: rows.length,
+        count: allMatching.length,
+        activeCount,
+        cancelledCount,
+        page: data.page,
+        limit: data.limit,
         availableCash: liquid.cash,
         availableBank: liquid.bank,
       },
@@ -161,7 +251,19 @@ router.post(
   }),
 );
 
-/** Create an expense: series voucher, cash check, double-entry journal, audit log */
+/** Get complete expense details, revisions & journal lines */
+router.get(
+  '/:id/details',
+  requireAnyPermission([
+    ['expenses', 'view'],
+    ['accounting', 'view'],
+  ]),
+  wrap(async (req, res) => {
+    res.json(await getExpenseDetails(req.user.society_id, req.params.id));
+  }),
+);
+
+/** Create an expense: CPV/BPV voucher, balance check, double-entry journal, revision & audit log */
 router.post(
   '/create',
   requireAnyPermission([
@@ -172,122 +274,28 @@ router.post(
   ]),
   wrap(async (req, res) => {
     const payload = parse(createExpenseSchema, req.body);
-    const amount = money(payload.amount);
-    const date = payload.expense_date || today();
-
-    const result = await transaction(async (tx) => {
-      const societyId = req.user.society_id;
-
-      // Verify the selected expense account head
-      const expenseHead = await tx.queryOne(
-        `SELECT id, code, name, account_type, is_active
-           FROM account_heads
-          WHERE id = ? AND society_id = ?`,
-        [payload.account_id, societyId],
-      );
-      if (!expenseHead) throw notFound('Expense account head not found');
-      if (!expenseHead.is_active) throw badRequest('Selected expense account head is deactivated');
-
-      // Atomic balance validation & row lock (FOR UPDATE) for BOTH Cash in Hand and Bank Account
-      const { head: paymentHead } = await assertSufficientLiquidBalance(
-        tx,
-        societyId,
-        payload.payment_mode,
-        amount,
-      );
-
-      // Generate voucher number from 'expense' series
-      const voucherNumber = await nextSeriesNumber(tx, societyId, 'expense');
-      const expenseId = newId();
-
-      // Bill / Reference number: auto-generate as REF-<voucherNumber> if omitted or blank
-      const refNo = payload.reference_no?.trim() ? payload.reference_no.trim() : `REF-${voucherNumber}`;
-
-      // Double-entry journal: Expense account is debited, selected Cash or Bank head is credited.
-      const paymentCode = paymentHead.code || cashOrBankCode(payload.payment_mode);
-      const narration = payload.remarks?.trim()
-        ? `${payload.remarks} (${payload.paid_to ? `Paid to: ${payload.paid_to}` : `Voucher: ${voucherNumber}`})`
-        : `Expense: ${expenseHead.name} (${voucherNumber}${payload.paid_to ? ` - Paid to: ${payload.paid_to}` : ''})`;
-
-      const journalId = await postJournal(tx, req.user?.id, {
-        societyId,
-        entryDate: date,
-        narration,
-        module: 'expense',
-        referenceId: voucherNumber,
-        lines: [
-          {
-            code: expenseHead.code,
-            debit: amount,
-            credit: 0,
-            narration: payload.remarks || `Expense: ${expenseHead.name}`,
-          },
-          {
-            code: paymentCode,
-            debit: 0,
-            credit: amount,
-            narration: payload.paid_to ? `Paid to: ${payload.paid_to}` : `Paid via ${payload.payment_mode}`,
-          },
-        ],
-      });
-
-      // Insert record into expenses table
-      await tx.execute(
-        `INSERT INTO expenses (
-            id, society_id, voucher_number, expense_date, account_id,
-            amount, payment_mode, paid_to, reference_no, remarks,
-            journal_entry_id, is_reversed, created_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-        [
-          expenseId,
-          societyId,
-          voucherNumber,
-          date,
-          expenseHead.id,
-          amount,
-          payload.payment_mode,
-          payload.paid_to || null,
-          refNo,
-          payload.remarks || null,
-          journalId,
-          req.user?.id || null,
-        ],
-      );
-
-      // Audit log
-      await writeAudit(tx, req.user, {
-        action: 'create',
-        module: 'expenses',
-        recordId: expenseId,
-        description: `Recorded expense voucher ${voucherNumber} for ₹${amount} under ${expenseHead.name} (${payload.payment_mode.toUpperCase()})`,
-        newValue: {
-          voucher_number: voucherNumber,
-          account: expenseHead.name,
-          account_code: expenseHead.code,
-          amount,
-          payment_mode: payload.payment_mode,
-          paid_to: payload.paid_to,
-          reference_no: refNo,
-          expense_date: date,
-        },
-        ip: clientIp(req),
-      });
-
-      return {
-        id: expenseId,
-        voucher_number: voucherNumber,
-        reference_no: refNo,
-        amount,
-        expense_date: date,
-        account_name: expenseHead.name,
-      };
-    });
-
+    const result = await transaction((tx) => createExpenseEntry(tx, req.user, payload, clientIp(req)));
     res.json(result);
   }),
 );
 
-/** Reverse an expense: authorized staff only, requires reason, contra journal, audit log */
+/** Edit an expense: non-financial metadata or audited financial reversal + replacement */
+router.post(
+  '/edit',
+  requireAnyPermission([
+    ['expenses', 'edit'],
+    ['expenses', 'manage'],
+    ['accounting', 'edit'],
+    ['accounting', 'manage'],
+  ]),
+  wrap(async (req, res) => {
+    const payload = parse(editExpenseSchema, req.body);
+    const result = await transaction((tx) => editExpenseEntry(tx, req.user, payload, clientIp(req)));
+    res.json(result);
+  }),
+);
+
+/** Cancel/Reverse an expense: authorized staff only, requires reason, contra journal, audit log */
 router.post(
   '/reverse',
   requireAnyPermission([
@@ -298,64 +306,7 @@ router.post(
   ]),
   wrap(async (req, res) => {
     const payload = parse(reverseExpenseSchema, req.body);
-    const reason = payload.reason.trim();
-    const date = payload.txn_date || today();
-
-    const result = await transaction(async (tx) => {
-      const expense = await tx.queryOne(
-        `SELECT e.*, ah.name AS account_name
-           FROM expenses e
-           JOIN account_heads ah ON ah.id = e.account_id AND ah.society_id = e.society_id
-          WHERE e.id = ? AND e.society_id = ? FOR UPDATE`,
-        [payload.expense_id, req.user.society_id],
-      );
-
-      if (!expense || expense.society_id !== req.user.society_id) throw notFound('Expense record not found');
-      if (!expense.journal_entry_id) await assertPeriodUnlocked(tx, expense.society_id, date);
-      if (expense.is_reversed) throw badRequest(`Expense ${expense.voucher_number} is already reversed`);
-
-      const narration = `Reversal of expense ${expense.voucher_number} — ${reason}`;
-
-      let reversalJournalId = null;
-      if (expense.journal_entry_id) {
-        reversalJournalId = await reverseJournal(tx, req.user, expense.journal_entry_id, date, narration);
-      }
-
-      await tx.execute(
-        `UPDATE expenses
-            SET is_reversed = 1,
-                reversed_by = ?,
-                reversed_at = NOW(6),
-                reversal_reason = ?
-          WHERE id = ?`,
-        [req.user?.id || null, reason, expense.id],
-      );
-
-      await writeAudit(tx, req.user, {
-        action: 'reverse',
-        module: 'expenses',
-        recordId: expense.id,
-        description: `Reversed expense voucher ${expense.voucher_number} (₹${expense.amount}): ${reason}`,
-        oldValue: {
-          voucher_number: expense.voucher_number,
-          amount: expense.amount,
-          account_name: expense.account_name,
-        },
-        newValue: {
-          reversal_reason: reason,
-          reversed_at: new Date().toISOString(),
-          reversal_journal_id: reversalJournalId,
-        },
-        ip: clientIp(req),
-      });
-
-      return {
-        id: expense.id,
-        voucher_number: expense.voucher_number,
-        is_reversed: true,
-      };
-    });
-
+    const result = await transaction((tx) => cancelExpenseEntry(tx, req.user, payload, clientIp(req)));
     res.json(result);
   }),
 );

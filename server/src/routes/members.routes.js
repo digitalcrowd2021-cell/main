@@ -7,7 +7,7 @@ import { requirePermission, hasPermission, hashPassword } from '../lib/auth.js';
 import { clientIp, newId, orNull } from '../lib/util.js';
 import { changeMedia, createMember as createMemberSvc, validateIntroducer } from '../services/members.js';
 import { resolveSociety } from '../lib/society-scope.js';
-import { readMemberPhoto, readMemberSignature } from '../lib/member-photos.js';
+import { readMemberPhoto, readMemberPhotoThumbnail, readMemberSignature } from '../lib/member-photos.js';
 import { writeAudit } from '../services/core.js';
 import { generateMembershipApplicationPdf, getMemberApplicationData } from '../services/membership-application-pdf.js';
 import {
@@ -201,6 +201,40 @@ router.post(
         }));
 
     res.json({ items, total, page: data.page, pageSize: data.pageSize });
+  }),
+);
+
+router.post(
+  '/photos/thumbnails',
+  requirePermission('members', 'view'),
+  wrap(async (req, res) => {
+    const { ids } = parse(
+      z.object({
+        ids: z.array(z.string().uuid()).max(100),
+      }),
+      req.body ?? {},
+    );
+    const uniqueIds = Array.from(new Set(ids));
+    if (uniqueIds.length === 0) {
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      return res.json({ thumbnails: {} });
+    }
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    const rows = await query(
+      `SELECT id, photo_url
+         FROM members
+        WHERE society_id = ?
+          AND deleted_at IS NULL
+          AND (? IS NULL OR branch_id = ?)
+          AND id IN (${placeholders})
+          AND photo_url IS NOT NULL`,
+      [req.user.society_id, req.user.branch_id ?? null, req.user.branch_id ?? null, ...uniqueIds],
+    );
+    const entries = await Promise.all(
+      rows.map(async (row) => [row.id, await readMemberPhotoThumbnail(row.photo_url, 80).catch(() => null)]),
+    );
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.json({ thumbnails: Object.fromEntries(entries) });
   }),
 );
 

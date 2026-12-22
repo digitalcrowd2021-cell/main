@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Eye, FileText, MoreHorizontal, Printer, Plus, QrCode } from "lucide-react";
+import { AlertCircle, Download, Eye, FileText, MoreHorizontal, Printer, Plus, QrCode, RefreshCw } from "lucide-react";
 import { IdCardPrinting } from "@/components/id-card/id-card-printing";
 import { toast } from "sonner";
 import { QrScannerDialog } from "@/components/id-card/qr-scanner-dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -53,6 +54,7 @@ type Row = {
   guardian_name: string | null;
   mobile: string;
   city: string | null;
+  has_photo?: boolean;
   photo_data_url?: string | null;
   status: string;
   joined_date: string;
@@ -111,7 +113,35 @@ function MembersPage() {
     { header: "Joined", value: (r) => formatDate(r.joined_date) },
   ];
 
-  const [hoveredPhoto, setHoveredPhoto] = useState<{ src: string; name: string; top: number; left: number } | null>(null);
+  const [selectedPhotoMember, setSelectedPhotoMember] = useState<{
+    id: string;
+    name: string;
+    memberNumber: string;
+    thumbSrc: string;
+  } | null>(null);
+  const [brokenPhotoIds, setBrokenPhotoIds] = useState<Record<string, boolean>>({});
+
+  const photoMemberIds = useMemo(
+    () => rows.filter((r) => r.has_photo).map((r) => r.id),
+    [rows],
+  );
+
+  const thumbQuery = useQuery({
+    queryKey: ["member-photo-thumbnails", photoMemberIds],
+    enabled: typeof window !== "undefined" && photoMemberIds.length > 0,
+    staleTime: 5 * 60_000,
+    retry: 1,
+    queryFn: () => api.post<{ thumbnails: Record<string, string | null> }>("/members/photos/thumbnails", { ids: photoMemberIds }),
+  });
+
+  const fullPhotoQuery = useQuery({
+    queryKey: ["member-photo-full", selectedPhotoMember?.id],
+    enabled: typeof window !== "undefined" && Boolean(selectedPhotoMember?.id),
+    staleTime: 5 * 60_000,
+    retry: 1,
+    queryFn: () => api.post<{ data_url: string | null; registered: boolean }>("/members/photo/get", { id: selectedPhotoMember!.id }),
+  });
+
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize));
 
   return (
@@ -262,25 +292,60 @@ function MembersPage() {
                       </Badge>
                     </td>
                     <td className="px-4 py-3">
-                      {m.photo_data_url ? (
-                        <span
-                          onMouseEnter={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            setHoveredPhoto({
-                              src: m.photo_data_url!,
-                              name: m.full_name,
-                              top: rect.top,
-                              left: rect.left,
-                            });
-                          }}
-                          onMouseLeave={() => setHoveredPhoto(null)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                        >
-                          <Eye className="size-3.5" /> Photo
-                        </span>
-                      ) : (
+                      {!m.has_photo ? (
                         <span className="text-xs text-muted-foreground">No photo</span>
-                      )}
+                      ) : thumbQuery.isLoading ? (
+                        <Skeleton className="h-10 w-10 rounded-md" />
+                      ) : (() => {
+                        const thumbSrc = thumbQuery.data?.thumbnails?.[m.id] ?? m.photo_data_url ?? null;
+                        if (thumbQuery.isError || !thumbSrc || brokenPhotoIds[m.id]) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBrokenPhotoIds((prev) => {
+                                  const next = { ...prev };
+                                  delete next[m.id];
+                                  return next;
+                                });
+                                void thumbQuery.refetch();
+                              }}
+                              title="Failed to load photo. Click to retry."
+                              className="inline-flex h-10 items-center gap-1 rounded-md border border-destructive/30 bg-destructive/10 px-2 text-xs font-medium text-destructive hover:bg-destructive/15"
+                            >
+                              <AlertCircle className="size-3.5 shrink-0" />
+                              <span>Photo error</span>
+                              <RefreshCw className="size-3 shrink-0" />
+                            </button>
+                          );
+                        }
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedPhotoMember({
+                                id: m.id,
+                                name: m.full_name,
+                                memberNumber: m.member_number,
+                                thumbSrc,
+                              })
+                            }
+                            title={`View ${m.full_name}'s photograph`}
+                            className="group relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-md border bg-muted/30 transition hover:ring-2 hover:ring-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            <img
+                              src={thumbSrc}
+                              alt={m.full_name}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-full w-full object-contain"
+                              onError={() =>
+                                setBrokenPhotoIds((prev) => ({ ...prev, [m.id]: true }))
+                              }
+                            />
+                          </button>
+                        );
+                      })()}
                     </td>
                     <td className="px-4 py-3">{formatDate(m.joined_date)}</td>
                     <td className="px-4 py-3 text-right">
@@ -356,23 +421,49 @@ function MembersPage() {
         onEditMember={(memberId) => navigate({ to: "/members/$id", params: { id: memberId } })}
       />
       <QrScannerDialog open={scannerOpen} onOpenChange={setScannerOpen} />
-      {hoveredPhoto && (
-        <div
-          className="pointer-events-none fixed z-50 rounded-xl border bg-white p-2 shadow-2xl"
-          style={{
-            top: Math.max(12, hoveredPhoto.top - 12),
-            left: hoveredPhoto.left,
-            transform: hoveredPhoto.top > 280 ? "translateY(-100%)" : "translateY(28px)",
-          }}
-        >
-          <img
-            src={hoveredPhoto.src}
-            alt={hoveredPhoto.name}
-            className="max-h-60 max-w-60 rounded-lg object-contain"
-          />
-          <p className="mt-1.5 text-center text-xs font-medium text-slate-700">{hoveredPhoto.name}</p>
-        </div>
-      )}
+      <Dialog
+        open={!!selectedPhotoMember}
+        onOpenChange={(open) => {
+          if (!open) setSelectedPhotoMember(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {selectedPhotoMember?.name}
+              {selectedPhotoMember?.memberNumber ? (
+                <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  ({selectedPhotoMember.memberNumber})
+                </span>
+              ) : null}
+            </DialogTitle>
+          </DialogHeader>
+          {selectedPhotoMember && (
+            <div className="flex flex-col items-center justify-center gap-3 py-2">
+              {fullPhotoQuery.isError ? (
+                <div className="flex flex-col items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-center text-sm text-destructive">
+                  <AlertCircle className="size-6" />
+                  <p>Unable to load full-resolution photograph.</p>
+                  <Button variant="outline" size="sm" onClick={() => void fullPhotoQuery.refetch()}>
+                    <RefreshCw className="mr-1.5 size-3.5" /> Retry
+                  </Button>
+                </div>
+              ) : (
+                <div className="relative flex max-h-[70vh] w-full items-center justify-center overflow-hidden rounded-lg border bg-muted/20 p-2">
+                  <img
+                    src={fullPhotoQuery.data?.data_url ?? selectedPhotoMember.thumbSrc}
+                    alt={selectedPhotoMember.name}
+                    className="max-h-[65vh] w-auto max-w-full rounded-md object-contain"
+                  />
+                </div>
+              )}
+              {fullPhotoQuery.isFetching && !fullPhotoQuery.data?.data_url && (
+                <p className="text-xs text-muted-foreground">Loading full-resolution image…</p>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

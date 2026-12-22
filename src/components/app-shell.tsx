@@ -23,10 +23,13 @@ import {
   UserCog,
   ArrowLeftRight,
   Loader2,
+  Globe,
 } from "lucide-react";
 import { api, signOut } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
 import { searchEverything } from "@/lib/members.functions";
+import { StaffEmiBell } from "@/components/staff-emi-bell";
+import { StaffEmiLoginPopup } from "@/components/staff-emi-login-popup";
 import { Button } from "@/components/ui/button";
 import { FullPageLoader } from "@/components/ui/loading";
 import { Input } from "@/components/ui/input";
@@ -46,6 +49,8 @@ const NAV: NavGroup[] = [
     items: [
       { label: "Society Profile", to: "/society", permission: ["society", "view"] },
       { label: "Numbering & Settings", to: "/settings", permission: ["settings", "view"] },
+      { label: "EMI Rounding Settings", to: "/settings/emi-rounding", superAdminOnly: true },
+      { label: "EMI Notification Settings", to: "/settings/emi-notifications", superAdminOnly: true },
       { label: "App Version Management", to: "/settings/app-version", superAdminOnly: true },
     ],
   },
@@ -85,7 +90,9 @@ const NAV: NavGroup[] = [
     items: [
       { label: "Applications", to: "/loans", permission: ["loans", "view"] },
       { label: "New Application", to: "/loans/new", permission: ["loans", "create"] },
+      { label: "EMI Calculator", to: "/loans/emi-calculator", permission: ["loans", "view"] },
       { label: "Collect Loan", to: "/loans/collect", permission: ["loans", "create"] },
+      { label: "EMI Reminders & Overdues", to: "/loans/emi-reminders", permission: ["loans", "view"] },
       { label: "Loan Products", to: "/loans/products", permission: ["loans", "view"] },
       { label: "Collections", to: "/collections", permission: ["collections", "view"] },
       { label: "Day Reconciliation", to: "/collections/reconciliation", permission: ["collections", "view"] },
@@ -119,6 +126,7 @@ const NAV: NavGroup[] = [
       { label: "Member Reports", to: "/members", permission: ["reports", "view"] },
       { label: "Deposit Reports", to: "/reports/deposits", permission: ["reports", "view"] },
       { label: "Loan Reports", to: "/reports/loans", permission: ["reports", "view"] },
+      { label: "Round-Off Report", to: "/reports/round-off", permission: ["reports", "view"] },
       { label: "Audit Reports", to: "/audit", permission: ["audit", "view"] },
       { label: "Date Modification Log", to: "/reports/date-edits", superAdminOnly: true },
     ],
@@ -137,6 +145,13 @@ const NAV: NavGroup[] = [
         permission: ["backup", "view"],
       },
       { label: "Push Notifications", to: "/notifications", superAdminOnly: true },
+    ],
+  },
+  {
+    label: "Website Management",
+    icon: Globe,
+    items: [
+      { label: "Photo Gallery", to: "/settings/gallery", superAdminOnly: true },
     ],
   },
 ];
@@ -271,6 +286,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
           {can("members", "view") && <GlobalSearch />}
           <div className="ml-auto flex items-center gap-2">
+            <StaffEmiBell />
             <Badge variant="outline" className="hidden sm:inline-flex">
               Live
             </Badge>
@@ -288,6 +304,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <main className="min-w-0 flex-1 p-4 md:p-6">
+          <StaffEmiLoginPopup />
   {sessionLoading && !session ? <FullPageLoader message="Loading your workspace…" /> : children}
 
   <footer className="mt-10 border-t pt-6 pb-2 text-center text-xs text-muted-foreground">

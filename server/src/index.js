@@ -31,6 +31,8 @@ import dateEditRoutes from './routes/date-edit.routes.js';
 import correctionCentreRoutes from './routes/correction-centre.routes.js';
 import { publicAppVersionRouter, adminAppVersionRouter } from './routes/app-version.routes.js';
 import adminNotificationsRoutes from './routes/admin-notifications.routes.js';
+import staffEmiNotificationsRoutes from './routes/staff-emi-notifications.routes.js';
+import emiRoundingRoutes from './routes/emi-rounding.routes.js';
 import { startEmiReminderScheduler } from './services/emi-reminder-scheduler.js';
 import membershipFeesRoutes, { membershipsFeeAliasRouter } from './routes/membership-fees.routes.js';
 import memberTransferRoutes from './routes/member-transfer.routes.js';
@@ -40,6 +42,8 @@ import complianceRoutes, { memberConsentRouter } from './routes/compliance.route
 import caAuditRoutes from './routes/ca-audit.routes.js';
 import savingsReportsRoutes from './routes/savings-reports.routes.js';
 import verifyRoutes from './routes/verify.routes.js';
+import publicRoutes from './routes/public.routes.js';
+import galleryAdminRoutes from './routes/gallery-admin.routes.js';
 // import maintenanceRoutes from './routes/maintenance.routes.js';
 // import { migrateMaintenance } from './services/migrate-maintenance.js';
 import { startNotificationWorker } from './services/notifications.js';
@@ -96,6 +100,7 @@ app.use('/api/member', memberTransferRoutes);
 // Public + optional-auth QR member verification (rate-limited inside router).
 app.use('/api/verify', verifyRoutes);
 app.use('/api/app-version', publicAppVersionRouter);
+app.use('/api/public', publicRoutes);
 
 // Server maintenance status (public) and configuration (admin)
 // app.use('/api/maintenance', maintenanceRoutes);
@@ -124,11 +129,14 @@ app.use('/api/date-edit', dateEditRoutes);
 app.use('/api/correction-centre', correctionCentreRoutes);
 app.use('/api/app-version', adminAppVersionRouter);
 app.use('/api/admin/notifications', adminNotificationsRoutes);
+app.use('/api/staff-emi', staffEmiNotificationsRoutes);
+app.use('/api/emi-rounding', emiRoundingRoutes);
 app.use('/api/membership-fees', membershipFeesRoutes);
 app.use('/api/memberships', membershipsFeeAliasRouter);
 app.use('/api/admin', adminTransfersRoutes);
 app.use('/api/admin/notifications', notificationsRoutes);
 app.use('/api/admin/compliance', complianceRoutes);
+app.use('/api/admin/gallery', galleryAdminRoutes);
 app.use('/api/ca-audit', caAuditRoutes);
 app.use('/api/savings-reports', savingsReportsRoutes);
 

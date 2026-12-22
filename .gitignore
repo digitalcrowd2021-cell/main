@@ -64,3 +64,9 @@ firebase-service-account.json
 # Database snapshots may contain private member data and audit history.
 /mysql-export/cooperative_society*.sql
 /public/cash-book.csv
+
+# Audit reports & documentation (keep local only, never push to GitHub)
+docs/audit/
+docs/member-session-audit.md
+*AUDIT_REPORT*
+*Audit_Report*

@@ -28,6 +28,101 @@ export function divRoundHalfUp(num, den) {
   return neg ? -q : q;
 }
 
+/**
+ * Ceiling rounding to the next whole rupee (100 paise) using exact BigInt arithmetic.
+ * Whole rupee amounts (remainder === 0n) are never increased.
+ */
+export function ceilRupeePaise(paise) {
+  if (paise <= 0n) return 0n;
+  const rem = paise % 100n;
+  if (rem === 0n) return paise;
+  return paise - rem + 100n;
+}
+
+/**
+ * Apply centralized EMI Ceiling Rounding to an already-calculated schedule.
+ * Preserves principal and interest components untouched and prevents double-rounding.
+ */
+export function applyEmiRoundingToScheduleRows(rows, roundingConfig = null) {
+  const safeRows = Array.isArray(rows) ? rows : [];
+  if (safeRows.length === 0) {
+    return {
+      rows: [],
+      roundingEnabled: Boolean(roundingConfig?.enabled),
+      roundingTreatment: roundingConfig?.treatment || 'adjust_final_installment',
+      totalOriginalRepayment: 0,
+      totalRoundOff: 0,
+      totalFinalRepayment: 0,
+    };
+  }
+
+  let originalTotalP = 0n;
+  for (const r of safeRows) {
+    originalTotalP += toPaise(r.original_total_due ?? r.total_due);
+  }
+
+  if (!roundingConfig?.enabled) {
+    const mapped = safeRows.map((r) => {
+      const orig = r.original_total_due != null ? Number(r.original_total_due) : Number(r.total_due);
+      return {
+        ...r,
+        original_total_due: orig,
+        round_off_amount: 0,
+        total_due: orig,
+      };
+    });
+    return {
+      rows: mapped,
+      roundingEnabled: false,
+      roundingTreatment: roundingConfig?.treatment || 'adjust_final_installment',
+      totalOriginalRepayment: fromPaise(originalTotalP),
+      totalRoundOff: 0,
+      totalFinalRepayment: fromPaise(originalTotalP),
+    };
+  }
+
+  const treatment =
+    roundingConfig.treatment === 'recognize_gain' ? 'recognize_gain' : 'adjust_final_installment';
+  const mapped = [];
+  let accRoundedP = 0n;
+  let totalRoundOffP = 0n;
+
+  for (let i = 0; i < safeRows.length; i += 1) {
+    const r = safeRows[i];
+    const origP = toPaise(r.original_total_due ?? r.total_due);
+    let finalP;
+    if (treatment === 'recognize_gain') {
+      finalP = ceilRupeePaise(origP);
+    } else {
+      // Adjust final installment to preserve original contractual repayment total
+      if (i < safeRows.length - 1) {
+        finalP = ceilRupeePaise(origP);
+        accRoundedP += finalP;
+      } else {
+        const targetFinalP = originalTotalP - accRoundedP;
+        finalP = targetFinalP >= 0n ? targetFinalP : 0n;
+      }
+    }
+    const diffP = finalP - origP;
+    totalRoundOffP += diffP;
+    mapped.push({
+      ...r,
+      original_total_due: fromPaise(origP),
+      round_off_amount: fromPaise(diffP),
+      total_due: fromPaise(finalP),
+    });
+  }
+
+  return {
+    rows: mapped,
+    roundingEnabled: true,
+    roundingTreatment: treatment,
+    totalOriginalRepayment: fromPaise(originalTotalP),
+    totalRoundOff: fromPaise(totalRoundOffP),
+    totalFinalRepayment: fromPaise(originalTotalP + totalRoundOffP),
+  };
+}
+
 export function toIsoDate(val) {
   if (!val) return null;
   if (val instanceof Date) {
@@ -233,6 +328,7 @@ export function buildScheduleRows({
   dayOfMonth = null,
   interestCollectionPolicy = 'periodic',
   upfrontDays = 0,
+  roundingConfig = null,
 }) {
   const totalPrincipalP = toPaise(principalAmount);
   if (totalPrincipalP <= 0n) {
@@ -332,16 +428,22 @@ export function buildScheduleRows({
     });
   }
 
+  const rounded = applyEmiRoundingToScheduleRows(rows, roundingConfig);
+
   return {
-    rows,
-    installmentCount: rows.length,
+    rows: rounded.rows,
+    installmentCount: rounded.rows.length,
     effectiveAnnualRate,
     maturityDate,
-    firstEmiDate: rows[0]?.due_date ?? null,
+    firstEmiDate: rounded.rows[0]?.due_date ?? null,
     warnings,
     totalPrincipal: fromPaise(sumPrincipalP),
     totalInterest: fromPaise(sumInterestP),
-    totalRepayment: fromPaise(sumPrincipalP + sumInterestP),
+    originalTotalRepayment: rounded.totalOriginalRepayment,
+    totalRoundOff: rounded.totalRoundOff,
+    totalRepayment: rounded.totalFinalRepayment,
+    roundingEnabled: rounded.roundingEnabled,
+    roundingTreatment: rounded.roundingTreatment,
   };
 }
 

@@ -1,5 +1,5 @@
 import { dismissReadPush } from "@/lib/push-notifications";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -38,10 +38,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 
 export const Route = createFileRoute("/member/_portal/fund-transfer")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    tab: typeof search["tab"] === "string" ? search["tab"] : undefined,
+  }),
   head: () => ({
     meta: [
-      { title: "Fund Transfer | Member Portal" },
-      { name: "description", content: "Transfer funds securely between eligible Unity Credit member accounts using your 6-digit MPIN." },
+      { title: "Scan & Pay / Fund Transfer | Member Portal" },
+      { name: "description", content: "Scan & Pay via QR or transfer funds securely between eligible Unity Credit member accounts using your 6-digit MPIN." },
     ],
   }),
   component: MemberFundTransferPage,
@@ -49,6 +52,7 @@ export const Route = createFileRoute("/member/_portal/fund-transfer")({
 
 function MemberFundTransferPage() {
   const queryClient = useQueryClient();
+  const routeSearch = Route.useSearch();
   const savings = useMemberSavings();
   const mpinStatusQuery = useQuery({ queryKey: ["member-mpin-status"], queryFn: memberTransferApi.mpinStatus });
   const beneficiariesQuery = useQuery({ queryKey: ["member-beneficiaries"], queryFn: memberTransferApi.listBeneficiaries });
@@ -56,7 +60,13 @@ function MemberFundTransferPage() {
   const notifQuery = useQuery({ queryKey: ["member-notifications"], queryFn: memberTransferApi.notifications });
   const consentQuery = useQuery({ queryKey: ["member-transfer-consent"], queryFn: memberTransferApi.getConsent });
 
-  const [tab, setTab] = useState("transfer");
+  const [tab, setTab] = useState(routeSearch.tab === "scan-pay" ? "scan-pay" : "transfer");
+
+  useEffect(() => {
+    if (routeSearch.tab === "scan-pay") {
+      setTab("scan-pay");
+    }
+  }, [routeSearch.tab]);
   const [searchType, setSearchType] = useState<"mobile" | "account">("mobile");
   const [transferSource, setTransferSource] = useState<"mobile" | "account" | "qr">("mobile");
   const [scan, setScan] = useState<ResolvedQrReceiver | null>(null);
@@ -406,6 +416,7 @@ function MemberFundTransferPage() {
 
         <TabsContent value="scan-pay" className="space-y-4">
           <ScanAndPayPanel
+            autoStartCamera={tab === "scan-pay"}
             onResolved={(r: ResolvedQrReceiver) => {
               setRecipient({
                 member_id: r.member_id,

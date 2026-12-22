@@ -2,7 +2,8 @@ import { Suspense, lazy, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Users, UserPlus, ShieldCheck, ShieldAlert, ArrowRight, QrCode } from "lucide-react";
+import { Users, UserPlus, ShieldCheck, ShieldAlert, ArrowRight, QrCode, CalendarClock, AlertTriangle, CheckCircle2, Clock } from "lucide-react";
+import { useStaffEmiSummary } from "@/hooks/use-staff-emi-notifications";
 
 const DashboardCharts = lazy(() =>
   import("@/components/dashboard-charts").then((m) => ({ default: m.DashboardCharts })),
@@ -37,8 +38,10 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
 });
 
 function Dashboard() {
-  const { session } = useSession();
+  const { session, can } = useSession();
   const [scannerOpen, setScannerOpen] = useState(false);
+  const emiSummaryQuery = useStaffEmiSummary();
+  const emi = emiSummaryQuery.data;
   const fetchData = useServerFn(getDashboardData);
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["dashboard"],
@@ -108,6 +111,110 @@ function Dashboard() {
           </StaggerItem>
         ))}
       </Stagger>
+
+      {can("loans", "view") && (
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Link to="/loans/emi-reminders" search={{ tab: "today" } as never} className="block">
+            <Card className="h-full border-blue-200 bg-blue-50/50 transition-all hover:border-blue-400 hover:shadow-md dark:border-blue-900/60 dark:bg-blue-950/20">
+              <CardContent className="flex items-center gap-4 p-5">
+                <div className="grid size-11 shrink-0 place-items-center rounded-lg bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300">
+                  <Clock className="size-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">Today&apos;s EMIs</p>
+                  {emiSummaryQuery.isLoading ? (
+                    <Skeleton className="mt-1 h-7 w-24" />
+                  ) : (
+                    <>
+                      <p className="tabular text-xl font-bold text-blue-950 dark:text-blue-100">
+                        {formatNumber(emi?.todays_total_scheduled_count ?? 0)} EMIs
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {formatCurrency(emi?.todays_total_scheduled_amount ?? 0)} scheduled
+                      </p>
+                    </>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+
+          <Link to="/loans/emi-reminders" search={{ tab: "upcoming" } as never} className="block">
+            <Card className="h-full border-orange-200 bg-orange-50/50 transition-all hover:border-orange-400 hover:shadow-md dark:border-orange-900/60 dark:bg-orange-950/20">
+              <CardContent className="flex items-center gap-4 p-5">
+                <div className="grid size-11 shrink-0 place-items-center rounded-lg bg-orange-100 text-orange-700 dark:bg-orange-900/50 dark:text-orange-300">
+                  <CalendarClock className="size-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-orange-700 dark:text-orange-300">Upcoming EMIs</p>
+                  {emiSummaryQuery.isLoading ? (
+                    <Skeleton className="mt-1 h-7 w-24" />
+                  ) : (
+                    <>
+                      <p className="tabular text-xl font-bold text-orange-950 dark:text-orange-100">
+                        {formatNumber(emi?.upcoming_count ?? 0)} EMIs
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {formatCurrency(emi?.upcoming_amount ?? 0)} due soon
+                      </p>
+                    </>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+
+          <Link to="/loans/emi-reminders" search={{ tab: "overdue" } as never} className="block">
+            <Card className="h-full border-red-200 bg-red-50/50 transition-all hover:border-red-400 hover:shadow-md dark:border-red-900/60 dark:bg-red-950/20">
+              <CardContent className="flex items-center gap-4 p-5">
+                <div className="grid size-11 shrink-0 place-items-center rounded-lg bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300">
+                  <AlertTriangle className="size-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-red-700 dark:text-red-300">Overdue EMIs</p>
+                  {emiSummaryQuery.isLoading ? (
+                    <Skeleton className="mt-1 h-7 w-24" />
+                  ) : (
+                    <>
+                      <p className="tabular text-xl font-bold text-red-950 dark:text-red-100">
+                        {formatNumber(emi?.overdue_count ?? 0)} EMIs
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {formatCurrency(emi?.overdue_amount ?? 0)} overdue
+                      </p>
+                    </>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+
+          <Link to="/loans/emi-reminders" search={{ tab: "completed" } as never} className="block">
+            <Card className="h-full border-emerald-200 bg-emerald-50/50 transition-all hover:border-emerald-400 hover:shadow-md dark:border-emerald-900/60 dark:bg-emerald-950/20">
+              <CardContent className="flex items-center gap-4 p-5">
+                <div className="grid size-11 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
+                  <CheckCircle2 className="size-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Collected Today</p>
+                  {emiSummaryQuery.isLoading ? (
+                    <Skeleton className="mt-1 h-7 w-24" />
+                  ) : (
+                    <>
+                      <p className="tabular text-xl font-bold text-emerald-950 dark:text-emerald-100">
+                        {formatNumber(emi?.todays_collected_count ?? 0)} Collections
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {formatCurrency(emi?.todays_collected_amount ?? 0)} received
+                      </p>
+                    </>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+        </div>
+      )}
 
 
       <Suspense

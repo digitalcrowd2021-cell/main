@@ -4,6 +4,7 @@ import {
   buildLetterheadHeader,
   getLetterheadPdfAssets,
   getLetterheadPdfFonts,
+  getShareCertificateScriptFont,
   resolveSocietyMeta,
   type LetterheadSociety,
 } from "@/lib/letterhead";
@@ -212,8 +213,7 @@ function countInWords(n: number): string {
 }
 
 /** Printable share certificate — UNITY society ornamental design (A4 landscape). */
-export function printShareCertificate(
-  _society: PrintSociety | null | undefined,
+export type PrintableShareCertificateItem = {
   cert: {
     certificate_number: string;
     issued_date: string;
@@ -223,15 +223,48 @@ export function printShareCertificate(
     face_value: number | string;
     total_value: number | string;
     status: string;
-  },
+  };
   member: {
     member_number: string;
     full_name: string;
     guardian_name?: string | null;
     address?: string | null;
     city?: string | null;
-  },
-) {
+  };
+};
+
+const A4_WIDTH_MM = 210;
+const A4_HEIGHT_MM = 297;
+const HALF_A4_HEIGHT_MM = 148.5;
+const CERT_SIDE_MARGIN_MM = 5;
+const CERT_VERT_MARGIN_MM = 6;
+const CERT_NATURAL_W = 1536;
+const CERT_NATURAL_H = 1038;
+
+/**
+ * Dynamically compute exact Half-A4 certificate dimensions and centered coordinates
+ * preserving natural aspect ratio with equal left/right margins (minimum 5 mm).
+ */
+export function computeHalfA4CertificateLayout(natW = CERT_NATURAL_W, natH = CERT_NATURAL_H) {
+  const maxW = A4_WIDTH_MM - CERT_SIDE_MARGIN_MM * 2; // 200 mm
+  const maxH = HALF_A4_HEIGHT_MM - CERT_VERT_MARGIN_MM * 2; // 136.5 mm
+  const scale = Math.min(maxW / natW, maxH / natH);
+  const certW = Number((natW * scale).toFixed(3));
+  const certH = Number((natH * scale).toFixed(3));
+  const x = Number(((A4_WIDTH_MM - certW) / 2).toFixed(3));
+  const yUpper = Number(((HALF_A4_HEIGHT_MM - certH) / 2).toFixed(3));
+  const yLower = Number((HALF_A4_HEIGHT_MM + (HALF_A4_HEIGHT_MM - certH) / 2).toFixed(3));
+  return { certW, certH, x, yUpper, yLower, halfH: HALF_A4_HEIGHT_MM };
+}
+
+function resolveAutoScriptFontSizePt(text: string, basePt: number, minPt: number, softLimitChars: number, stepPerChar: number): number {
+  const len = String(text || "").trim().length;
+  if (len <= softLimitChars) return basePt;
+  return Number(Math.max(minPt, basePt - (len - softLimitChars) * stepPerChar).toFixed(2));
+}
+
+function buildShareCertificateSlotHtml(item: PrintableShareCertificateItem, bg: string, certW: number, certH: number): string {
+  const { cert, member } = item;
   const issued = new Date(cert.issued_date);
   const dd = Number.isNaN(issued.getTime()) ? "" : String(issued.getDate()).padStart(2, "0");
   const mm = Number.isNaN(issued.getTime()) ? "" : String(issued.getMonth() + 1).padStart(2, "0");
@@ -240,51 +273,228 @@ export function printShareCertificate(
   const faceValueStr = Number.isFinite(faceValue)
     ? (Number.isInteger(faceValue) ? `${faceValue}/-` : `${faceValue.toFixed(2)}/-`)
     : "";
-
-  const bg = `${window.location.origin}/share-certificate1.jpg`;
   const totalValue = Number(cert.total_value);
   const totalValueStr = Number.isFinite(totalValue)
     ? (Number.isInteger(totalValue) ? `${formatNumber(totalValue)}/-` : `${formatCurrency(totalValue).replace(/^₹\s*/, "")}/-`)
     : "";
 
+  const memberName = String(member.full_name ?? "");
+  const guardianName = String(member.guardian_name ?? "");
+  const nameSizePt = resolveAutoScriptFontSizePt(memberName, 22, 13, 22, 0.45);
+  const fatherSizePt = resolveAutoScriptFontSizePt(guardianName, 17, 11, 26, 0.35);
+
+  return `<div class="cert-frame" style="width:${certW}mm;height:${certH}mm;">
+    <img class="bg" src="${esc(bg)}" alt="Share certificate" />
+    <div class="v" style="left:23.4%; top:48.0%">${esc(cert.certificate_number)}</div>
+    <div class="v" style="left:68.3%; top:48.0%">${esc(dd)}</div>
+    <div class="v" style="left:72.5%; top:48.0%">${esc(mm)}</div>
+    <div class="v" style="left:77.8%; top:48.0%">${esc(yyyy)}</div>
+    <div class="v name" style="left:45.0%; top:52.4%; font-size:${nameSizePt}pt;">${esc(memberName)}</div>
+    <div class="v father" style="left:42.4%; top:56.6%; font-size:${fatherSizePt}pt;">${esc(guardianName)}</div>
+    <div class="v" style="left:32.3%; top:64.4%">${esc(cert.shares_count)}</div>
+    <div class="v sm" style="left:55.4%; top:64.4%">${esc(countInWords(cert.shares_count))} Only</div>
+    <div class="v equity" style="left:28.0%; top:68.1%">${esc(faceValueStr)}</div>
+    <div class="v sm" style="left:21.0%; top:71.7%">${esc(cert.shares_from)} &nbsp;to&nbsp; ${esc(cert.shares_to)}</div>
+    <div class="v total" style="left:15.8%; top:83.5%">${esc(totalValueStr)}</div>
+</div>`;
+}
+
+export function buildBulkShareCertificatesHtml(items: PrintableShareCertificateItem[]): string {
+  const origin = window.location.origin;
+  const bg = `${origin}/share-certificate1.jpg`;
+  const scriptFontUrl = `${origin}/fonts/ITCEDSCR.TTF`;
+  const { certW, certH } = computeHalfA4CertificateLayout();
+
   const css = `<style>
-  @import url('https://fonts.googleapis.com/css2?family=Pinyon+Script&family=Great+Vibes&display=swap');
-  @page { size: A4 landscape; margin: 0; }
+  @font-face {
+    font-family: 'Edwardian Script ITC';
+    src: url('${esc(scriptFontUrl)}') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+  }
+  @page { size: A4 portrait; margin: 0; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  html, body { margin:0; padding:0; background:#fff; }
-  .sheet { position:relative; width:297mm; height:198mm; overflow:hidden;
-    font-family: "Times New Roman", Georgia, serif; color:#0f2350; }
-  .sheet img.bg { position:absolute; inset:0; width:100%; height:100%; display:block; object-fit:fill; }
-  .v { position:absolute; transform:translate(-50%,-100%); white-space:nowrap;
-    font-weight:700; font-size:14px; letter-spacing:.01em; line-height:1; }
-  .v.sm { font-size:13px; font-weight:600; }
-  .v.left { transform:translate(0,-100%); }
-  .v.lt { color:#0f2350; }
-  .v.script { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; }
-  .v.name { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#8b1c1c; font-size:32px; }
-  .v.father { font-family: 'Bickham Script Pro', 'Bickham Script', 'Pinyon Script', 'Great Vibes', cursive; font-weight:400; color:#0f4c3a; font-size:24px; }
-  .v.equity { font-weight:700; color:#0f2350; font-size:14px; }
-  .v.total { font-family: "Times New Roman", Georgia, serif; font-weight:700; color:#ffd700; font-size:16px; letter-spacing:.03em; }
-  @media print { .sheet { page-break-after:avoid; } }
+  html, body { margin:0; padding:0; background:#fff; width:210mm; }
+  .a4-page { position:relative; width:210mm; height:297mm; overflow:hidden; page-break-after:always; background:#fff; }
+  .a4-page:last-child { page-break-after:auto; }
+  .half-slot { position:relative; width:210mm; height:148.5mm; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  .cut-line { position:absolute; left:5mm; right:5mm; top:148.5mm; border-top:1px dashed #94a3b8; pointer-events:none; z-index:20; }
+  .cut-line::after { content:"✂ Cut along guideline (148.5 mm)"; position:absolute; right:2mm; top:-7px; background:#fff; padding:0 4px; font:600 7.5px/1 sans-serif; color:#64748b; }
+  .cert-frame { position:relative; overflow:hidden; font-family: "Times New Roman", Georgia, serif; color:#0f2350; }
+  .cert-frame img.bg { position:absolute; inset:0; width:100%; height:100%; display:block; object-fit:fill; }
+  .v { position:absolute; transform:translate(-50%,-100%); white-space:nowrap; font-weight:700; font-size:9.5px; letter-spacing:.01em; line-height:1; text-align:center; }
+  .v.sm { font-size:8.8px; font-weight:600; }
+  .v.name {
+    font-family: 'Edwardian Script ITC', cursive;
+    font-weight: 400;
+    font-style: normal;
+    color: #800000;
+    text-align: center;
+    letter-spacing: 0;
+  }
+  .v.father {
+    font-family: 'Edwardian Script ITC', cursive;
+    font-weight: 400;
+    font-style: normal;
+    color: #14532D;
+    text-align: center;
+    letter-spacing: 0;
+  }
+  .v.equity { font-weight:700; color:#0f2350; font-size:9.5px; }
+  .v.total { font-family: "Times New Roman", Georgia, serif; font-weight:700; color:#ffd700; font-size:11px; letter-spacing:.03em; }
 </style></head><body>`;
 
-  const html = `${css}
-<div class="sheet">
-  <img class="bg" src="${esc(bg)}" alt="Share certificate" />
-  <div class="v" style="left:23.4%; top:48.0%">${esc(cert.certificate_number)}</div>
-  <div class="v" style="left:68.3%; top:48.0%">${esc(dd)}</div>
-  <div class="v" style="left:72.5%; top:48.0%">${esc(mm)}</div>
-  <div class="v" style="left:77.8%; top:48.0%">${esc(yyyy)}</div>
-  <div class="v name" style="left:45.0%; top:52.4%">${esc(member.full_name)}</div>
-  <div class="v father" style="left:42.4%; top:56.6%">${esc(member.guardian_name ?? "")}</div>
-  <div class="v" style="left:32.3%; top:64.4%">${esc(cert.shares_count)}</div>
-  <div class="v sm" style="left:55.4%; top:64.4%">${esc(countInWords(cert.shares_count))} Only</div>
-  <div class="v equity" style="left:28.0%; top:68.1%">${esc(faceValueStr)}</div>
-  <div class="v sm" style="left:21.0%; top:71.7%">${esc(cert.shares_from)} &nbsp;to&nbsp; ${esc(cert.shares_to)}</div>
-  <div class="v total" style="left:15.8%; top:83.5%">${esc(totalValueStr)}</div>
-</div>`;
+  const pages: string[] = [];
+  for (let i = 0; i < items.length; i += 2) {
+    const topItem = items[i]!;
+    const bottomItem = items[i + 1] ?? null;
+    pages.push(`<div class="a4-page">
+  <div class="half-slot">${buildShareCertificateSlotHtml(topItem, bg, certW, certH)}</div>
+  <div class="cut-line"></div>
+  <div class="half-slot">${bottomItem ? buildShareCertificateSlotHtml(bottomItem, bg, certW, certH) : ""}</div>
+</div>`);
+  }
 
-  openStandalone(`Share Certificate ${cert.certificate_number}`, html);
+  return `${css}${pages.join("\n")}`;
+}
+
+export function printBulkShareCertificates(items: PrintableShareCertificateItem[], title = "Share Certificates") {
+  if (items.length === 0) return;
+  openStandalone(title, buildBulkShareCertificatesHtml(items));
+}
+
+export async function downloadBulkShareCertificatesPdf(items: PrintableShareCertificateItem[], filename = "share-certificates.pdf") {
+  if (items.length === 0) return;
+  const [{ jsPDF }, fonts, scriptFontBase64] = await Promise.all([
+    import("jspdf"),
+    getLetterheadPdfFonts(),
+    getShareCertificateScriptFont(),
+  ]);
+  const bgUrl = `${window.location.origin}/share-certificate1.jpg`;
+  const resp = await fetch(bgUrl);
+  const blob = await resp.blob();
+  const { bgDataUrl, natW, natH } = await new Promise<{ bgDataUrl: string; natW: number; natH: number }>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      const probe = new Image();
+      probe.onload = () => resolve({ bgDataUrl: dataUrl, natW: probe.naturalWidth || CERT_NATURAL_W, natH: probe.naturalHeight || CERT_NATURAL_H });
+      probe.onerror = () => resolve({ bgDataUrl: dataUrl, natW: CERT_NATURAL_W, natH: CERT_NATURAL_H });
+      probe.src = dataUrl;
+    };
+    reader.onerror = () => reject(new Error("Failed to read share certificate template"));
+    reader.readAsDataURL(blob);
+  });
+
+  const { certW, certH, x, yUpper, yLower, halfH } = computeHalfA4CertificateLayout(natW, natH);
+
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+  const fontFamily = fonts ? "UnitySans" : "helvetica";
+  if (fonts) {
+    pdf.addFileToVFS("UnitySans-Regular.ttf", fonts.regularBase64);
+    pdf.addFont("UnitySans-Regular.ttf", "UnitySans", "normal");
+    pdf.addFileToVFS("UnitySans-Bold.ttf", fonts.boldBase64);
+    pdf.addFont("UnitySans-Bold.ttf", "UnitySans", "bold");
+  }
+
+  // Embed Edwardian Script ITC Regular (400) directly — never silently substitute
+  pdf.addFileToVFS("ITCEDSCR.TTF", scriptFontBase64);
+  pdf.addFont("ITCEDSCR.TTF", "EdwardianScriptITC", "normal");
+
+  const fitScriptFontSize = (text: string, initialPt: number, minPt: number, maxTextWidthMm: number): number => {
+    let size = initialPt;
+    pdf.setFont("EdwardianScriptITC", "normal");
+    pdf.setFontSize(size);
+    while (size > minPt && pdf.getTextWidth(text) > maxTextWidthMm) {
+      size = Number((size - 0.5).toFixed(2));
+      pdf.setFontSize(size);
+    }
+    return size;
+  };
+
+  const drawSlot = (item: PrintableShareCertificateItem, y0: number) => {
+    pdf.addImage(bgDataUrl, "JPEG", x, y0, certW, certH, "share_cert_bg", "FAST");
+
+    const { cert, member } = item;
+    const issued = new Date(cert.issued_date);
+    const dd = Number.isNaN(issued.getTime()) ? "" : String(issued.getDate()).padStart(2, "0");
+    const mm = Number.isNaN(issued.getTime()) ? "" : String(issued.getMonth() + 1).padStart(2, "0");
+    const yyyy = Number.isNaN(issued.getTime()) ? "" : String(issued.getFullYear());
+    const faceValue = Number(cert.face_value);
+    const faceValueStr = Number.isFinite(faceValue)
+      ? (Number.isInteger(faceValue) ? `${faceValue}/-` : `${faceValue.toFixed(2)}/-`)
+      : "";
+    const totalValue = Number(cert.total_value);
+    const totalValueStr = Number.isFinite(totalValue)
+      ? (Number.isInteger(totalValue) ? `${formatNumber(totalValue)}/-` : `${formatCurrency(totalValue).replace(/^₹\s*/, "")}/-`)
+      : "";
+
+    const px = (pct: number) => x + (pct / 100) * certW;
+    const py = (pct: number) => y0 + (pct / 100) * certH;
+
+    pdf.setFont(fontFamily, "bold");
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(15, 35, 80);
+    pdf.text(String(cert.certificate_number), px(23.4), py(47.4), { align: "center" });
+    pdf.text(dd, px(68.3), py(47.4), { align: "center" });
+    pdf.text(mm, px(72.5), py(47.4), { align: "center" });
+    pdf.text(yyyy, px(77.8), py(47.4), { align: "center" });
+
+    // Member Name: Edwardian Script ITC Regular 400, Dark Maroon (#800000), Centered
+    const memberName = String(member.full_name || "");
+    const memberFontPt = fitScriptFontSize(memberName, 22, 12, certW * 0.56);
+    pdf.setFont("EdwardianScriptITC", "normal");
+    pdf.setFontSize(memberFontPt);
+    pdf.setTextColor(128, 0, 0);
+    pdf.text(memberName, px(45.0), py(51.8), { align: "center" });
+
+    // Father / Husband Name: Edwardian Script ITC Regular 400, Dark Green (#14532D), Centered
+    const guardianName = String(member.guardian_name || "");
+    const guardianFontPt = fitScriptFontSize(guardianName, 17, 10, certW * 0.56);
+    pdf.setFont("EdwardianScriptITC", "normal");
+    pdf.setFontSize(guardianFontPt);
+    pdf.setTextColor(20, 83, 45);
+    pdf.text(guardianName, px(42.4), py(56.0), { align: "center" });
+
+    pdf.setFont(fontFamily, "bold");
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(15, 35, 80);
+    pdf.text(String(cert.shares_count), px(32.3), py(63.8), { align: "center" });
+    pdf.text(`${countInWords(cert.shares_count)} Only`, px(55.4), py(63.8), { align: "center" });
+    pdf.text(faceValueStr, px(28.0), py(67.5), { align: "center" });
+    pdf.text(`${cert.shares_from} to ${cert.shares_to}`, px(21.0), py(71.1), { align: "center" });
+
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(255, 215, 0);
+    pdf.text(totalValueStr, px(15.8), py(82.9), { align: "center" });
+  };
+
+  for (let i = 0; i < items.length; i += 2) {
+    if (i > 0) pdf.addPage();
+    drawSlot(items[i]!, yUpper);
+
+    // Light cutting guideline at exact 148.5 mm
+    pdf.setDrawColor(148, 163, 184);
+    pdf.setLineWidth(0.25);
+    pdf.setLineDashPattern([2, 2], 0);
+    pdf.line(CERT_SIDE_MARGIN_MM, halfH, A4_WIDTH_MM - CERT_SIDE_MARGIN_MM, halfH);
+    pdf.setLineDashPattern([], 0);
+
+    if (items[i + 1]) {
+      drawSlot(items[i + 1]!, yLower);
+    }
+  }
+
+  pdf.save(filename);
+}
+
+export function printShareCertificate(
+  _society: PrintSociety | null | undefined,
+  cert: PrintableShareCertificateItem["cert"],
+  member: PrintableShareCertificateItem["member"],
+) {
+  printBulkShareCertificates([{ cert, member }], `Share Certificate ${cert.certificate_number}`);
 }
 
 /** Printable savings passbook / statement. */
@@ -390,10 +600,29 @@ function buildLoanScheduleBody(
     reference_no?: string | null;
     remarks?: string | null;
   }> = [],
-  options: { showPrincipal?: boolean; showInterest?: boolean } = {},
+  options: {
+    showPrincipal?: boolean;
+    showInterest?: boolean;
+    bannerText?: string;
+    isCalculator?: boolean;
+    isProvisional?: boolean;
+    upfrontInterest?: number;
+    applicableCharges?: number;
+    netDisbursement?: number;
+    proposedDisbursementDate?: string;
+  } = {},
 ) {
   const showPrincipal = options.showPrincipal ?? true;
   const showInterest = options.showInterest ?? true;
+  const isCalculator = Boolean(options.isCalculator);
+  const isProvisional = Boolean(options.isProvisional);
+  const resolvedBanner =
+    options.bannerText ||
+    (isCalculator
+      ? "Estimated Instalment Schedule – For Illustration Only"
+      : isProvisional
+        ? "Provisional Instalment Schedule – Loan Not Yet Disbursed"
+        : "");
   const totals = schedule.reduce(
     (a, r) => ({
       p: a.p + Number(r.principal),
@@ -418,26 +647,45 @@ function buildLoanScheduleBody(
     approvedAmt != null
       ? Number(application.remaining_disbursement_amount ?? Math.max(0, approvedAmt - disbursedAmt))
       : null;
+  const upfrontInt = Number(options.upfrontInterest ?? 0);
+  const applicableCharges = Number(options.applicableCharges ?? 0);
+  const netDisbAmt = options.netDisbursement != null ? Number(options.netDisbursement) : Math.max(0, (approvedAmt ?? requestedAmt) - upfrontInt - applicableCharges);
+  const proposedDate = options.proposedDisbursementDate || application.disbursed_date || application.applied_date;
 
   return `
-${header(society, "Loan Statement & Repayment Schedule", `Application ${application.application_number}`)}
-<div class="cards">
+${header(
+  society,
+  isCalculator ? "Estimated EMI & Instalment Schedule" : "Loan Statement & Repayment Schedule",
+  isCalculator ? `Illustration Only · Generated ${formatDate(todayStr)}` : `Application ${application.application_number}`,
+)}
+${resolvedBanner ? `<div style="margin:6px 0 10px;padding:7px 11px;border:1px solid #d97706;background:#fffbeb;color:#92400e;border-radius:6px;font-size:12px;font-weight:700;text-align:center;">${esc(resolvedBanner)}</div>` : ""}
+${
+  isCalculator || isProvisional
+    ? `<div class="cards">
+  <div class="card"><span>Loan / Sanctioned Amount</span><strong>${esc(formatCurrency(approvedAmt ?? requestedAmt))}</strong></div>
+  <div class="card"><span>Upfront Interest Deduction</span><strong>${esc(formatCurrency(upfrontInt))}</strong></div>
+  <div class="card" style="border-left:4px solid #059669;"><span>Net Disbursement</span><strong>${esc(formatCurrency(netDisbAmt))}</strong></div>
+  <div class="card"><span>Total Repayment</span><strong>${esc(formatCurrency(totals.t))}</strong></div>
+</div>`
+    : `<div class="cards">
   <div class="card"><span>Requested Loan</span><strong>${esc(formatCurrency(requestedAmt))}</strong></div>
   <div class="card"><span>Approved Loan</span><strong>${esc(approvedAmt != null ? formatCurrency(approvedAmt) : "Pending")}</strong></div>
   <div class="card" style="border-left:4px solid #059669;"><span>Disbursed Loan (Actual)</span><strong>${esc(formatCurrency(disbursedAmt))}</strong></div>
   <div class="card"><span>Remaining Disbursement</span><strong>${esc(remainingAmt != null ? formatCurrency(remainingAmt) : "—")}</strong></div>
-</div>
+</div>`
+}
 <div class="grid">
-  <div class="field"><b>Borrower</b><span>${esc(member.full_name)} (${esc(member.member_number)})</span></div>
+  <div class="field"><b>Borrower</b><span>${esc(isCalculator ? "Illustration / Pre-Application" : `${member.full_name} (${member.member_number})`)}</span></div>
   <div class="field"><b>Product</b><span>${esc(product ? `${product.code} — ${product.name}` : "—")}</span></div>
   ${showInterest ? `<div class="field"><b>Interest</b><span>${esc(application.interest_rate)}% (${esc(application.interest_period ?? "annual")} · ${esc(application.interest_method)} · ${esc((application.day_count_convention ?? "actual_365").replace("_", "/").toUpperCase())})</span></div>` : `<div class="field"><b>Total Repayment</b><span>${esc(formatCurrency(totals.t))}</span></div>`}
   <div class="field"><b>Tenure & Frequency</b><span>${esc(formatLoanTenure(application.tenure_months, application.tenure_days))} · ${esc((application.repayment_frequency ?? "monthly").toUpperCase())}</span></div>
-  <div class="field"><b>Maturity Date</b><span>${esc(formatDate(application.maturity_date || computeLoanMaturityDate(application.disbursed_date || application.applied_date, application.tenure_months, application.tenure_days)))}</span></div>
-  <div class="field"><b>Total Paid / Outstanding</b><span>${esc(formatCurrency(totals.paid))} / ${esc(formatCurrency(totalOutstanding))}</span></div>
-  <div class="field"><b>Overdue Installments</b><span>${overdueCount}</span></div>
+  <div class="field"><b>${isCalculator || isProvisional ? "Proposed Disbursement" : "Disbursed Date"}</b><span>${esc(formatDate(proposedDate))}</span></div>
+  <div class="field"><b>Maturity Date</b><span>${esc(formatDate(application.maturity_date || computeLoanMaturityDate(proposedDate, application.tenure_months, application.tenure_days)))}</span></div>
+  ${applicableCharges > 0 ? `<div class="field"><b>Applicable Charges</b><span>${esc(formatCurrency(applicableCharges))}</span></div>` : `<div class="field"><b>Total Paid / Outstanding</b><span>${esc(formatCurrency(totals.paid))} / ${esc(formatCurrency(totalOutstanding))}</span></div>`}
+  <div class="field"><b>${isCalculator || isProvisional ? "Instalments" : "Overdue Installments"}</b><span>${isCalculator || isProvisional ? schedule.length : overdueCount}</span></div>
   <div class="field" style="grid-column:span 2"><b>Total Repayment in Words</b><span>${esc(amountInWords(totals.t))}</span></div>
-  <div class="field"><b>Applied on</b><span>${esc(formatDate(application.applied_date))}</span></div>
-  <div class="field"><b>Status</b><span>${esc(application.status.replace(/_/g, " ").toUpperCase())}</span></div>
+  <div class="field"><b>Generated Date</b><span>${esc(formatDate(todayStr))}</span></div>
+  <div class="field"><b>Status</b><span>${esc(isCalculator ? "ESTIMATED (NOT DISBURSED)" : isProvisional ? "PROVISIONAL (NOT DISBURSED)" : application.status.replace(/_/g, " ").toUpperCase())}</span></div>
   <div class="field"><b>Purpose</b><span>${esc(application.purpose ?? "—")}</span></div>
 </div>
 ${
@@ -507,10 +755,10 @@ export function printLoanSchedule(
   guarantors: Parameters<typeof buildLoanScheduleBody>[4],
   schedule: Parameters<typeof buildLoanScheduleBody>[5],
   disbursements: Parameters<typeof buildLoanScheduleBody>[6] = [],
-  options: { showPrincipal?: boolean; showInterest?: boolean } = {},
+  options: Parameters<typeof buildLoanScheduleBody>[7] = {},
 ) {
   const body = buildLoanScheduleBody(society, application, member, product, guarantors, schedule, disbursements, options);
-  open(`Loan ${application.application_number}`, body);
+  open(options?.isCalculator ? "Estimated EMI Schedule" : `Loan ${application.application_number}`, body);
 }
 
 /** Direct A4 PDF download for loan statement & instalment schedule using jsPDF + UnitySans TTF. */
@@ -522,7 +770,7 @@ export async function downloadLoanSchedulePdf(
   _guarantors: Parameters<typeof buildLoanScheduleBody>[4],
   schedule: Parameters<typeof buildLoanScheduleBody>[5],
   disbursements: Parameters<typeof buildLoanScheduleBody>[6] = [],
-  options: { showPrincipal?: boolean; showInterest?: boolean } = {},
+  options: Parameters<typeof buildLoanScheduleBody>[7] = {},
 ) {
   const [{ jsPDF }, assets, fonts] = await Promise.all([
     import("jspdf"),
@@ -637,11 +885,16 @@ export async function downloadLoanSchedulePdf(
     pdf.setFont(fontFamily, "bold");
     pdf.setFontSize(isFirst ? 10 : 8.5);
     pdf.setTextColor(44, 58, 99);
-    pdf.text("LOAN STATEMENT & SCHEDULE", pageWidth - margin, y + (isFirst ? 3.8 : 3.3), { align: "right" });
+    pdf.text(options?.isCalculator ? "ESTIMATED EMI & SCHEDULE" : "LOAN STATEMENT & SCHEDULE", pageWidth - margin, y + (isFirst ? 3.8 : 3.3), { align: "right" });
     pdf.setFont(fontFamily, "normal");
     pdf.setFontSize(isFirst ? 8 : 7.2);
     pdf.setTextColor(91, 100, 121);
-    pdf.text(`Account: ${application.application_number}`, pageWidth - margin, y + (isFirst ? 8.2 : 7.0), { align: "right" });
+    pdf.text(
+      options?.isCalculator ? `Illustration Only · ${formatDate(todayIso)}` : `Account: ${application.application_number}`,
+      pageWidth - margin,
+      y + (isFirst ? 8.2 : 7.0),
+      { align: "right" },
+    );
 
     y = Math.max(y + (isFirst ? 13 : 9.5), leftBottomY);
     pdf.setDrawColor(44, 58, 99);
@@ -650,17 +903,68 @@ export async function downloadLoanSchedulePdf(
     y += isFirst ? 4 : 3;
 
     if (isFirst) {
+      const pdfBanner =
+        options?.bannerText ||
+        (options?.isCalculator
+          ? "Estimated Instalment Schedule – For Illustration Only"
+          : options?.isProvisional
+            ? "Provisional Instalment Schedule – Loan Not Yet Disbursed"
+            : "");
+      if (pdfBanner) {
+        pdf.setFillColor(255, 251, 235);
+        pdf.setDrawColor(217, 119, 6);
+        pdf.setLineWidth(0.25);
+        pdf.rect(margin, y, usableW, 6, "FD");
+        pdf.setFont(fontFamily, "bold");
+        pdf.setFontSize(7.8);
+        pdf.setTextColor(146, 64, 14);
+        pdf.text(pdfBanner, pageWidth / 2, y + 4.1, { align: "center" });
+        y += 7.5;
+      }
+      const proposedDt = options?.proposedDisbursementDate || disbDate;
+      const upfrontIntVal = Number(options?.upfrontInterest ?? 0);
+      const netDisbVal =
+        options?.netDisbursement != null
+          ? Number(options.netDisbursement)
+          : options?.isCalculator || options?.isProvisional
+            ? Math.max(0, Number(application.approved_amount ?? application.requested_amount) - upfrontIntVal - Number(options?.applicableCharges ?? 0))
+            : disbursedAmt;
       const summary: Array<[string, string, string, string]> = [
-        ["Borrower", `${member.full_name} (${member.member_number})`, "Loan Product", product ? `${product.code} — ${product.name}` : "—"],
-        ["Sanctioned", formatCurrency(application.approved_amount ?? application.requested_amount), "Disbursed", formatCurrency(disbursedAmt)],
+        [
+          "Borrower",
+          options?.isCalculator ? "Illustration Only" : `${member.full_name} (${member.member_number})`,
+          "Loan Product",
+          product ? `${product.code} — ${product.name}` : "—",
+        ],
+        [
+          "Sanctioned",
+          formatCurrency(application.approved_amount ?? application.requested_amount),
+          options?.isCalculator || options?.isProvisional ? "Net Disbursed" : "Disbursed",
+          formatCurrency(netDisbVal),
+        ],
+        ...(upfrontIntVal > 0 || options?.isCalculator || options?.isProvisional
+          ? ([
+              [
+                "Upfront Int.",
+                formatCurrency(upfrontIntVal),
+                "Total Repay",
+                formatCurrency(totals.t),
+              ],
+            ] as Array<[string, string, string, string]>)
+          : []),
         [
           showInterest ? "Interest" : "Total Repay",
           showInterest ? `${application.interest_rate}% (${application.interest_method})` : formatCurrency(totals.t),
           "Tenure",
           `${formatLoanTenure(application.tenure_months, application.tenure_days)} (${(application.repayment_frequency ?? "monthly").toUpperCase()})`,
         ],
-        ["Disbursed Date", formatDate(disbDate), "First EMI Date", firstDue ? formatDate(firstDue) : "—"],
-        ["Maturity Date", formatDate(matDate), "Paid / Outst.", `${formatCurrency(totals.paid)} / ${formatCurrency(totalOutstanding)}`],
+        [
+          options?.isCalculator || options?.isProvisional ? "Proposed Disb." : "Disbursed Date",
+          formatDate(proposedDt),
+          "First EMI Date",
+          firstDue ? formatDate(firstDue) : "—",
+        ],
+        ["Maturity Date", formatDate(matDate), "Generated", formatDate(todayIso)],
       ];
       const halfW = usableW / 2;
       for (const [l1, v1, l2, v2] of summary) {
@@ -963,46 +1267,70 @@ ${footerBlock()}`;
   open(`Ledger ${member.member_number}`, body);
 }
 
-/** Printable expense payment voucher with society branding, account particulars and signatures. */
-export function printExpenseVoucher(
+export type PrintableExpenseVoucher = {
+  expense_number?: string | null | undefined;
+  voucher_number: string;
+  expense_date: string;
+  account_code?: string | null | undefined;
+  account_name: string;
+  expense_category?: string | null | undefined;
+  amount: number | string;
+  payment_mode: string;
+  payment_instrument?: string | null | undefined;
+  paid_to?: string | null | undefined;
+  reference_no?: string | null | undefined;
+  remarks?: string | null | undefined;
+  created_by_name?: string | null | undefined;
+  updated_by_name?: string | null | undefined;
+  is_reversed?: boolean | undefined;
+  is_revised?: boolean | undefined;
+  is_superseded?: boolean | undefined;
+  revision_count?: number | undefined;
+  reversal_reason?: string | null | undefined;
+};
+
+function buildExpenseVoucherBody(
   society: PrintSociety | null | undefined,
-  expense: {
-    voucher_number: string;
-    expense_date: string;
-    account_code?: string | null | undefined;
-    account_name: string;
-    amount: number | string;
-    payment_mode: string;
-    paid_to?: string | null | undefined;
-    reference_no?: string | null | undefined;
-    remarks?: string | null | undefined;
-    created_by_name?: string | null | undefined;
-    is_reversed?: boolean | undefined;
-    reversal_reason?: string | null | undefined;
-  },
+  expense: PrintableExpenseVoucher,
 ) {
   const amt = Number(expense.amount);
   const words = countInWords(amt);
   const isRev = !!expense.is_reversed;
+  const isSuperseded = !!expense.is_superseded;
+  const isRevised = !!expense.is_revised;
+  const isBank = expense.payment_mode === "bank";
+  const voucherTitle = isBank ? "Bank Payment Voucher (BPV)" : "Cash Payment Voucher (CPV)";
+  const sourceLabel = isBank ? "Bank Account (1010)" : "Cash in Hand (1000)";
+  const modeLabel = (expense.payment_instrument || expense.payment_mode || "").toUpperCase();
 
-  const body = `
-${header(society, "Payment / Expense Voucher", `Voucher ${expense.voucher_number}`)}
+  return `
+${header(society, voucherTitle, `Voucher ${expense.voucher_number}${expense.expense_number ? ` · Expense ${expense.expense_number}` : ""}`)}
 ${
   isRev
     ? `<div style="background:#fee2e2; border:1px solid #f87171; color:#991b1b; padding:8px 12px; border-radius:6px; margin-bottom:12px; font-weight:600;">
-        ⚠️ THIS VOUCHER HAS BEEN REVERSED${expense.reversal_reason ? ` — Reason: ${esc(expense.reversal_reason)}` : ""}
+        CANCELLED / REVERSED VOUCHER${expense.reversal_reason ? ` — Reason: ${esc(expense.reversal_reason)}` : ""}
       </div>`
-    : ""
+    : isSuperseded
+      ? `<div style="background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:8px 12px; border-radius:6px; margin-bottom:12px; font-weight:600;">
+          SUPERSEDED HISTORICAL VOUCHER — Replaced by a newer revision
+        </div>`
+      : isRevised
+        ? `<div style="background:#eff6ff; border:1px solid #60a5fa; color:#1e40af; padding:8px 12px; border-radius:6px; margin-bottom:12px; font-weight:600;">
+            REVISED VOUCHER (Revision #${expense.revision_count ?? 2})
+          </div>`
+        : ""
 }
 <div class="grid">
   <div class="field"><b>Voucher No.</b><span><strong>${esc(expense.voucher_number)}</strong></span></div>
-  <div class="field"><b>Date</b><span>${esc(formatDate(expense.expense_date))}</span></div>
-  <div class="field"><b>Expense Head</b><span>${esc(expense.account_name)}${expense.account_code ? ` (${esc(expense.account_code)})` : ""}</span></div>
-  <div class="field"><b>Payment Mode</b><span style="text-transform:uppercase;">${esc(expense.payment_mode)}</span></div>
-  <div class="field"><b>Paid To</b><span>${esc(expense.paid_to || "—")}</span></div>
-  <div class="field"><b>Bill / Ref No.</b><span>${esc(expense.reference_no || "—")}</span></div>
-  <div class="field"><b>Entered By</b><span>${esc(expense.created_by_name || "Authorized Staff")}</span></div>
-  <div class="field"><b>Remarks</b><span>${esc(expense.remarks || "—")}</span></div>
+  <div class="field"><b>Expense ID</b><span>${esc(expense.expense_number || expense.voucher_number)}</span></div>
+  <div class="field"><b>Expense Date</b><span>${esc(formatDate(expense.expense_date))}</span></div>
+  <div class="field"><b>Payment Source</b><span>${esc(sourceLabel)}</span></div>
+  <div class="field"><b>Expense Account Head</b><span>${esc(expense.account_name)}${expense.account_code ? ` (${esc(expense.account_code)})` : ""}</span></div>
+  <div class="field"><b>Payment Mode</b><span>${esc(modeLabel)}</span></div>
+  <div class="field"><b>Payee / Paid To</b><span>${esc(expense.paid_to || "—")}</span></div>
+  <div class="field"><b>Transaction / Bill Ref</b><span>${esc(expense.reference_no || "—")}</span></div>
+  <div class="field"><b>Prepared By</b><span>${esc(expense.created_by_name || "Authorized Staff")}</span></div>
+  <div class="field"><b>Description / Remarks</b><span>${esc(expense.remarks || "—")}</span></div>
 </div>
 
 <div class="cards" style="margin: 16px 0;">
@@ -1021,8 +1349,8 @@ ${
     <tr>
       <th>Particulars / Description</th>
       <th>Account Head</th>
-      <th>Payment Mode</th>
-      <th>Bill Ref</th>
+      <th>Payment Source</th>
+      <th>Ref No.</th>
       <th class="num">Amount</th>
     </tr>
   </thead>
@@ -1030,7 +1358,7 @@ ${
     <tr>
       <td>${esc(expense.remarks || `Expense: ${expense.account_name}`)}</td>
       <td>${esc(expense.account_name)}${expense.account_code ? ` [${esc(expense.account_code)}]` : ""}</td>
-      <td style="text-transform:uppercase;">${esc(expense.payment_mode)}</td>
+      <td>${esc(sourceLabel)} (${esc(modeLabel)})</td>
       <td>${esc(expense.reference_no || "—")}</td>
       <td class="num">${esc(formatCurrency(amt))}</td>
     </tr>
@@ -1045,13 +1373,27 @@ ${
 
 <div class="signs" style="margin-top: 48px;">
   <div>Prepared By</div>
-  <div>Checked By</div>
-  <div>Passed By / Secretary</div>
+  <div>Verified By</div>
+  <div>Authorized By</div>
   <div>Receiver's Signature</div>
 </div>
 ${footerBlock()}`;
+}
 
-  open(`Expense ${expense.voucher_number}`, body);
+/** Printable expense payment voucher (CPV/BPV) with society branding, account particulars and signatures. */
+export function printExpenseVoucher(
+  society: PrintSociety | null | undefined,
+  expense: PrintableExpenseVoucher,
+) {
+  open(`Voucher ${expense.voucher_number}`, buildExpenseVoucherBody(society, expense));
+}
+
+export async function downloadExpenseVoucherPdf(
+  society: PrintSociety | null | undefined,
+  expense: PrintableExpenseVoucher,
+) {
+  const filename = `${expense.voucher_number.replace(/[^A-Za-z0-9_-]/g, "_")}.pdf`;
+  await downloadHtmlAsPdf(filename, `Voucher ${expense.voucher_number}`, buildExpenseVoucherBody(society, expense));
 }
 
 export type WalletPrintData = {
@@ -1179,6 +1521,7 @@ export type LoanRepaymentReceiptData = {
   principal_component: number | string;
   interest_component: number | string;
   penalty_component?: number | string;
+  round_off_component?: number | string;
   previous_outstanding?: number | string | null;
   outstanding_after?: number | string | null;
   payment_mode: string;
@@ -1205,6 +1548,7 @@ function buildLoanRepaymentReceiptBody(
   const prin = Number(r.principal_component ?? 0);
   const intr = Number(r.interest_component ?? 0);
   const pen = Number(r.penalty_component ?? 0);
+  const roundOff = Number(r.round_off_component ?? 0);
   const dateTimeStr = r.created_at
     ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
     : formatDate(r.txn_date);
@@ -1230,6 +1574,7 @@ ${header(effectiveSociety, "Loan Repayment Receipt", `Receipt ${r.receipt_number
   <div class="card" style="border-left:4px solid #059669;"><span>Amount Received</span><strong>${esc(formatCurrency(amt))}</strong></div>
   <div class="card"><span>Principal Paid</span><strong>${esc(formatCurrency(prin))}</strong></div>
   <div class="card"><span>Interest Paid</span><strong>${esc(formatCurrency(intr))}</strong></div>
+  ${roundOff !== 0 ? `<div class="card"><span>Round-Off</span><strong>${esc(formatCurrency(roundOff))}</strong></div>` : ""}
   ${pen > 0 ? `<div class="card"><span>Penalty / Charges</span><strong>${esc(formatCurrency(pen))}</strong></div>` : ""}
   ${r.previous_outstanding != null ? `<div class="card"><span>Previous Outstanding</span><strong>${esc(formatCurrency(r.previous_outstanding))}</strong></div>` : ""}
   ${r.outstanding_after != null ? `<div class="card"><span>Remaining Outstanding</span><strong>${esc(formatCurrency(r.outstanding_after))}</strong></div>` : ""}
@@ -1248,6 +1593,7 @@ function buildLoanThermalReceiptHtml(society: PrintSociety | null | undefined, r
   const prin = Number(r.principal_component ?? 0);
   const intr = Number(r.interest_component ?? 0);
   const pen = Number(r.penalty_component ?? 0);
+  const roundOff = Number(r.round_off_component ?? 0);
   const dateTimeStr = r.created_at
     ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
     : formatDate(r.txn_date);
@@ -1368,6 +1714,7 @@ export async function downloadLoanRepaymentReceiptPdf(
   const prin = Number(r.principal_component ?? 0);
   const intr = Number(r.interest_component ?? 0);
   const pen = Number(r.penalty_component ?? 0);
+  const roundOff = Number(r.round_off_component ?? 0);
 
   const lines: Array<{ kind: "center" | "kv" | "hr" | "sec" | "sig"; left?: string; right?: string; bold?: boolean; size?: number }> = [
     { kind: "center", left: "UNITY CREDIT", bold: true, size: 10 },

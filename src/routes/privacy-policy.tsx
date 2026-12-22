@@ -1,6 +1,7 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
+import { PublicLayout } from "@/components/public/public-layout";
+import { PageBanner } from "@/components/public/public-sections";
 import { 
-  Shield, 
   Info, 
   Database, 
   Eye, 
@@ -21,13 +22,15 @@ export const Route = createFileRoute("/privacy-policy")({
   head: () => ({
     meta: [
       {
-        title: "Privacy Policy | Unity Mutually Aided Thrift & Credit Co-operative Society Ltd",
+        title: "Privacy Policy — Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.",
       },
       {
         name: "description",
         content:
-          "Privacy Policy for the Unity Mutually Aided Thrift & Credit Co-operative Society Ltd member application.",
+          "Privacy Policy for the Unity Mutually Aided Thrift & Credit Co-operative Society Ltd. website and member application.",
       },
+      { property: "og:title", content: "Privacy Policy — Unity Co-operative Society" },
+      { property: "og:type", content: "website" },
     ],
     links: [{ rel: "canonical", href: "https://unitycredit.in/privacy-policy" }],
   }),
@@ -36,29 +39,13 @@ export const Route = createFileRoute("/privacy-policy")({
 
 function PrivacyPolicy() {
   return (
-    <div className="min-h-screen bg-background">
-      <header className="border-b bg-card/30">
-        <div className="mx-auto max-w-4xl px-4 py-5">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            ← Back to Home
-          </Link>
-
-          <div className="mt-4 flex items-start gap-4">
-            <div className="rounded-lg bg-primary/10 p-3">
-              <Shield className="h-8 w-8 text-primary" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold">Privacy Policy</h1>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Last Updated: September 4, 2026
-              </p>
-            </div>
-          </div>
-        </div>
-      </header>
+    <PublicLayout>
+      <PageBanner
+        badge="Legal & Privacy • Last Updated: September 4, 2026"
+        title="Privacy Policy"
+        description="How Unity Mutually Aided Thrift & Credit Co-operative Society Ltd. collects, uses, and protects member and visitor information."
+      />
+      <div className="bg-[#F6F7FB]">
 
       <main className="mx-auto max-w-4xl px-4 py-10">
         <div className="space-y-8">
@@ -387,38 +374,7 @@ function PrivacyPolicy() {
           </section>
         </div>
       </main>
-
-      <footer className="border-t bg-card/50">
-        <div className="mx-auto max-w-4xl px-4 py-8">
-          <div className="flex flex-col items-center justify-between gap-4 md:flex-row">
-            <p className="text-sm text-muted-foreground">
-              © {new Date().getFullYear()} unitycredit.in. All Rights Reserved.
-            </p>
-            
-            <div className="flex items-center gap-4">
-              <Link
-                to="/privacy-policy"
-                className="text-sm text-muted-foreground transition-colors hover:text-foreground hover:underline"
-              >
-                Privacy Policy
-              </Link>
-              <span className="text-muted-foreground/30">|</span>
-              <Link
-                to="/contact"
-                className="text-sm text-muted-foreground transition-colors hover:text-foreground hover:underline"
-              >
-                Contact Us
-              </Link>
-            </div>
-          </div>
-          
-          <div className="mt-4 border-t pt-4 text-center">
-            <p className="text-xs text-muted-foreground/70">
-              Designed &amp; Developed by <span className="font-medium text-muted-foreground">DigitalCrowdTech</span>
-            </p>
-          </div>
-        </div>
-      </footer>
-    </div>
+      </div>
+    </PublicLayout>
   );
 }

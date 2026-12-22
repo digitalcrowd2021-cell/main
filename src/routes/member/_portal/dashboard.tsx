@@ -5,7 +5,7 @@ import {
   Repeat,
   Banknote,
   Wallet,
-  ArrowLeftRight,
+  QrCode,
   ArrowDownLeft,
   ArrowUpRight,
   ChevronRight,
@@ -195,7 +195,7 @@ function MemberDashboard() {
             Quick Actions
           </h2>
           <div className="grid grid-cols-4 gap-2.5 sm:gap-3 lg:flex-1 lg:grid-cols-2 lg:gap-3.5">
-            <QuickAction to="/member/fund-transfer" icon={ArrowLeftRight} label="Fund Transfer" tone="bg-[#DCE1FF] text-[#0039A8]" />
+            <QuickAction to="/member/fund-transfer" search={{ tab: "scan-pay" }} icon={QrCode} label="Scan & Pay" tone="bg-[#DCE1FF] text-[#0039A8]" />
             <QuickAction to="/member/savings" icon={WalletMinimal} label="Savings" tone="bg-[#D1FAE5] text-[#065F46]" />
             <QuickAction to="/member/payment-history" icon={ReceiptText} label="Payments" tone="bg-[#FEF3C7] text-[#78350F]" />
             <QuickAction to="/member/fd" icon={Wallet} label="Fixed Deposit" tone="bg-[#EDEDF9] text-[#3C28B8]" />
@@ -385,18 +385,21 @@ function MemberDashboard() {
 
 function QuickAction({
   to,
+  search,
   icon: Icon,
   label,
   tone,
 }: {
   to: string;
+  search?: Record<string, string>;
   icon: typeof WalletMinimal;
   label: string;
   tone: string;
 }) {
   return (
     <Link
-      to={to}
+      to={to as never}
+      search={search as never}
       className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#E5ECF6] bg-white px-2 py-3 text-center shadow-xs transition-all hover:border-[#0039A8] hover:shadow-md lg:rounded-xl lg:p-4 lg:shadow-none"
     >
       <span className={`grid size-10 place-items-center rounded-xl lg:size-11 ${tone}`}>

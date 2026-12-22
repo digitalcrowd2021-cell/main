@@ -207,3 +207,37 @@ export function getLetterheadPdfFonts(): Promise<CachedPdfFonts | null> {
 
   return cachedFontsPromise;
 }
+
+let cachedScriptFontPromise: Promise<string> | null = null;
+
+/**
+ * Loads Edwardian Script ITC Regular (/fonts/ITCEDSCR.TTF) for Share Certificates.
+ * Throws explicitly if unavailable so another font is never silently substituted.
+ */
+export function getShareCertificateScriptFont(): Promise<string> {
+  if (typeof window === "undefined") {
+    return Promise.reject(new Error("Edwardian Script ITC font can only be loaded in browser context."));
+  }
+  if (cachedScriptFontPromise) return cachedScriptFontPromise;
+
+  const origin = window.location.origin;
+  cachedScriptFontPromise = fetch(`${origin}/fonts/ITCEDSCR.TTF`)
+    .then(async (r) => {
+      if (!r.ok) {
+        throw new Error(`Edwardian Script ITC font (ITCEDSCR.TTF) could not be loaded (HTTP ${r.status}).`);
+      }
+      const buf = await r.arrayBuffer();
+      if (!buf || buf.byteLength === 0) {
+        throw new Error("Edwardian Script ITC font (ITCEDSCR.TTF) is empty.");
+      }
+      return arrayBufferToBase64(buf);
+    })
+    .catch((err) => {
+      cachedScriptFontPromise = null;
+      throw err instanceof Error
+        ? err
+        : new Error("Edwardian Script ITC font (ITCEDSCR.TTF) is unavailable.");
+    });
+
+  return cachedScriptFontPromise;
+}

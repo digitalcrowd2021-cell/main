@@ -16,10 +16,11 @@ import {
   resolveLoanDisbursement,
   recordLoanRepayment,
 } from '../services/loans.js';
-import { addDaysIso, buildScheduleRows, computeMaturityDate, toIsoDate } from '../services/loan-math.js';
+import { addDaysIso, buildScheduleRows, computeMaturityDate, computeUpfrontInterest, daysBetweenIso, toIsoDate } from '../services/loan-math.js';
 import { addMonths, today } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 import { buildLoanDocumentationData, generateLoanDocumentationPdf } from '../services/loan-documentation-pdf.js';
+import { resolveEffectiveRoundingPolicy } from '../services/emi-rounding.js';
 
 const router = Router();
 router.use(resolveSociety);
@@ -384,7 +385,7 @@ router.post(
       z.object({
         product_id: z.string().uuid().optional().or(z.literal('')),
         principal_amount: z.coerce.number().positive('Loan amount must be greater than zero'),
-        interest_rate: z.coerce.number().min(0).max(100),
+        interest_rate: z.coerce.number().min(0, 'Interest rate cannot be negative').max(100),
         interest_method: z.enum(['flat', 'reducing']).default('reducing'),
         interest_period: z.enum(['annual', 'monthly']).default('annual'),
         day_count_convention: z.enum(['actual_365', 'actual_360']).default('actual_365'),
@@ -399,15 +400,19 @@ router.post(
       req.body,
     );
 
+    if (data.tenure_months === 0 && data.tenure_days === 0) {
+      throw badRequest('Loan tenure must be at least 1 month or 1 day.');
+    }
+
     let product = null;
     if (data.product_id) {
-      product = await queryOne(
-        'SELECT * FROM loan_products WHERE id = ? AND society_id = ? LIMIT 1',
-        [data.product_id, req.user.society_id],
-      );
+      product = await queryOne('SELECT * FROM loan_products WHERE id = ? AND society_id = ?', [
+        data.product_id,
+        req.user.society_id,
+      ]);
       if (!product) throw notFound('Loan product not found');
       if (product.max_amount != null && Number(data.principal_amount) > Number(product.max_amount)) {
-        throw badRequest(`Requested amount exceeds product maximum of ${product.max_amount}`);
+        throw badRequest(`Loan amount exceeds product maximum of ₹${Number(product.max_amount).toLocaleString('en-IN')}`);
       }
       if (product.max_tenure_months != null && Number(data.tenure_months) > Number(product.max_tenure_months)) {
         throw badRequest(`Tenure months (${data.tenure_months}) exceeds product maximum of ${product.max_tenure_months} months`);
@@ -424,6 +429,11 @@ router.post(
           ? money((money(data.principal_amount) * Number(product.processing_fee_rate ?? 0)) / 100)
           : 0;
 
+    const roundingConfig = await resolveEffectiveRoundingPolicy(
+      req.user.society_id,
+      product?.id || null,
+      data.proposed_disbursement_date || today(),
+    );
     const result = calculateEmiSchedulePreview({
       principalAmount: data.principal_amount,
       annualRate: data.interest_rate,
@@ -437,6 +447,7 @@ router.post(
       interestCollectionPolicy: data.interest_collection_policy,
       upfrontDays: data.upfront_days ?? null,
       applicableCharges,
+      roundingConfig,
     });
 
     res.json({
@@ -450,6 +461,129 @@ router.post(
             late_penalty_rate: Number(product.late_penalty_rate ?? 0),
           }
         : null,
+    });
+  }),
+);
+
+router.post(
+  '/applications/pre-disbursement-preview',
+  requirePermission('loans', 'disburse'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        application_id: z.string().uuid(),
+        amount: z.coerce.number().finite().positive().optional(),
+        net_amount: z.coerce.number().finite().positive().optional(),
+        txn_date: z.string().optional().or(z.literal('')),
+        upfront_interest_enabled: z.boolean().optional().default(false),
+        upfront_interest_days: z.coerce.number().int().min(0).max(3650).optional(),
+        interest_collection_policy: z.enum(['periodic', 'upfront_only', 'upfront_and_periodic']).optional().default('periodic'),
+        day_count_convention: z.enum(['actual_365', 'actual_360']).optional(),
+      }),
+      req.body,
+    );
+    await requireApplication(req, data.application_id);
+    const app = await queryOne(
+      `SELECT la.*, lp.code AS product_code, lp.name AS product_name,
+              m.member_number, m.full_name AS member_full_name, m.mobile AS member_mobile
+         FROM loan_applications la
+         JOIN members m ON m.id = la.member_id
+         JOIN loan_products lp ON lp.id = la.product_id
+        WHERE la.id = ? AND la.society_id = ?`,
+      [data.application_id, req.user.society_id],
+    );
+    if (!app) throw notFound('Loan application not found');
+
+    const sumRow = await queryOne(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM loan_disbursements WHERE application_id = ? AND status = 'completed'`,
+      [app.id],
+    );
+    const completedTotal = money(sumRow?.total ?? 0);
+    const approved = money(app.approved_amount ?? app.requested_amount);
+    const remainingBefore = money(Math.max(0, approved - completedTotal));
+    const basePrincipal = remainingBefore > 0 ? remainingBefore : approved;
+
+    const collectionPolicy = data.interest_collection_policy || app.interest_collection_policy || 'periodic';
+    const upfrontEnabled = collectionPolicy !== 'periodic' && Boolean(data.upfront_interest_enabled);
+    const dayCount = data.day_count_convention || app.day_count_convention || 'actual_365';
+    const startDate = toIsoDate(data.txn_date) || toIsoDate(app.disbursed_date) || today();
+    const maturityDate = computeMaturityDate(startDate, Number(app.tenure_months || 0), Number(app.tenure_days || 0));
+    const totalTenureDays = Math.max(1, daysBetweenIso(startDate, maturityDate));
+    const upfrontDays = upfrontEnabled
+      ? Math.max(1, Math.round(Number(data.upfront_interest_days ?? (collectionPolicy === 'upfront_only' ? totalTenureDays : 30))))
+      : 0;
+
+    if (upfrontEnabled && collectionPolicy === 'upfront_and_periodic' && upfrontDays > totalTenureDays) {
+      throw badRequest(`Upfront interest period (${upfrontDays} days) cannot exceed total loan tenure (${totalTenureDays} days).`);
+    }
+
+    let grossAmount = money(data.amount ?? basePrincipal);
+    if (upfrontEnabled && data.net_amount != null) {
+      const maxCalc = computeUpfrontInterest({
+        principalAmount: basePrincipal,
+        annualRate: Number(app.interest_rate),
+        days: upfrontDays,
+        dayCountConvention: dayCount,
+      });
+      const reqNet = money(data.net_amount);
+      if (Math.abs(reqNet - maxCalc.netDisbursement) < 0.005) {
+        grossAmount = basePrincipal;
+      } else {
+        const dayBasis = dayCount === 'actual_360' ? 360 : 365;
+        const rateRatio = (Number(app.interest_rate) * upfrontDays) / (100 * dayBasis);
+        if (rateRatio >= 1) {
+          throw badRequest('Upfront interest rate/period cannot equal or exceed 100% of principal');
+        }
+        grossAmount = money(Math.min(basePrincipal, money(reqNet / (1 - rateRatio))));
+      }
+    } else if (grossAmount > basePrincipal) {
+      grossAmount = basePrincipal;
+    }
+
+    const rawPeriod = app.interest_period || 'annual';
+    const safePeriod = rawPeriod === 'monthly' && Number(app.interest_rate) * 12 <= 60 ? 'monthly' : 'annual';
+    const effectivePolicy = upfrontEnabled ? collectionPolicy : 'periodic';
+
+    const roundingConfig = app.emi_rounding_enabled
+      ? {
+          enabled: true,
+          rounding_method: app.emi_rounding_method || 'ceil_rupee',
+          treatment: app.emi_rounding_treatment || 'adjust_final_installment',
+        }
+      : await resolveEffectiveRoundingPolicy(req.user.society_id, app.product_id, startDate);
+
+    const result = calculateEmiSchedulePreview({
+      principalAmount: grossAmount,
+      annualRate: Number(app.interest_rate),
+      interestMethod: app.interest_method || 'reducing',
+      interestPeriod: safePeriod,
+      dayCountConvention: dayCount,
+      tenureMonths: Number(app.tenure_months || 0),
+      tenureDays: Number(app.tenure_days || 0),
+      frequency: app.repayment_frequency || 'monthly',
+      startDate,
+      firstDueDate: toIsoDate(app.first_due_date) || null,
+      weekday: app.repayment_weekday ?? null,
+      dayOfMonth: app.repayment_day_of_month ?? null,
+      interestCollectionPolicy: effectivePolicy,
+      upfrontDays: upfrontEnabled ? upfrontDays : 0,
+      applicableCharges: 0,
+      roundingConfig,
+    });
+
+    res.json({
+      ...result,
+      application: {
+        id: app.id,
+        application_number: app.application_number,
+        approved_amount: approved,
+        disbursed_amount: completedTotal,
+        remaining_amount: remainingBefore,
+        member_number: app.member_number,
+        member_full_name: app.member_full_name,
+        product_code: app.product_code,
+        product_name: app.product_name,
+      },
     });
   }),
 );
@@ -949,6 +1083,10 @@ router.post(
         let overdueAmount = 0;
         let nextDueDate = null;
         let nextInstallmentAmount = 0;
+        let nextOriginalEmi = 0;
+        let nextRoundOff = 0;
+        let nextPaidAmount = 0;
+        let nextScheduledPayable = 0;
 
         for (const s of list) {
           if (s.status === 'paid') continue;
@@ -965,6 +1103,10 @@ router.post(
           if (!nextDueDate) {
             nextDueDate = s.due_date;
             nextInstallmentAmount = due;
+            nextOriginalEmi = money(s.original_total_due ?? s.total_due);
+            nextRoundOff = money(s.round_off_amount ?? 0);
+            nextPaidAmount = money(s.paid_amount ?? 0);
+            nextScheduledPayable = money(s.total_due);
           }
         }
 
@@ -980,6 +1122,12 @@ router.post(
           overdue_amount: overdueAmount,
           next_due_date: nextDueDate,
           next_installment_amount: nextInstallmentAmount,
+          next_original_emi: nextOriginalEmi,
+          next_round_off: nextRoundOff,
+          next_paid_amount: nextPaidAmount,
+          next_scheduled_payable: nextScheduledPayable,
+          emi_rounding_enabled: Boolean(a.emi_rounding_enabled),
+          emi_rounding_treatment: a.emi_rounding_treatment || null,
         };
       }),
     );
@@ -999,14 +1147,22 @@ router.post(
       req.body,
     );
     await requireApplication(req, data.application_id);
+    const appRow = await queryOne(
+      'SELECT emi_rounding_enabled, emi_rounding_treatment FROM loan_applications WHERE id = ? LIMIT 1',
+      [data.application_id],
+    );
+    const roundingTreatment = appRow?.emi_rounding_enabled
+      ? (appRow.emi_rounding_treatment || 'adjust_final_installment')
+      : 'none';
     const schedules = await query(
       `SELECT * FROM loan_schedules WHERE application_id = ? AND status <> 'paid' ORDER BY installment_no ASC`,
       [data.application_id],
     );
-    const alloc = computeRepaymentAllocation(schedules, money(data.amount), money(data.penalty_component));
+    const alloc = computeRepaymentAllocation(schedules, money(data.amount), money(data.penalty_component), roundingTreatment);
     res.json({
       principal_allocation: alloc.principalTotal,
       interest_allocation: alloc.interestTotal,
+      round_off_allocation: alloc.roundOffTotal ?? 0,
       penalty_allocation: alloc.penaltyTotal,
       total_collection: money(data.amount),
       installments_covered: alloc.installmentsCovered,

@@ -13,6 +13,9 @@ import { migrateWalletTransfers } from './migrate-wallet-transfers.js';
 import { migrateCorrectionCentre } from './migrate-correction-centre.js';
 import { migrateAppVersion } from './migrate-app-version.js';
 import { migratePerformanceIndexes } from './migrate-performance-indexes.js';
+import { migrateStaffEmiNotifications } from './migrate-staff-emi-notifications.js';
+import { migrateEmiRounding } from './migrate-emi-rounding.js';
+import { migrateExpensesUpgrade } from './migrate-expenses-upgrade.js';
 
 const migrations = [
   migrateExpenses,
@@ -29,6 +32,9 @@ const migrations = [
   migrateCorrectionCentre,
   migrateAppVersion,
   migratePerformanceIndexes,
+  migrateStaffEmiNotifications,
+  migrateEmiRounding,
+  migrateExpensesUpgrade,
 ];
 
 // The expense and CA migrations insert grants referencing these existing roles.

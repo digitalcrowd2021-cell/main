@@ -3,18 +3,24 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { api } from "@/lib/api";
-import { ArrowLeft, Download, Printer } from "lucide-react";
+import { ArrowLeft, Download, Eye, Printer } from "lucide-react";
+import { toast } from "sonner";
 import { listShareCertificates } from "@/lib/shares.functions";
 import { useSession } from "@/hooks/use-session";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { exportToCsv, type ExportColumn } from "@/lib/export";
-import { printShareCertificate } from "@/lib/print";
+import {
+  buildBulkShareCertificatesHtml,
+  downloadBulkShareCertificatesPdf,
+  printShareCertificate,
+} from "@/lib/print";
 import { EditDateButton } from "@/components/edit-date-dialog";
 
 export const Route = createFileRoute("/_authenticated/shares/certificates")({
@@ -52,7 +58,24 @@ function CertificatesPage() {
   const { session } = useSession();
   const [status, setStatus] = useState("all");
   const [search, setSearch] = useState("");
+  const [previewCert, setPreviewCert] = useState<CertRow | null>(null);
+  const [busyPdfId, setBusyPdfId] = useState<string | null>(null);
   const fetchCerts = useServerFn(listShareCertificates);
+
+  const handleDownloadCertPdf = async (c: CertRow) => {
+    setBusyPdfId(c.id);
+    try {
+      await downloadBulkShareCertificatesPdf(
+        [{ cert: c, member: c.members }],
+        `${c.certificate_number}.pdf`,
+      );
+      toast.success(`Downloaded ${c.certificate_number}.pdf`);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to generate Share Certificate PDF");
+    } finally {
+      setBusyPdfId(null);
+    }
+  };
 
   const { data } = useQuery({
     queryKey: ["share-certificates", status],
@@ -159,9 +182,24 @@ function CertificatesPage() {
                         <Button
                           size="sm"
                           variant="outline"
+                          onClick={() => setPreviewCert(c)}
+                        >
+                          <Eye className="mr-1.5 size-4" /> Preview
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
                           onClick={() => printShareCertificate(session?.society ?? null, c, c.members)}
                         >
                           <Printer className="mr-1.5 size-4" /> Print
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyPdfId === c.id}
+                          onClick={() => void handleDownloadCertPdf(c)}
+                        >
+                          <Download className="mr-1.5 size-4" /> {busyPdfId === c.id ? "PDF…" : "PDF"}
                         </Button>
                         <EditDateButton
                           size="icon"
@@ -192,6 +230,46 @@ function CertificatesPage() {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog open={Boolean(previewCert)} onOpenChange={(o) => !o && setPreviewCert(null)}>
+        <DialogContent className="max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>
+              Share Certificate Preview — {previewCert?.certificate_number}
+            </DialogTitle>
+          </DialogHeader>
+          {previewCert && (
+            <div className="h-[70vh] overflow-hidden rounded-md border bg-muted/30">
+              <iframe
+                title={`Preview ${previewCert.certificate_number}`}
+                srcDoc={buildBulkShareCertificatesHtml([{ cert: previewCert, member: previewCert.members }])}
+                className="h-full w-full border-0"
+              />
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPreviewCert(null)}>
+              Close
+            </Button>
+            {previewCert && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => printShareCertificate(session?.society ?? null, previewCert, previewCert.members)}
+                >
+                  <Printer className="mr-1.5 size-4" /> Print
+                </Button>
+                <Button
+                  disabled={busyPdfId === previewCert.id}
+                  onClick={() => void handleDownloadCertPdf(previewCert)}
+                >
+                  <Download className="mr-1.5 size-4" /> {busyPdfId === previewCert.id ? "Generating…" : "Download PDF"}
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

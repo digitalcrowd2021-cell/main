@@ -289,9 +289,16 @@ export function MyQrCodePanel() {
   );
 }
 
-export function ScanAndPayPanel({ onResolved }: { onResolved: (receiver: ResolvedQrReceiver) => void }) {
+export function ScanAndPayPanel({
+  onResolved,
+  autoStartCamera = false,
+}: {
+  onResolved: (receiver: ResolvedQrReceiver) => void;
+  autoStartCamera?: boolean;
+}) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const active = useRef(false);
+  const autoStarted = useRef(false);
   const [resolving, setResolving] = useState(false);
   const scanner = useScanCamera((payload) => void handleDecoded(payload, false));
 
@@ -301,6 +308,13 @@ export function ScanAndPayPanel({ onResolved }: { onResolved: (receiver: Resolve
       active.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (autoStartCamera && !autoStarted.current) {
+      autoStarted.current = true;
+      scanner.start();
+    }
+  }, [autoStartCamera, scanner]);
 
   async function handleDecoded(rawPayload: string, fromGallery: boolean) {
     if (!active.current) return;

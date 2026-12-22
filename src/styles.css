@@ -232,7 +232,156 @@
 .uc-stagger > .uc-fade-up:nth-child(6) { animation-delay: 0.34s; }
 
 @media (prefers-reduced-motion: reduce) {
-  .uc-fade-up {
-    animation: none;
+  .uc-fade-up,
+  .uc-public-page-enter,
+  .uc-public-hero-fade,
+  .uc-public-float-slow,
+  .uc-public-bar-grow,
+  @keyframes ucPublicBarGrow {
+  from {
+    transform: scaleY(0.15);
+    opacity: 0.4;
   }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.uc-public-bar-grow {
+  transform-origin: bottom;
+  animation: ucPublicBarGrow 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.uc-public-reveal {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* Isolated Public Website Animations & Typography */
+@keyframes ucPublicPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ucPublicFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+.uc-public-page-enter {
+  animation: ucPublicPageEnter 260ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.uc-public-hero-fade {
+  animation: ucPublicPageEnter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.uc-public-hero-delay-1 {
+  animation-delay: 60ms;
+}
+
+.uc-public-hero-delay-2 {
+  animation-delay: 130ms;
+}
+
+.uc-public-hero-delay-3 {
+  animation-delay: 200ms;
+}
+
+.uc-public-float-slow {
+  animation: ucPublicFloatSlow 8s ease-in-out infinite;
+}
+
+@keyframes ucPublicBarGrow {
+  from {
+    transform: scaleY(0.15);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.uc-public-bar-grow {
+  transform-origin: bottom;
+  animation: ucPublicBarGrow 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.uc-public-reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 420ms cubic-bezier(0.2, 0, 0, 1), transform 420ms cubic-bezier(0.2, 0, 0, 1);
+  will-change: opacity, transform;
+}
+
+.uc-public-reveal[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.uc-public-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.uc-public-faq-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms ease-out;
+}
+
+.uc-public-faq[open] .uc-public-faq-body {
+  grid-template-rows: 1fr;
+}
+
+.uc-public-faq-inner {
+  overflow: hidden;
+}
+
+/* Home V3 Navigation Underline & Hero Crossfade */
+.uc-v3-nav-link {
+  position: relative;
+}
+
+.uc-v3-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -4px;
+  width: 100%;
+  height: 2px;
+  background-color: #4F46E5;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 240ms ease-out;
+}
+
+.uc-v3-nav-link:hover::after,
+.uc-v3-nav-link.is-active::after {
+  transform: scaleX(1);
+}
+
+.uc-v3-hero-slide {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 600ms ease-in-out;
+}
+
+.uc-v3-hero-slide.is-active {
+  opacity: 1;
+  pointer-events: auto;
 }

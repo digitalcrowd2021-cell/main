@@ -1,5 +1,6 @@
-import { execute, query, queryOne } from '../db.js';
-import { newId } from '../lib/util.js';
+import { execute, query, queryOne, transaction } from '../db.js';
+import { newId, today } from '../lib/util.js';
+import { recognizeUpfrontInterestForLoan } from './loans.js';
 
 async function ensureColumn(table, column, definition) {
   const exists = await queryOne(
@@ -124,6 +125,7 @@ export async function migrateCaUpgrade() {
     { code: '4210', name: 'Audit Fee Income', account_type: 'income' },
     { code: '4300', name: 'Penalty & Late Fee Income', account_type: 'income' },
     { code: '5000', name: 'Interest Expense on Deposits', account_type: 'expense' },
+    { code: '5101', name: 'Registration Challans / Fees', account_type: 'expense' },
     { code: '5700', name: 'Audit Fees', account_type: 'expense' },
   ];
   const societies = await query('SELECT id FROM societies');
@@ -207,6 +209,33 @@ export async function migrateCaUpgrade() {
         [newId(), roleCode, mod, act, roleCode],
       );
     }
+  }
+
+  // 6. Standardize Financial Year start to April 1 (Indian statutory FY) when left at operations start date or NULL
+  await execute(
+    `UPDATE societies
+        SET financial_year_start = '2026-04-01'
+      WHERE financial_year_start IS NULL OR financial_year_start = '2026-09-21'`,
+  );
+
+  // 7. Idempotent backfill: recognize earned upfront interest (2410 -> 4000) for already-closed upfront loans
+  const closedUpfrontLoans = await query(
+    `SELECT la.id, la.society_id, la.member_id, la.application_number,
+            COALESCE(MAX(lr.txn_date), DATE(la.updated_at)) AS close_date
+       FROM loan_applications la
+       JOIN loan_disbursements ld ON ld.application_id = la.id
+       LEFT JOIN loan_repayments lr ON lr.application_id = la.id AND lr.is_reversed = 0
+      WHERE la.status = 'closed'
+        AND ld.status = 'completed'
+        AND ld.upfront_interest_enabled = 1
+        AND ld.upfront_interest_amount > 0
+        AND ld.interest_destination_code = '2410'
+      GROUP BY la.id, la.society_id, la.member_id, la.application_number, la.updated_at`,
+  );
+  for (const app of closedUpfrontLoans) {
+    await transaction(async (tx) => {
+      await recognizeUpfrontInterestForLoan(tx, null, app, app.close_date || today(), null);
+    });
   }
 
   console.log('[migrate] CA audit, loan frequency, FD rates & period lock schema verified.');

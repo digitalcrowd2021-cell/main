@@ -1,31 +1,36 @@
-import { useState, useId } from "react";
+import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { api } from "@/lib/api";
 import {
+  AlertCircle,
+  BookOpen,
+  Building,
+  CheckCircle2,
   Download,
+  Edit3,
+  Eye,
   FileSpreadsheet,
   FileText,
-  Filter,
+  History,
+  MoreHorizontal,
   Plus,
   Printer,
-  Receipt,
   RotateCcw,
   Search,
   Undo2,
   Wallet,
-  Building,
-  AlertCircle,
-  CheckCircle2,
-  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  listExpenses,
-  listExpenseAccounts,
-  getExpenseCashBalance,
   createExpense,
+  editExpense,
+  getExpenseCashBalance,
+  getExpenseDetails,
+  listExpenseAccounts,
+  listExpenses,
+  listExpenseStaff,
   reverseExpense,
   type ExpenseItem,
 } from "@/lib/expenses.functions";
@@ -44,14 +49,20 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { AmountInWords } from "@/components/ui/amount-in-words";
 import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
 import { recentFinancialYears } from "@/lib/fy";
-import { printExpenseVoucher } from "@/lib/print";
+import { downloadExpenseVoucherPdf, printExpenseVoucher } from "@/lib/print";
 
 export const Route = createFileRoute("/_authenticated/expenses")({
   head: () => ({
@@ -59,15 +70,8 @@ export const Route = createFileRoute("/_authenticated/expenses")({
       { title: "Expense Management | Co-operative Society Management System" },
       {
         name: "description",
-        content: "Record society expenses, automatic voucher generation, double-entry posting, and cash book validation.",
+        content: "Complete expense history, editing, CPV/BPV payment vouchers, and accounting reconciliation.",
       },
-      { property: "og:title", content: "Expense Entry Module" },
-      {
-        property: "og:description",
-        content: "Record expenses, print payment vouchers, track cash/bank disbursements and reverse entries.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: () => (
@@ -85,799 +89,1100 @@ export const Route = createFileRoute("/_authenticated/expenses")({
   ),
 });
 
+function newIdemKey() {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `exp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+const INSTRUMENTS = [
+  { value: "cash", label: "Cash" },
+  { value: "bank_transfer", label: "Bank Transfer" },
+  { value: "neft", label: "NEFT" },
+  { value: "rtgs", label: "RTGS" },
+  { value: "imps", label: "IMPS" },
+  { value: "upi", label: "UPI" },
+  { value: "cheque", label: "Cheque" },
+];
+
 function ExpensesPage() {
-  const { session, can } = useSession();
+  const { session, can, roles } = useSession();
   const queryClient = useQueryClient();
+  const isSuperAdmin = roles.includes("super_admin");
+  const canCreate = can("expenses", "create") || can("expenses", "manage") || can("accounting", "create");
+  const canEdit = isSuperAdmin || can("expenses", "edit") || can("expenses", "manage") || can("accounting", "edit");
+  const canCancel = isSuperAdmin || can("expenses", "reverse") || can("expenses", "manage") || can("accounting", "approve");
 
   const years = recentFinancialYears(5, session?.society?.financial_year_start ?? null);
-  const [fyIndex, setFyIndex] = useState("0");
-  const fy = years[Number(fyIndex)] ?? years[0]!;
+  const todayIso = new Date().toISOString().slice(0, 10);
 
+  // Date & Filter State
+  const [datePreset, setDatePreset] = useState<"all" | "today" | "week" | "month" | "fy" | "custom">("fy");
+  const [fyIndex, setFyIndex] = useState("0");
+  const [customFrom, setCustomFrom] = useState(() => `${todayIso.slice(0, 7)}-01`);
+  const [customTo, setCustomTo] = useState(todayIso);
   const [search, setSearch] = useState("");
   const [selectedAccount, setSelectedAccount] = useState("all");
   const [selectedMode, setSelectedMode] = useState("all");
+  const [selectedInstrument, setSelectedInstrument] = useState("all");
+  const [selectedStatus, setSelectedStatus] = useState("all");
+  const [selectedStaff, setSelectedStaff] = useState("all");
+  const [sortBy, setSortBy] = useState<"expense_date" | "amount" | "voucher_number" | "created_at">("expense_date");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [page, setPage] = useState(1);
+  const limit = 25;
 
-  // Record Expense Dialog State
+  const effectiveRange = useMemo(() => {
+    if (datePreset === "all") return { from: undefined, to: undefined };
+    if (datePreset === "today") return { from: todayIso, to: todayIso };
+    if (datePreset === "week") {
+      const d = new Date();
+      d.setDate(d.getDate() - 6);
+      return { from: d.toISOString().slice(0, 10), to: todayIso };
+    }
+    if (datePreset === "month") return { from: `${todayIso.slice(0, 7)}-01`, to: todayIso };
+    if (datePreset === "fy") {
+      const fy = years[Number(fyIndex)] ?? years[0]!;
+      return { from: fy.start, to: fy.end };
+    }
+    return { from: customFrom || undefined, to: customTo || undefined };
+  }, [datePreset, fyIndex, years, customFrom, customTo, todayIso]);
+
+  // Create Dialog State
   const [openCreate, setOpenCreate] = useState(false);
-  const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [accountId, setAccountId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [paymentMode, setPaymentMode] = useState<"cash" | "bank">("cash");
-  const [paidTo, setPaidTo] = useState("");
-  const [referenceNo, setReferenceNo] = useState("");
-  const [remarks, setRemarks] = useState("");
+  const [expDate, setExpDate] = useState(todayIso);
+  const [expAccount, setExpAccount] = useState("");
+  const [expCategory, setExpCategory] = useState("");
+  const [expAmount, setExpAmount] = useState("");
+  const [expMode, setExpMode] = useState<"cash" | "bank">("cash");
+  const [expInstrument, setExpInstrument] = useState("cash");
+  const [expPaidTo, setExpPaidTo] = useState("");
+  const [expRef, setExpRef] = useState("");
+  const [expRemarks, setExpRemarks] = useState("");
+  const [expDocName, setExpDocName] = useState("");
+  const [expDocData, setExpDocData] = useState("");
+  const [idemKey, setIdemKey] = useState(newIdemKey);
 
-  // Reversal Dialog State
-  const [reversalTarget, setReversalTarget] = useState<ExpenseItem | null>(null);
-  const [reversalReason, setReversalReason] = useState("");
-  const [reversalDate, setReversalDate] = useState(() => new Date().toISOString().slice(0, 10));
+  // Edit Dialog + Confirmation State
+  const [editTarget, setEditTarget] = useState<ExpenseItem | null>(null);
+  const [editConfirmOpen, setEditConfirmOpen] = useState(false);
+  const [editReason, setEditReason] = useState("");
 
-  // Server functions
-  const fetchExpenses = useServerFn(listExpenses);
+  // Details / History / Journal / Cancel Modals
+  const [detailExpenseId, setDetailExpenseId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<"details" | "history" | "journal">("details");
+  const [cancelTarget, setCancelTarget] = useState<ExpenseItem | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+
+  const fetchList = useServerFn(listExpenses);
   const fetchAccounts = useServerFn(listExpenseAccounts);
-  const fetchCashBalance = useServerFn(getExpenseCashBalance);
-  const submitExpense = useServerFn(createExpense);
-  const submitReversal = useServerFn(reverseExpense);
+  const fetchStaff = useServerFn(listExpenseStaff);
+  const fetchBalance = useServerFn(getExpenseCashBalance);
+  const fetchDetails = useServerFn(getExpenseDetails);
+  const submitCreate = useServerFn(createExpense);
+  const submitEdit = useServerFn(editExpense);
+  const submitReverse = useServerFn(reverseExpense);
 
-  const { data: accountsData } = useQuery({
+  const accountsQuery = useQuery({
     queryKey: ["expense-accounts"],
-    queryFn: () =>
-      typeof window !== "undefined"
-        ? api.get<Awaited<ReturnType<typeof fetchAccounts>>>("/expenses/accounts")
-        : fetchAccounts({}),
+    queryFn: () => fetchAccounts(),
   });
-
-  const { data: cashData, isLoading: cashLoading, isError: cashError, refetch: refetchCash } = useQuery({
+  const staffQuery = useQuery({
+    queryKey: ["expense-staff"],
+    queryFn: () => fetchStaff(),
+  });
+  const balanceQuery = useQuery({
     queryKey: ["expense-cash-balance"],
+    queryFn: () => fetchBalance(),
+    refetchInterval: 30_000,
+  });
+
+  const listQuery = useQuery({
+    queryKey: [
+      "expenses-list",
+      effectiveRange.from,
+      effectiveRange.to,
+      search,
+      selectedAccount,
+      selectedMode,
+      selectedInstrument,
+      selectedStatus,
+      selectedStaff,
+      sortBy,
+      sortDir,
+      page,
+    ],
     queryFn: () =>
-      typeof window !== "undefined"
-        ? api.get<Awaited<ReturnType<typeof fetchCashBalance>>>("/expenses/cash-balance")
-        : fetchCashBalance({}),
+      fetchList({
+        data: {
+          from: effectiveRange.from,
+          to: effectiveRange.to,
+          search: search.trim() || undefined,
+          account_id: selectedAccount,
+          payment_mode: selectedMode,
+          payment_instrument: selectedInstrument,
+          status: selectedStatus,
+          staff_id: selectedStaff,
+          sort_by: sortBy,
+          sort_dir: sortDir,
+          page,
+          limit,
+        },
+      }),
   });
 
-  const expensesQuery = useQuery({
-    queryKey: ["expenses", fy.start, fy.end, search, selectedAccount, selectedMode],
-    queryFn: () => {
-      const payload = {
-        from: fy.start,
-        to: fy.end,
-        search: search.trim() || undefined,
-        account_id: selectedAccount !== "all" ? selectedAccount : undefined,
-        payment_mode: selectedMode !== "all" ? selectedMode : undefined,
-      };
-      return typeof window !== "undefined"
-        ? api.post<Awaited<ReturnType<typeof fetchExpenses>>>("/expenses/list", payload)
-        : fetchExpenses({ data: payload });
-    },
+  const detailsQuery = useQuery({
+    queryKey: ["expense-details", detailExpenseId],
+    queryFn: () => fetchDetails({ data: { expense_id: detailExpenseId! } }),
+    enabled: Boolean(detailExpenseId),
   });
 
-  const accounts = accountsData ?? [];
-  const rows = expensesQuery.data?.items ?? [];
-  const totals = expensesQuery.data?.totals ?? {
-    totalAmount: 0,
-    reversedAmount: 0,
-    cashTotal: 0,
-    bankTotal: 0,
-    count: 0,
-    availableCash: 0,
+  const accounts = accountsQuery.data ?? [];
+  const staffList = staffQuery.data ?? [];
+  const items = listQuery.data?.items ?? [];
+  const totals = listQuery.data?.totals;
+  const availableCash = balanceQuery.data?.cash ?? totals?.availableCash ?? 0;
+  const availableBank = balanceQuery.data?.bank ?? totals?.availableBank ?? 0;
+
+  const invalidateAll = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["expenses-list"] }),
+      queryClient.invalidateQueries({ queryKey: ["expense-cash-balance"] }),
+      queryClient.invalidateQueries({ queryKey: ["expense-details"] }),
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+    ]);
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1_500_000) {
+      toast.error("Attachment must be under 1.5 MB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setExpDocName(file.name);
+      setExpDocData(String(reader.result || ""));
+    };
+    reader.readAsDataURL(file);
   };
 
-  const liveCash = cashData?.cash ?? totals.availableCash;
-  const liveBank = cashData?.bank ?? 0;
-  const selectedAvailable = paymentMode === "cash" ? liveCash : liveBank;
-  const numAmount = Number(amount) || 0;
-  const isBalanceInsufficient = !cashLoading && !cashError && numAmount > 0 && numAmount > selectedAvailable;
-
   const createMutation = useMutation({
-    mutationFn: (values: {
-      expense_date: string;
-      account_id: string;
-      amount: number;
-      payment_mode: "cash" | "bank";
-      paid_to: string;
-      reference_no: string;
-      remarks: string;
-    }) => submitExpense({ data: values }),
-    onSuccess: (res) => {
-      toast.success(`Expense voucher ${res.voucher_number} recorded successfully!`, {
-        action: {
-          label: "Print Voucher",
-          onClick: () => {
-            const acc = accounts.find((a) => a.id === accountId);
-            printExpenseVoucher(session?.society, {
-              voucher_number: res.voucher_number,
-              expense_date: res.expense_date,
-              account_name: acc?.name ?? res.account_name,
-              account_code: acc?.code,
-              amount: res.amount,
-              payment_mode: paymentMode,
-              paid_to: paidTo,
-              reference_no: res.reference_no || referenceNo || `REF-${res.voucher_number}`,
-              remarks,
-              created_by_name: session?.profile?.full_name,
-            });
-          },
+    mutationFn: () =>
+      submitCreate({
+        data: {
+          expense_date: expDate,
+          account_id: expAccount,
+          expense_category: expCategory,
+          amount: Number(expAmount),
+          payment_mode: expMode,
+          payment_instrument: expInstrument,
+          paid_to: expPaidTo,
+          reference_no: expRef,
+          remarks: expRemarks,
+          supporting_doc_name: expDocName,
+          supporting_doc_data: expDocData,
+          idempotency_key: idemKey,
         },
-      });
+      }),
+    onSuccess: async (res) => {
+      toast.success(`Expense recorded — Voucher ${res.voucher_number}`);
       setOpenCreate(false);
-      resetForm();
-      queryClient.invalidateQueries({ queryKey: ["expenses"] });
-      queryClient.invalidateQueries({ queryKey: ["expense-cash-balance"] });
-      queryClient.invalidateQueries({ queryKey: ["wallet-summary"] });
-      queryClient.invalidateQueries({ queryKey: ["trial-balance"] });
-      queryClient.invalidateQueries({ queryKey: ["journal"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      setExpAmount("");
+      setExpPaidTo("");
+      setExpRef("");
+      setExpRemarks("");
+      setExpDocName("");
+      setExpDocData("");
+      setIdemKey(newIdemKey());
+      await invalidateAll();
     },
-    onError: (err: any) => {
-      toast.error(err.message || "Failed to record expense");
-    },
+    onError: (err: Error) => toast.error(err.message || "Failed to record expense"),
   });
 
-  const reverseMutation = useMutation({
-    mutationFn: (values: { expense_id: string; reason: string; txn_date: string }) =>
-      submitReversal({ data: values }),
-    onSuccess: (res) => {
-      toast.success(`Expense voucher ${res.voucher_number} has been reversed.`);
-      setReversalTarget(null);
-      setReversalReason("");
-      queryClient.invalidateQueries({ queryKey: ["expenses"] });
-      queryClient.invalidateQueries({ queryKey: ["expense-cash-balance"] });
-      queryClient.invalidateQueries({ queryKey: ["wallet-summary"] });
-      queryClient.invalidateQueries({ queryKey: ["trial-balance"] });
-      queryClient.invalidateQueries({ queryKey: ["journal"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["corrections"] });
+  const editMutation = useMutation({
+    mutationFn: () =>
+      submitEdit({
+        data: {
+          expense_id: editTarget!.id,
+          expense_date: expDate,
+          account_id: expAccount,
+          expense_category: expCategory,
+          amount: Number(expAmount),
+          payment_mode: expMode,
+          payment_instrument: expInstrument,
+          paid_to: expPaidTo,
+          reference_no: expRef,
+          remarks: expRemarks,
+          supporting_doc_name: expDocName,
+          supporting_doc_data: expDocData,
+          edit_reason: editReason.trim(),
+        },
+      }),
+    onSuccess: async (res) => {
+      toast.success(`Expense updated — Voucher ${res.voucher_number}`);
+      setEditConfirmOpen(false);
+      setEditTarget(null);
+      setEditReason("");
+      await invalidateAll();
     },
-    onError: (err: any) => {
-      toast.error(err.message || "Failed to reverse expense");
-    },
+    onError: (err: Error) => toast.error(err.message || "Failed to update expense"),
   });
 
-  function handleAutoGenerateRefNo() {
-    const d = new Date(expenseDate || new Date());
-    const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    setReferenceNo(`BILL-${ymd}-${rand}`);
-  }
+  const cancelMutation = useMutation({
+    mutationFn: () =>
+      submitReverse({
+        data: {
+          expense_id: cancelTarget!.id,
+          reason: cancelReason.trim(),
+          txn_date: todayIso,
+        },
+      }),
+    onSuccess: async (res) => {
+      toast.success(`Expense cancelled — ${res.voucher_number}`);
+      setCancelTarget(null);
+      setCancelReason("");
+      await invalidateAll();
+    },
+    onError: (err: Error) => toast.error(err.message || "Failed to cancel expense"),
+  });
 
-  function resetForm() {
-    setExpenseDate(new Date().toISOString().slice(0, 10));
-    setAccountId("");
-    setAmount("");
-    setPaymentMode("cash");
-    setPaidTo("");
-    setReferenceNo("");
-    setRemarks("");
-  }
+  const openEditDialog = (item: ExpenseItem) => {
+    setEditTarget(item);
+    setExpDate(String(item.expense_date).slice(0, 10));
+    setExpAccount(item.account_id);
+    setExpCategory(item.expense_category || item.account_name);
+    setExpAmount(String(item.amount));
+    setExpMode(item.payment_mode);
+    setExpInstrument(item.payment_instrument || item.payment_mode);
+    setExpPaidTo(item.paid_to || "");
+    setExpRef(item.reference_no || "");
+    setExpRemarks(item.remarks || "");
+    setExpDocName(item.supporting_doc_name || "");
+    setExpDocData(item.supporting_doc_data || "");
+    setEditReason("");
+  };
 
-  function handleCreateSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!accountId) {
-      toast.error("Please select an expense account");
-      return;
-    }
-    if (numAmount <= 0) {
-      toast.error("Please enter an amount greater than zero");
-      return;
-    }
-    if (isBalanceInsufficient) {
-      toast.error(
-        `Insufficient ${paymentMode === "cash" ? "Cash in Hand" : "Bank balance"}. Available: ${formatCurrency(selectedAvailable)}, Required: ${formatCurrency(numAmount)}.`,
-      );
-      return;
-    }
+  // Validate effective available balance on edit (accounting for original reversal)
+  const parsedAmount = Number(expAmount || 0);
+  const editEffectiveAvailable = editTarget
+    ? editTarget.payment_mode === expMode
+      ? (expMode === "bank" ? availableBank : availableCash) + Number(editTarget.amount)
+      : expMode === "bank"
+        ? availableBank
+        : availableCash
+    : expMode === "bank"
+      ? availableBank
+      : availableCash;
 
-    createMutation.mutate({
-      expense_date: expenseDate,
-      account_id: accountId,
-      amount: numAmount,
-      payment_mode: paymentMode,
-      paid_to: paidTo.trim(),
-      reference_no: referenceNo.trim(),
-      remarks: remarks.trim(),
-    });
-  }
-
-  function handleReverseSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!reversalTarget) return;
-    if (reversalReason.trim().length < 5) {
-      toast.error("Please provide a valid reason (minimum 5 characters)");
-      return;
-    }
-    reverseMutation.mutate({
-      expense_id: reversalTarget.id,
-      reason: reversalReason.trim(),
-      txn_date: reversalDate,
-    });
-  }
+  const isInsufficient = parsedAmount > editEffectiveAvailable + 0.005;
 
   const exportColumns: ExportColumn<ExpenseItem>[] = [
-    { header: "Date", value: (r) => formatDate(r.expense_date) },
+    { header: "Expense ID", value: (r) => r.expense_number },
     { header: "Voucher No.", value: (r) => r.voucher_number },
-    { header: "Account Head", value: (r) => `${r.account_code ? `[${r.account_code}] ` : ""}${r.account_name}` },
-    { header: "Paid To", value: (r) => r.paid_to ?? "—" },
-    { header: "Mode", value: (r) => r.payment_mode.toUpperCase() },
-    { header: "Bill/Ref No.", value: (r) => r.reference_no ?? "—" },
-    { header: "Remarks", value: (r) => r.remarks ?? "—" },
+    { header: "Expense Date", value: (r) => r.expense_date },
+    { header: "Category", value: (r) => r.expense_category },
+    { header: "Account Head", value: (r) => `${r.account_code} - ${r.account_name}` },
+    { header: "Description", value: (r) => r.remarks || r.paid_to || "" },
     { header: "Amount", value: (r) => r.amount },
-    { header: "Status", value: (r) => (r.is_reversed ? `REVERSED (${r.reversal_reason ?? ""})` : "Active") },
-    { header: "Entered By", value: (r) => r.created_by_name ?? "—" },
+    { header: "Payment Source", value: (r) => (r.payment_mode === "bank" ? "Bank Account (1010)" : "Cash in Hand (1000)") },
+    { header: "Payment Mode", value: (r) => r.payment_instrument },
+    { header: "Reference No.", value: (r) => r.reference_no || "" },
+    { header: "Created By", value: (r) => r.created_by_name || "" },
+    { header: "Last Updated By", value: (r) => r.updated_by_name || "" },
+    { header: "Status", value: (r) => r.status },
   ];
 
-  const canManage = can("expenses", "manage") || can("expenses", "create") || can("accounting", "manage");
-  const canReverse = can("expenses", "reverse") || can("expenses", "manage") || can("accounting", "approve");
+  const handleExport = async (kind: "csv" | "pdf") => {
+    const allRes = await fetchList({
+      data: {
+        from: effectiveRange.from,
+        to: effectiveRange.to,
+        search: search.trim() || undefined,
+        account_id: selectedAccount,
+        payment_mode: selectedMode,
+        payment_instrument: selectedInstrument,
+        status: selectedStatus,
+        staff_id: selectedStaff,
+        sort_by: sortBy,
+        sort_dir: sortDir,
+        page: 1,
+        limit: 500,
+      },
+    });
+    const exportRows = allRes.items ?? [];
+    const fname = `expenses-${datePreset}-${todayIso}`;
+    if (kind === "csv") {
+      exportToCsv(fname, exportColumns, exportRows);
+    } else {
+      exportToPdf(
+        {
+          societyName: session?.society?.name || "Unity Credit Co-operative Society",
+          reportTitle: "Expense History Report",
+          range: effectiveRange.from && effectiveRange.to ? `${effectiveRange.from} to ${effectiveRange.to}` : "All History",
+        },
+        exportColumns,
+        exportRows,
+      );
+    }
+  };
+
+  const totalCount = totals?.count ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
   return (
-    <>
+    <div className="space-y-6">
       <PageHeader
-        title="Expense Register"
-        description="Record operating and administrative expenses with automatic double-entry journal vouchers and cash-in-hand validation."
+        title="Expense Management & History"
+        description="Complete expense ledger, CPV/BPV payment vouchers, audited editing, and accounting reconciliation."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Select value={fyIndex} onValueChange={setFyIndex}>
-              <SelectTrigger className="w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {years.map((y, i) => (
-                  <SelectItem key={y.start} value={String(i)}>
-                    {y.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => exportToCsv(`expenses-${fy.label}`, exportColumns, rows)}
-            >
-              <FileSpreadsheet className="mr-2 size-4 text-emerald-600" /> Excel/CSV
+            <Button variant="outline" size="sm" onClick={() => void handleExport("csv")}>
+              <FileSpreadsheet className="mr-1.5 size-4" /> Excel/CSV
             </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                exportToPdf(
-                  {
-                    societyName: session?.society?.name ?? "Unity Co-operative Society Ltd.",
-                    reportTitle: `Expenses Register (${fy.label})`,
-                    range: `${formatDate(fy.start)} to ${formatDate(fy.end)}`,
-                    generatedBy: session?.profile?.full_name ?? undefined,
-                  },
-                  exportColumns,
-                  rows,
-                )
-              }
-            >
-              <FileText className="mr-2 size-4 text-rose-600" /> PDF
+            <Button variant="outline" size="sm" onClick={() => void handleExport("pdf")}>
+              <FileText className="mr-1.5 size-4" /> Export PDF
             </Button>
-
-            {canManage && (
-              <Dialog open={openCreate} onOpenChange={(o) => { setOpenCreate(o); if (o) refetchCash(); }}>
-                <DialogTrigger asChild>
-                  <Button className="bg-primary text-primary-foreground shadow-sm">
-                    <Plus className="mr-2 size-4" /> Record Expense
-                  </Button>
-                </DialogTrigger>
-                <DialogContent className="max-w-lg">
-                  <DialogHeader>
-                    <DialogTitle className="flex items-center gap-2">
-                      <Receipt className="size-5 text-primary" /> Record New Expense
-                    </DialogTitle>
-                    <DialogDescription>
-                      Debits the chosen expense account and credits Cash or Bank automatically.
-                    </DialogDescription>
-                  </DialogHeader>
-
-                  <form onSubmit={handleCreateSubmit} className="space-y-4 pt-2">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <Label htmlFor="expense-date">Expense Date *</Label>
-                        <Input
-                          id="expense-date"
-                          type="date"
-                          required
-                          value={expenseDate}
-                          onChange={(e) => setExpenseDate(e.target.value)}
-                        />
-                      </div>
-                      <div>
-                        <Label htmlFor="payment-mode">Payment Mode *</Label>
-                        <Select
-                          value={paymentMode}
-                          onValueChange={(v) => setPaymentMode(v as "cash" | "bank")}
-                        >
-                          <SelectTrigger id="payment-mode">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="cash">💵 Cash in Hand</SelectItem>
-                            <SelectItem value="bank">🏦 Bank Account</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <AmountInWords value={amount} />
-                    </div>
-
-                    <div
-                      className={`flex items-center justify-between rounded-md border p-2.5 text-xs ${
-                        isBalanceInsufficient
-                          ? "border-destructive/40 bg-destructive/10 text-destructive"
-                          : "border-primary/20 bg-primary/5 text-primary"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        {paymentMode === "cash" ? (
-                          <Wallet className="size-4 shrink-0" />
-                        ) : (
-                          <Building className="size-4 shrink-0" />
-                        )}
-                        <span>
-                          Available {paymentMode === "cash" ? "Cash in Hand" : "Bank Balance"}:{" "}
-                          <strong>
-                            {cashLoading
-                              ? "Loading…"
-                              : cashError
-                                ? "Unavailable"
-                                : formatCurrency(selectedAvailable)}
-                          </strong>
-                        </span>
-                      </div>
-                      {isBalanceInsufficient && (
-                        <span className="font-semibold text-destructive">
-                          ⚠️ Insufficient {paymentMode === "cash" ? "cash" : "bank"}!
-                        </span>
-                      )}
-                    </div>
-
-                    <div>
-                      <Label htmlFor="expense-account">Account Head (Expense / Fixed Asset) *</Label>
-                      <Select value={accountId} onValueChange={setAccountId}>
-                        <SelectTrigger id="expense-account">
-                          <SelectValue placeholder="Select expense or fixed asset head..." />
-                        </SelectTrigger>
-                        <SelectContent className="max-h-60">
-                          {accounts.map((acc) => (
-                            <SelectItem key={acc.id} value={acc.id}>
-                              {acc.name} ({acc.code}){acc.account_type === "asset" ? " • Fixed Asset" : ""}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div>
-                      <Label htmlFor="expense-amount">Amount (₹) *</Label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-2.5 text-sm font-semibold text-muted-foreground">₹</span>
-                        <Input
-                          id="expense-amount"
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          required
-                          placeholder="0.00"
-                          className="pl-7 font-medium tabular-nums"
-                          value={amount}
-                          onChange={(e) => setAmount(e.target.value)}
-                        />
-                      </div>
-                      <AmountInWords value={amount} />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <Label htmlFor="paid-to">Paid To (Beneficiary / Vendor)</Label>
-                        <Input
-                          id="paid-to"
-                          placeholder="e.g. Landlord, Office Mart"
-                          value={paidTo}
-                          onChange={(e) => setPaidTo(e.target.value)}
-                        />
-                      </div>
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <Label htmlFor="ref-no">Bill / Reference No.</Label>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleAutoGenerateRefNo}
-                            className="h-6 px-1.5 text-xs text-primary hover:text-primary/90 flex items-center gap-1 font-medium"
-                            title="Auto generate Bill / Reference Number"
-                          >
-                            <Sparkles className="size-3" /> Auto Generate
-                          </Button>
-                        </div>
-                        <Input
-                          id="ref-no"
-                          placeholder="e.g. INV-9842 or auto-generated"
-                          value={referenceNo}
-                          onChange={(e) => setReferenceNo(e.target.value)}
-                        />
-                        <p className="mt-1 text-[11px] text-muted-foreground">
-                          Click "Auto Generate" or leave empty to auto-assign from voucher.
-                        </p>
-                      </div>
-                      <AmountInWords value={amount} />
-                    </div>
-
-                    <div>
-                      <Label htmlFor="remarks">Narration / Remarks</Label>
-                      <Textarea
-                        id="remarks"
-                        rows={2}
-                        placeholder="Details of the payment..."
-                        value={remarks}
-                        onChange={(e) => setRemarks(e.target.value)}
-                      />
-                    </div>
-
-                    {isBalanceInsufficient && (
-                      <p className="rounded bg-destructive/10 p-2 text-xs font-medium text-destructive">
-                        Cannot record expense: The entered amount ({formatCurrency(numAmount)}) exceeds the available{" "}
-                        {paymentMode === "cash" ? "cash in hand" : "bank balance"} ({formatCurrency(selectedAvailable)}).
-                      </p>
-                    )}
-
-                    <DialogFooter className="pt-2">
-                      <Button type="button" variant="outline" onClick={() => setOpenCreate(false)}>
-                        Cancel
-                      </Button>
-                      <Button
-                        type="submit"
-                        loading={createMutation.isPending}
-                        loadingText="Posting…"
-                        disabled={createMutation.isPending || isBalanceInsufficient || !accountId || numAmount <= 0}
-                      >
-                        Record &amp; Post Voucher
-                      </Button>
-                    </DialogFooter>
-                  </form>
-                </DialogContent>
-              </Dialog>
+            {canCreate && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setExpDate(todayIso);
+                  setExpAccount(accounts[0]?.id ?? "");
+                  setExpCategory(accounts[0]?.name ?? "");
+                  setExpAmount("");
+                  setExpMode("cash");
+                  setExpInstrument("cash");
+                  setExpPaidTo("");
+                  setExpRef("");
+                  setExpRemarks("");
+                  setExpDocName("");
+                  setExpDocData("");
+                  setIdemKey(newIdemKey());
+                  setOpenCreate(true);
+                }}
+              >
+                <Plus className="mr-1.5 size-4" /> Record Expense
+              </Button>
             )}
           </div>
         }
       />
 
-      {/* Summary KPI Cards */}
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 5 Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Card>
           <CardContent className="p-4">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs uppercase tracking-wide font-medium">Total Expenses</span>
-              <Receipt className="size-4 text-primary" />
-            </div>
-            <p className="mt-2 text-2xl font-bold tabular-nums text-foreground">
-              {formatCurrency(totals.totalAmount)}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {totals.count} voucher(s) in {fy.label}
-            </p>
+            <p className="text-xs font-medium text-muted-foreground">Total Active Expenses</p>
+            <p className="mt-1 text-xl font-bold tabular-nums">{formatCurrency(totals?.totalAmount ?? 0)}</p>
           </CardContent>
         </Card>
-
         <Card>
           <CardContent className="p-4">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs uppercase tracking-wide font-medium">Cash Paid</span>
-              <Wallet className="size-4 text-emerald-600" />
-            </div>
-            <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-700">
-              {formatCurrency(totals.cashTotal)}
+            <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+              <Wallet className="size-3.5 text-emerald-600" /> Cash Expenses (1000)
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">Disbursed via Cash in Hand</p>
+            <p className="mt-1 text-xl font-bold tabular-nums">{formatCurrency(totals?.cashTotal ?? 0)}</p>
           </CardContent>
         </Card>
-
         <Card>
           <CardContent className="p-4">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs uppercase tracking-wide font-medium">Bank Paid</span>
-              <Building className="size-4 text-sky-600" />
-            </div>
-            <p className="mt-2 text-2xl font-bold tabular-nums text-sky-700">
-              {formatCurrency(totals.bankTotal)}
+            <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+              <Building className="size-3.5 text-blue-600" /> Bank Expenses (1010)
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">Disbursed via Bank Transfer</p>
+            <p className="mt-1 text-xl font-bold tabular-nums">{formatCurrency(totals?.bankTotal ?? 0)}</p>
           </CardContent>
         </Card>
-
-        <Card className="border-primary/30 bg-primary/5">
+        <Card>
           <CardContent className="p-4">
-            <div className="flex items-center justify-between text-primary">
-              <span className="text-xs uppercase tracking-wide font-medium">Available Cash</span>
-              <Wallet className="size-4" />
-            </div>
-            <p className="mt-2 text-2xl font-bold tabular-nums text-primary">
-              {formatCurrency(liveCash)}
+            <p className="text-xs font-medium text-muted-foreground">Active Transactions</p>
+            <p className="mt-1 text-xl font-bold tabular-nums">{totals?.activeCount ?? 0}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <p className="text-xs font-medium text-muted-foreground">Cancelled Expenses</p>
+            <p className="mt-1 text-xl font-bold text-red-600 tabular-nums">
+              {formatCurrency(totals?.reversedAmount ?? 0)} ({totals?.cancelledCount ?? 0})
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">Live Cash in Hand Balance</p>
           </CardContent>
         </Card>
       </div>
 
-      {/* Filter and Search Bar */}
-      <Card className="mb-4">
-        <CardContent className="p-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative min-w-56 flex-1">
-              <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+      {/* Filters & Search */}
+      <Card>
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ["today", "Daily (Today)"],
+                ["week", "Weekly"],
+                ["month", "Monthly"],
+                ["fy", "Financial Year"],
+                ["all", "All History"],
+                ["custom", "Custom Range"],
+              ] as const
+            ).map(([k, lbl]) => (
+              <Button
+                key={k}
+                type="button"
+                size="sm"
+                variant={datePreset === k ? "default" : "outline"}
+                onClick={() => { setDatePreset(k); setPage(1); }}
+              >
+                {lbl}
+              </Button>
+            ))}
+
+            {datePreset === "fy" && (
+              <Select value={fyIndex} onValueChange={(v) => { setFyIndex(v); setPage(1); }}>
+                <SelectTrigger className="h-8 w-44 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {years.map((y, idx) => (
+                    <SelectItem key={y.label} value={String(idx)}>{y.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+
+            {datePreset === "custom" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Input type="date" className="h-8 w-36 text-xs" value={customFrom} onChange={(e) => { setCustomFrom(e.target.value); setPage(1); }} />
+                <span className="text-xs text-muted-foreground">to</span>
+                <Input type="date" className="h-8 w-36 text-xs" value={customTo} onChange={(e) => { setCustomTo(e.target.value); setPage(1); }} />
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="relative lg:col-span-2">
+              <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
               <Input
-                placeholder="Search voucher #, paid to, bill #, category, remarks..."
-                className="pl-9 text-sm"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Search ID, voucher, category, amount, ref, payee…"
+                className="pl-9"
               />
             </div>
 
-            <Select value={selectedAccount} onValueChange={setSelectedAccount}>
-              <SelectTrigger className="w-60">
-                <SelectValue placeholder="All Categories" />
-              </SelectTrigger>
-              <SelectContent className="max-h-56">
-                <SelectItem value="all">All Heads (Expense & Asset)</SelectItem>
-                {accounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.name} ({a.code})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <select
+              className="h-9 rounded-md border bg-background px-2.5 text-xs"
+              value={selectedAccount}
+              onChange={(e) => { setSelectedAccount(e.target.value); setPage(1); }}
+            >
+              <option value="all">All Account Heads</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
+              ))}
+            </select>
 
-            <Select value={selectedMode} onValueChange={setSelectedMode}>
-              <SelectTrigger className="w-36">
-                <SelectValue placeholder="All Modes" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Modes</SelectItem>
-                <SelectItem value="cash">Cash Only</SelectItem>
-                <SelectItem value="bank">Bank Only</SelectItem>
-              </SelectContent>
-            </Select>
+            <select
+              className="h-9 rounded-md border bg-background px-2.5 text-xs"
+              value={selectedMode}
+              onChange={(e) => { setSelectedMode(e.target.value); setPage(1); }}
+            >
+              <option value="all">All Payment Sources</option>
+              <option value="cash">Cash in Hand (1000)</option>
+              <option value="bank">Bank Account (1010)</option>
+            </select>
 
-            {(search || selectedAccount !== "all" || selectedMode !== "all") && (
+            <select
+              className="h-9 rounded-md border bg-background px-2.5 text-xs"
+              value={selectedInstrument}
+              onChange={(e) => { setSelectedInstrument(e.target.value); setPage(1); }}
+            >
+              <option value="all">All Payment Modes</option>
+              {INSTRUMENTS.map((i) => (
+                <option key={i.value} value={i.value}>{i.label}</option>
+              ))}
+            </select>
+
+            <select
+              className="h-9 rounded-md border bg-background px-2.5 text-xs"
+              value={selectedStatus}
+              onChange={(e) => { setSelectedStatus(e.target.value); setPage(1); }}
+            >
+              <option value="all">All Statuses</option>
+              <option value="posted">Posted</option>
+              <option value="revised">Revised</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+
+            <select
+              className="h-9 rounded-md border bg-background px-2.5 text-xs"
+              value={selectedStaff}
+              onChange={(e) => { setSelectedStaff(e.target.value); setPage(1); }}
+            >
+              <option value="all">All Staff</option>
+              {staffList.map((u) => (
+                <option key={u.id} value={u.id}>{u.full_name}</option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-2 lg:col-span-2">
+              <select
+                className="h-9 flex-1 rounded-md border bg-background px-2.5 text-xs"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              >
+                <option value="expense_date">Sort: Expense Date</option>
+                <option value="amount">Sort: Amount</option>
+                <option value="voucher_number">Sort: Voucher Number</option>
+                <option value="created_at">Sort: Created At</option>
+              </select>
               <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSortDir((d) => (d === "desc" ? "asc" : "desc"))}
+              >
+                {sortDir === "desc" ? "Desc ↓" : "Asc ↑"}
+              </Button>
+            </div>
+
+            <div className="flex justify-end lg:col-span-3">
+              <Button
+                type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => {
                   setSearch("");
                   setSelectedAccount("all");
                   setSelectedMode("all");
+                  setSelectedInstrument("all");
+                  setSelectedStatus("all");
+                  setSelectedStaff("all");
+                  setPage(1);
                 }}
               >
-                Reset
+                Clear Filters
               </Button>
-            )}
+            </div>
           </div>
         </CardContent>
       </Card>
 
-      {/* Expense List Table */}
+      {/* 16-Column Expense History Table */}
       <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base font-semibold">
-              Vouchers ({rows.length})
-            </CardTitle>
-            {totals.reversedAmount > 0 && (
-              <span className="text-xs text-muted-foreground">
-                Reversed: <span className="font-semibold text-rose-600">{formatCurrency(totals.reversedAmount)}</span>
-              </span>
-            )}
-          </div>
-        </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
                 <tr>
-                  <th className="p-3 text-left">Date</th>
-                  <th className="p-3 text-left">Voucher No.</th>
-                  <th className="p-3 text-left">Expense Account</th>
-                  <th className="p-3 text-left">Paid To</th>
-                  <th className="p-3 text-left">Bill / Ref</th>
-                  <th className="p-3 text-center">Mode</th>
-                  <th className="p-3 text-right">Amount</th>
-                  <th className="p-3 text-center">Status</th>
-                  <th className="p-3 text-right">Actions</th>
+                  <th className="px-3 py-3">#</th>
+                  <th className="px-3 py-3">Expense ID</th>
+                  <th className="px-3 py-3">Voucher No.</th>
+                  <th className="px-3 py-3">Date</th>
+                  <th className="px-3 py-3">Category</th>
+                  <th className="px-3 py-3">Account Head</th>
+                  <th className="px-3 py-3">Description</th>
+                  <th className="px-3 py-3 text-right">Amount</th>
+                  <th className="px-3 py-3">Source</th>
+                  <th className="px-3 py-3">Mode</th>
+                  <th className="px-3 py-3">Ref No.</th>
+                  <th className="px-3 py-3">Created By</th>
+                  <th className="px-3 py-3">Created At</th>
+                  <th className="px-3 py-3">Updated By</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={`hover:bg-muted/40 transition-colors ${
-                      row.is_reversed ? "bg-muted/20 opacity-75" : ""
-                    }`}
-                  >
-                    <td className="p-3 whitespace-nowrap">{formatDate(row.expense_date)}</td>
-                    <td className="p-3 font-mono font-medium text-primary">
-                      {row.voucher_number}
-                    </td>
-                    <td className="p-3">
-                      <span className="font-medium text-foreground">{row.account_name}</span>
-                      {row.remarks && (
-                        <p className="line-clamp-1 text-xs text-muted-foreground">{row.remarks}</p>
-                      )}
-                    </td>
-                    <td className="p-3 text-muted-foreground">{row.paid_to || "—"}</td>
-                    <td className="p-3 font-mono text-xs text-muted-foreground">
-                      {row.reference_no || "—"}
-                    </td>
-                    <td className="p-3 text-center">
-                      <Badge
-                        variant="outline"
-                        className={
-                          row.payment_mode === "cash"
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                            : "border-sky-200 bg-sky-50 text-sky-700"
-                        }
-                      >
-                        {row.payment_mode.toUpperCase()}
-                      </Badge>
-                    </td>
-                    <td
-                      className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${
-                        row.is_reversed ? "line-through text-muted-foreground" : "text-foreground"
-                      }`}
-                    >
-                      {formatCurrency(row.amount)}
-                    </td>
-                    <td className="p-3 text-center whitespace-nowrap">
-                      {row.is_reversed ? (
-                        <Badge
-                          variant="destructive"
-                          className="bg-rose-100 text-rose-800 hover:bg-rose-100 border-rose-200"
-                          title={row.reversal_reason ?? "Reversed"}
-                        >
-                          Reversed
-                        </Badge>
-                      ) : (
-                        <Badge
-                          variant="outline"
-                          className="bg-emerald-50 text-emerald-700 border-emerald-200"
-                        >
-                          Posted
-                        </Badge>
-                      )}
-                    </td>
-                    <td className="p-3 text-right whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          title="Print Expense Voucher"
-                          onClick={() => printExpenseVoucher(session?.society, row)}
-                        >
-                          <Printer className="size-4" />
-                        </Button>
-
-                        {!row.is_reversed && canReverse && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="text-destructive hover:bg-destructive/10"
-                            title="Reverse Expense Entry"
-                            onClick={() => {
-                              setReversalTarget(row);
-                              setReversalReason("");
-                              setReversalDate(new Date().toISOString().slice(0, 10));
-                            }}
-                          >
-                            <Undo2 className="size-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-
-                {rows.length === 0 && (
+                {items.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="p-12 text-center text-muted-foreground">
-                      <div className="mx-auto max-w-sm space-y-2">
-                        <Receipt className="mx-auto size-8 text-muted-foreground/50" />
-                        <p className="font-medium text-foreground">No expenses recorded</p>
-                        <p className="text-xs">
-                          {search || selectedAccount !== "all" || selectedMode !== "all"
-                            ? "Try adjusting your filters or search terms."
-                            : `No expenses have been recorded for ${fy.label} yet.`}
-                        </p>
-                      </div>
+                    <td colSpan={16} className="px-4 py-10 text-center text-sm text-muted-foreground">
+                      No expenses match the selected filters.
                     </td>
                   </tr>
+                ) : (
+                  items.map((item, idx) => (
+                    <tr key={item.id} className={item.is_reversed ? "bg-red-50/40 dark:bg-red-950/10" : "hover:bg-muted/30"}>
+                      <td className="px-3 py-2.5 tabular-nums">{(page - 1) * limit + idx + 1}</td>
+                      <td className="px-3 py-2.5 font-mono">{item.expense_number}</td>
+                      <td className="px-3 py-2.5 font-mono font-semibold">{item.voucher_number}</td>
+                      <td className="px-3 py-2.5 tabular-nums">{formatDate(item.expense_date)}</td>
+                      <td className="px-3 py-2.5">{item.expense_category}</td>
+                      <td className="px-3 py-2.5">{item.account_code} — {item.account_name}</td>
+                      <td className="max-w-44 truncate px-3 py-2.5" title={item.remarks || item.paid_to || ""}>
+                        {item.remarks || item.paid_to || "—"}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{formatCurrency(item.amount)}</td>
+                      <td className="px-3 py-2.5">{item.payment_mode === "bank" ? "Bank (1010)" : "Cash (1000)"}</td>
+                      <td className="px-3 py-2.5 uppercase">{item.payment_instrument}</td>
+                      <td className="px-3 py-2.5 font-mono">{item.reference_no || "—"}</td>
+                      <td className="px-3 py-2.5">{item.created_by_name || "—"}</td>
+                      <td className="px-3 py-2.5 tabular-nums">{formatDateTime(item.created_at)}</td>
+                      <td className="px-3 py-2.5">{item.updated_by_name || item.created_by_name || "—"}</td>
+                      <td className="px-3 py-2.5">
+                        {item.is_reversed ? (
+                          <Badge variant="destructive">Cancelled</Badge>
+                        ) : item.is_revised ? (
+                          <Badge className="bg-blue-600 text-white hover:bg-blue-600">Revised</Badge>
+                        ) : (
+                          <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">Posted</Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Expense actions">
+                              <MoreHorizontal className="size-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-48">
+                            <DropdownMenuItem onClick={() => { setDetailExpenseId(item.id); setDetailTab("details"); }}>
+                              <Eye className="mr-2 size-4" /> View Details
+                            </DropdownMenuItem>
+                            {canEdit && !item.is_reversed && (
+                              <DropdownMenuItem onClick={() => openEditDialog(item)}>
+                                <Edit3 className="mr-2 size-4" /> Edit Expense
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem onClick={() => printExpenseVoucher(session?.society, item)}>
+                              <Printer className="mr-2 size-4" /> Print Voucher
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => void downloadExpenseVoucherPdf(session?.society, item)}>
+                              <Download className="mr-2 size-4" /> Download PDF
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setDetailExpenseId(item.id); setDetailTab("history"); }}>
+                              <History className="mr-2 size-4" /> View Edit History
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setDetailExpenseId(item.id); setDetailTab("journal"); }}>
+                              <BookOpen className="mr-2 size-4" /> View Journal Entry
+                            </DropdownMenuItem>
+                            {canCancel && !item.is_reversed && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  className="text-destructive focus:text-destructive"
+                                  onClick={() => { setCancelTarget(item); setCancelReason(""); }}
+                                >
+                                  <Undo2 className="mr-2 size-4" /> Cancel Expense
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
           </div>
+
+          <div className="flex items-center justify-between border-t px-4 py-3 text-xs text-muted-foreground">
+            <span>
+              Page {page} of {totalPages} ({totalCount} total matching records)
+            </span>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                Previous
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                Next
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
 
-      {/* Reversal Confirmation Dialog */}
+      {/* Record / Edit Expense Dialog */}
       <Dialog
-        open={!!reversalTarget}
+        open={openCreate || Boolean(editTarget)}
         onOpenChange={(o) => {
-          if (!o) setReversalTarget(null);
+          if (!o) {
+            setOpenCreate(false);
+            setEditTarget(null);
+            setEditConfirmOpen(false);
+          }
         }}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-destructive">
-              <RotateCcw className="size-5" /> Reverse Expense Voucher
-            </DialogTitle>
+            <DialogTitle>{editTarget ? `Edit Expense — ${editTarget.expense_number}` : "Record Expense"}</DialogTitle>
             <DialogDescription>
-              This will create a balanced contra journal entry reversing the debit to{" "}
-              <strong>{reversalTarget?.account_name}</strong> and refunding{" "}
-              <strong>{formatCurrency(reversalTarget?.amount ?? 0)}</strong> to{" "}
-              {reversalTarget?.payment_mode?.toUpperCase()}.
+              {editTarget
+                ? "Financial changes create an audited reversal & replacement journal without overwriting history."
+                : "Generates a sequential CPV/BPV payment voucher and balanced double-entry journal."}
             </DialogDescription>
           </DialogHeader>
 
-          {reversalTarget && (
-            <form onSubmit={handleReverseSubmit} className="space-y-4 pt-2">
-              <div className="rounded-md border bg-muted/30 p-3 text-xs space-y-1">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Voucher:</span>
-                  <span className="font-mono font-semibold">{reversalTarget.voucher_number}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Account:</span>
-                  <span className="font-medium">{reversalTarget.account_name}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Amount:</span>
-                  <span className="font-bold">{formatCurrency(reversalTarget.amount)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Mode:</span>
-                  <span className="uppercase">{reversalTarget.payment_mode}</span>
-                </div>
-              </div>
+          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+            <div>
+              <Label>Expense Date *</Label>
+              <Input type="date" className="mt-1" value={expDate} onChange={(e) => setExpDate(e.target.value)} />
+            </div>
 
-              <div>
-                <Label htmlFor="rev-date">Reversal Date *</Label>
-                <Input
-                  id="rev-date"
-                  type="date"
-                  required
-                  value={reversalDate}
-                  onChange={(e) => setReversalDate(e.target.value)}
-                />
-              </div>
+            <div>
+              <Label>Expense Account Head *</Label>
+              <select
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3 text-sm"
+                value={expAccount}
+                onChange={(e) => {
+                  setExpAccount(e.target.value);
+                  const found = accounts.find((a) => a.id === e.target.value);
+                  if (found) setExpCategory(found.name);
+                }}
+              >
+                <option value="">Select Account Head</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
+                ))}
+              </select>
+            </div>
 
-              <div>
-                <Label htmlFor="rev-reason">Reason for Reversal *</Label>
+            <div>
+              <Label>Expense Category</Label>
+              <Input className="mt-1" value={expCategory} onChange={(e) => setExpCategory(e.target.value)} placeholder="Category name" />
+            </div>
+
+            <div>
+              <Label>Amount (₹) *</Label>
+              <Input type="number" min="0.01" step="0.01" className="mt-1" value={expAmount} onChange={(e) => setExpAmount(e.target.value)} />
+              {parsedAmount > 0 && <AmountInWords value={parsedAmount} />}
+            </div>
+
+            <div>
+              <Label>Payment Source *</Label>
+              <select
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3 text-sm"
+                value={expMode}
+                onChange={(e) => {
+                  const m = e.target.value as "cash" | "bank";
+                  setExpMode(m);
+                  if (m === "cash") setExpInstrument("cash");
+                  else if (expInstrument === "cash") setExpInstrument("bank_transfer");
+                }}
+              >
+                <option value="cash">Cash in Hand (1000) — Avail: {formatCurrency(availableCash)}</option>
+                <option value="bank">Bank Account (1010) — Avail: {formatCurrency(availableBank)}</option>
+              </select>
+            </div>
+
+            <div>
+              <Label>Payment Mode</Label>
+              <select
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3 text-sm"
+                value={expInstrument}
+                onChange={(e) => setExpInstrument(e.target.value)}
+              >
+                {INSTRUMENTS.map((i) => (
+                  <option key={i.value} value={i.value}>{i.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <Label>Payee / Paid To</Label>
+              <Input className="mt-1" value={expPaidTo} onChange={(e) => setExpPaidTo(e.target.value)} placeholder="Recipient name" />
+            </div>
+
+            <div>
+              <Label>Transaction / Bill Reference</Label>
+              <Input className="mt-1" value={expRef} onChange={(e) => setExpRef(e.target.value)} placeholder="UTR / Cheque / Bill No." />
+            </div>
+
+            <div className="sm:col-span-2">
+              <Label>Description / Remarks</Label>
+              <Textarea className="mt-1" rows={2} value={expRemarks} onChange={(e) => setExpRemarks(e.target.value)} placeholder="Expense particulars…" />
+            </div>
+
+            <div className="sm:col-span-2">
+              <Label>Supporting Document (Optional, max 1.5 MB)</Label>
+              <Input type="file" accept="image/*,.pdf" className="mt-1" onChange={handleFileUpload} />
+              {expDocName && <p className="mt-1 text-xs text-muted-foreground">Attached: {expDocName}</p>}
+            </div>
+
+            {editTarget && (
+              <div className="sm:col-span-2">
+                <Label>Mandatory Edit Reason *</Label>
                 <Textarea
-                  id="rev-reason"
-                  required
-                  rows={3}
-                  placeholder="Explain why this expense entry is being cancelled (minimum 5 characters)..."
-                  value={reversalReason}
-                  onChange={(e) => setReversalReason(e.target.value)}
+                  className="mt-1"
+                  rows={2}
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  placeholder="Explain why this expense record is being corrected (min 5 characters)…"
                 />
               </div>
+            )}
 
-              <DialogFooter className="pt-2">
-                <Button type="button" variant="outline" onClick={() => setReversalTarget(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="destructive"
-                  disabled={reverseMutation.isPending || reversalReason.trim().length < 5}
-                >
-                  {reverseMutation.isPending ? "Reversing..." : "Confirm Reversal"}
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
+            <div className="sm:col-span-2 rounded-md border bg-muted/40 p-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span>Available {expMode === "bank" ? "Bank (1010)" : "Cash in Hand (1000)"} Balance{editTarget ? " (incl. reversal)" : ""}:</span>
+                <strong className={isInsufficient ? "text-destructive" : "text-emerald-700"}>
+                  {formatCurrency(editEffectiveAvailable)}
+                </strong>
+              </div>
+              {isInsufficient && (
+                <p className="mt-1 flex items-center gap-1 text-destructive">
+                  <AlertCircle className="size-3.5" /> Insufficient balance in selected payment source. Entry blocked.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => { setOpenCreate(false); setEditTarget(null); }}
+            >
+              Cancel
+            </Button>
+            {editTarget ? (
+              <Button
+                type="button"
+                disabled={!expAccount || parsedAmount <= 0 || isInsufficient || editReason.trim().length < 5}
+                onClick={() => setEditConfirmOpen(true)}
+              >
+                Review &amp; Confirm Changes
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                disabled={!expAccount || parsedAmount <= 0 || isInsufficient || createMutation.isPending}
+                onClick={() => createMutation.mutate()}
+              >
+                {createMutation.isPending ? "Recording…" : "Save & Generate Voucher"}
+              </Button>
+            )}
+          </DialogFooter>
         </DialogContent>
       </Dialog>
-    </>
+
+      {/* Edit Confirmation (Original vs Updated Comparison) */}
+      <Dialog open={editConfirmOpen} onOpenChange={setEditConfirmOpen}>
+        <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Confirm Expense Correction</DialogTitle>
+            <DialogDescription>
+              Verify original vs updated values before posting the audited correction.
+            </DialogDescription>
+          </DialogHeader>
+          {editTarget && (
+            <div className="space-y-2 rounded-md border p-3 text-xs">
+              <div className="grid grid-cols-3 font-semibold border-b pb-1">
+                <span>Field</span>
+                <span>Original</span>
+                <span>Updated</span>
+              </div>
+              <div className="grid grid-cols-3">
+                <span className="text-muted-foreground">Date</span>
+                <span>{formatDate(editTarget.expense_date)}</span>
+                <span className="font-semibold">{formatDate(expDate)}</span>
+              </div>
+              <div className="grid grid-cols-3">
+                <span className="text-muted-foreground">Amount</span>
+                <span>{formatCurrency(editTarget.amount)}</span>
+                <span className="font-semibold">{formatCurrency(parsedAmount)}</span>
+              </div>
+              <div className="grid grid-cols-3">
+                <span className="text-muted-foreground">Source</span>
+                <span className="uppercase">{editTarget.payment_mode}</span>
+                <span className="font-semibold uppercase">{expMode}</span>
+              </div>
+              <div className="grid grid-cols-3">
+                <span className="text-muted-foreground">Account</span>
+                <span>{editTarget.account_name}</span>
+                <span className="font-semibold">{accounts.find((a) => a.id === expAccount)?.name || "—"}</span>
+              </div>
+              <div className="pt-2 border-t">
+                <span className="text-muted-foreground">Reason:</span> <span className="font-medium">{editReason}</span>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditConfirmOpen(false)}>Back</Button>
+            <Button type="button" disabled={editMutation.isPending} onClick={() => editMutation.mutate()}>
+              <CheckCircle2 className="mr-1.5 size-4" />
+              {editMutation.isPending ? "Updating…" : "Confirm & Post Correction"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Complete Details / Edit History / Journal Modal */}
+      <Dialog open={Boolean(detailExpenseId)} onOpenChange={(o) => { if (!o) setDetailExpenseId(null); }}>
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {detailsQuery.data?.expense
+                ? `${detailsQuery.data.expense.expense_number} — ${detailsQuery.data.expense.voucher_number}`
+                : "Expense Record"}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="flex flex-wrap gap-2 border-b pb-2">
+            <Button size="sm" variant={detailTab === "details" ? "default" : "outline"} onClick={() => setDetailTab("details")}>
+              Complete Details
+            </Button>
+            <Button size="sm" variant={detailTab === "history" ? "default" : "outline"} onClick={() => setDetailTab("history")}>
+              Edit &amp; Voucher History
+            </Button>
+            <Button size="sm" variant={detailTab === "journal" ? "default" : "outline"} onClick={() => setDetailTab("journal")}>
+              Journal Entry
+            </Button>
+          </div>
+
+          {detailsQuery.data && detailTab === "details" && (
+            <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+              <div><span className="text-muted-foreground">Expense ID:</span> <p className="font-mono font-semibold">{detailsQuery.data.expense.expense_number}</p></div>
+              <div><span className="text-muted-foreground">Voucher Number:</span> <p className="font-mono font-semibold">{detailsQuery.data.expense.voucher_number}</p></div>
+              <div><span className="text-muted-foreground">Expense Date:</span> <p>{formatDate(detailsQuery.data.expense.expense_date)}</p></div>
+              <div><span className="text-muted-foreground">Status:</span> <p className="capitalize font-semibold">{detailsQuery.data.expense.status}</p></div>
+              <div><span className="text-muted-foreground">Category:</span> <p>{detailsQuery.data.expense.expense_category}</p></div>
+              <div><span className="text-muted-foreground">Account Head:</span> <p>{detailsQuery.data.expense.account_code} — {detailsQuery.data.expense.account_name}</p></div>
+              <div><span className="text-muted-foreground">Amount:</span> <p className="font-bold">{formatCurrency(detailsQuery.data.expense.amount)}</p></div>
+              <div><span className="text-muted-foreground">Payment Source / Mode:</span> <p className="uppercase">{detailsQuery.data.expense.payment_mode} / {detailsQuery.data.expense.payment_instrument}</p></div>
+              <div><span className="text-muted-foreground">Payee:</span> <p>{detailsQuery.data.expense.paid_to || "—"}</p></div>
+              <div><span className="text-muted-foreground">Reference No.:</span> <p>{detailsQuery.data.expense.reference_no || "—"}</p></div>
+              <div><span className="text-muted-foreground">Created By:</span> <p>{detailsQuery.data.expense.created_by_name || "—"} ({formatDateTime(detailsQuery.data.expense.created_at)})</p></div>
+              <div><span className="text-muted-foreground">Last Updated By:</span> <p>{detailsQuery.data.expense.updated_by_name || "—"}</p></div>
+              <div className="col-span-2"><span className="text-muted-foreground">Description / Remarks:</span> <p>{detailsQuery.data.expense.remarks || "—"}</p></div>
+              {detailsQuery.data.expense.supporting_doc_data && (
+                <div className="col-span-2 rounded border p-2">
+                  <p className="font-semibold mb-1">Supporting Document: {detailsQuery.data.expense.supporting_doc_name}</p>
+                  <a
+                    href={detailsQuery.data.expense.supporting_doc_data}
+                    download={detailsQuery.data.expense.supporting_doc_name || "attachment"}
+                    className="text-primary underline"
+                  >
+                    Download Attachment
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+
+          {detailsQuery.data && detailTab === "history" && (
+            <div className="max-h-80 space-y-2 overflow-y-auto text-xs">
+              {detailsQuery.data.revisions.length === 0 ? (
+                <p className="py-4 text-center text-muted-foreground">No revision records found.</p>
+              ) : (
+                detailsQuery.data.revisions.map((rv) => (
+                  <div key={rv.id} className="rounded border p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline">Rev #{rv.revision_no}</Badge>
+                        <span className="font-mono font-semibold">{rv.voucher_number}</span>
+                        {rv.is_superseded && <Badge variant="secondary">Superseded</Badge>}
+                      </div>
+                      <span className="text-muted-foreground">
+                        {rv.edited_by_name || "Staff"} • {formatDateTime(rv.created_at)}
+                      </span>
+                    </div>
+                    {rv.edit_reason && <p><strong>Reason:</strong> {rv.edit_reason}</p>}
+                    <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                      {rv.original_journal_ref && <span>Original JV: {rv.original_journal_ref}</span>}
+                      {rv.reversal_journal_ref && <span>Reversal JV: {rv.reversal_journal_ref}</span>}
+                      {rv.replacement_journal_ref && <span>Replacement JV: {rv.replacement_journal_ref}</span>}
+                    </div>
+                    {rv.new_values && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() =>
+                          printExpenseVoucher(session?.society, {
+                            expense_number: String(rv.new_values?.['expense_number'] || detailsQuery.data!.expense.expense_number),
+                            voucher_number: rv.voucher_number,
+                            expense_date: String(rv.new_values?.['expense_date'] || detailsQuery.data!.expense.expense_date),
+                            account_code: String(rv.new_values?.['account_code'] || ""),
+                            account_name: String(rv.new_values?.['account_name'] || ""),
+                            amount: Number(rv.new_values?.['amount'] || 0),
+                            payment_mode: String(rv.new_values?.['payment_mode'] || "cash"),
+                            payment_instrument: String(rv.new_values?.['payment_instrument'] || "cash"),
+                            paid_to: rv.new_values?.['paid_to'] ? String(rv.new_values['paid_to']) : null,
+                            reference_no: rv.new_values?.['reference_no'] ? String(rv.new_values['reference_no']) : null,
+                            remarks: rv.new_values?.['remarks'] ? String(rv.new_values['remarks']) : null,
+                            created_by_name: rv.edited_by_name,
+                            is_superseded: rv.is_superseded,
+                            is_reversed: rv.edit_type === "cancel",
+                          })
+                        }
+                      >
+                        <Printer className="mr-1 size-3" /> View / Print Version {rv.voucher_number}
+                      </Button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {detailsQuery.data && detailTab === "journal" && (
+            <div className="space-y-2 text-xs">
+              <p>
+                <strong>Active Journal Reference:</strong>{" "}
+                <span className="font-mono">{detailsQuery.data.expense.journal_voucher_number || "—"}</span>
+              </p>
+              <div className="overflow-x-auto">
+              <table className="w-full border text-left">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="p-2">Account</th>
+                    <th className="p-2">Narration</th>
+                    <th className="p-2 text-right">Debit</th>
+                    <th className="p-2 text-right">Credit</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {detailsQuery.data.journal_lines.map((jl, i) => (
+                    <tr key={i}>
+                      <td className="p-2">{jl.account_code} — {jl.account_name}</td>
+                      <td className="p-2">{jl.narration || "—"}</td>
+                      <td className="p-2 text-right tabular-nums">{formatCurrency(jl.debit)}</td>
+                      <td className="p-2 text-right tabular-nums">{formatCurrency(jl.credit)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDetailExpenseId(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancel Expense Dialog */}
+      <Dialog open={Boolean(cancelTarget)} onOpenChange={(o) => { if (!o) setCancelTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel Expense — {cancelTarget?.voucher_number}</DialogTitle>
+            <DialogDescription>
+              Posts an audited reversal journal entry and marks the expense &amp; voucher as Cancelled. Original records are preserved.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 text-sm">
+            <Label>Mandatory Cancellation Reason *</Label>
+            <Textarea
+              rows={3}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Enter reason for cancelling this expense (min 5 characters)…"
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setCancelTarget(null)}>Back</Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={cancelReason.trim().length < 5 || cancelMutation.isPending}
+              onClick={() => cancelMutation.mutate()}
+            >
+              <RotateCcw className="mr-1.5 size-4" />
+              {cancelMutation.isPending ? "Cancelling…" : "Confirm Cancellation"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }

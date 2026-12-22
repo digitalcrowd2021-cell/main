@@ -2,6 +2,7 @@ import { execute, query, queryOne } from '../db.js';
 import { depositProgress, installmentCount, isCollectionDay } from './deposit-progress.js';
 import { newId, parseJson } from '../lib/util.js';
 import { dispatchMemberEventNotification } from './notifications.js';
+import { runAllSocietiesStaffEmiCycle } from './staff-emi-notifications.js';
 
 let schedulerTimer = null;
 let isRunning = false;
@@ -72,6 +73,11 @@ export async function runReminderCycle({ force = false, societyId = null, now = 
       const result = await checkSociety(settings, istToday, notify);
       for (const key of ['emiSent', 'fdSent', 'rdSent', 'dailySent']) totals[key] += result[key];
     }
+    const staffRes = await runAllSocietiesStaffEmiCycle().catch((err) => {
+      console.error('[staff-emi-scheduler] error:', err.message);
+      return { created: 0 };
+    });
+    totals.staffCreated = staffRes?.created || 0;
     return totals;
   } catch (err) {
     console.error('[emi-scheduler] cycle error:', err.message);

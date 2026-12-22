@@ -7,7 +7,7 @@ import {
   Wallet,
   Repeat,
   Banknote,
-  ArrowLeftRight,
+  QrCode,
   ReceiptText,
   UserRound,
   Settings,
@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { to: "/member/dashboard", label: "Dashboard", shortLabel: "Dashboard", icon: LayoutDashboard },
   { to: "/member/savings", label: "Savings", shortLabel: "Savings", icon: WalletMinimal },
-  { to: "/member/fund-transfer", label: "Fund Transfer", shortLabel: "Transfer", icon: ArrowLeftRight },
+  { to: "/member/fund-transfer", search: { tab: "scan-pay" }, label: "Scan & Pay", shortLabel: "Scan & Pay", icon: QrCode },
   { to: "/member/fd", label: "Fixed Deposit", shortLabel: "FD", icon: Wallet },
   { to: "/member/rd", label: "Deposits", shortLabel: "Deposits", icon: Repeat },
   { to: "/member/loan", label: "Loan", shortLabel: "Loan", icon: Banknote },
@@ -59,7 +59,7 @@ const BOTTOM_TABS = [
   { to: "/member/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/member/savings", label: "Savings", icon: WalletMinimal },
   { to: "/member/loan", label: "Loan", icon: Banknote },
-  { to: "/member/fund-transfer", label: "Transfer", icon: ArrowLeftRight },
+  { to: "/member/fund-transfer", search: { tab: "scan-pay" }, label: "Scan & Pay", icon: QrCode },
 ] as const;
 
 const MORE_PATHS = ["/member/payment-history", "/member/notifications", "/member/id-card", "/member/fd", "/member/rd", "/member/profile", "/member/settings"];
@@ -319,6 +319,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
             <Link
               key={item.to}
               to={item.to}
+              search={("search" in item ? item.search : undefined) as never}
               className="flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium transition-colors"
             >
               <span
@@ -432,6 +433,7 @@ function NavItem({
   return (
     <Link
       to={item.to}
+      search={("search" in item ? item.search : undefined) as never}
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       className={cn(
