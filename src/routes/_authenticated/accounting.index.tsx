@@ -12,6 +12,7 @@ import {
   type AccountHeadValues,
 } from "@/lib/accounting.functions";
 import { useSession } from "@/hooks/use-session";
+import { api } from "@/lib/api";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,10 +73,16 @@ function AccountingPage() {
   const fetchHeads = useServerFn(listAccountHeads);
   const fetchTrial = useServerFn(getTrialBalance);
 
-  const headsQuery = useQuery({ queryKey: ["account-heads"], queryFn: () => fetchHeads({}) });
+  const headsQuery = useQuery({
+    queryKey: ["account-heads"],
+    queryFn: () => (typeof window !== "undefined" ? api.get("/accounting/account-heads") : fetchHeads({})),
+  });
   const trialQuery = useQuery({
     queryKey: ["trial-balance", fy.start],
-    queryFn: () => fetchTrial({ data: { from: fy.start, to: fy.end } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/accounting/trial-balance", { from: fy.start, to: fy.end })
+        : fetchTrial({ data: { from: fy.start, to: fy.end } }),
   });
 
   const heads = (headsQuery.data ?? []) as unknown as Head[];

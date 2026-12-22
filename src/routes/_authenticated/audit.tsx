@@ -5,6 +5,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Download, Printer } from "lucide-react";
 import { listAuditLogs } from "@/lib/audit.functions";
 import { useSession } from "@/hooks/use-session";
+import { api } from "@/lib/api";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -52,7 +53,10 @@ function AuditPage() {
   const fetchLogs = useServerFn(listAuditLogs);
   const { data, isLoading } = useQuery({
     queryKey: ["audit", search, module, action, page],
-    queryFn: () => fetchLogs({ data: { search, module, action, page, pageSize } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/audit/list", { search, module, action, page, pageSize })
+        : fetchLogs({ data: { search, module, action, page, pageSize } }),
   });
 
   const rows = (data?.items ?? []) as unknown as Log[];

@@ -2,6 +2,7 @@ import { useState, useId } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import {
   Download,
   FileSpreadsheet,
@@ -120,26 +121,34 @@ function ExpensesPage() {
 
   const { data: accountsData } = useQuery({
     queryKey: ["expense-accounts"],
-    queryFn: () => fetchAccounts({}),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.get<Awaited<ReturnType<typeof fetchAccounts>>>("/expenses/accounts")
+        : fetchAccounts({}),
   });
 
   const { data: cashData, isLoading: cashLoading, isError: cashError, refetch: refetchCash } = useQuery({
     queryKey: ["expense-cash-balance"],
-    queryFn: () => fetchCashBalance({}),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.get<Awaited<ReturnType<typeof fetchCashBalance>>>("/expenses/cash-balance")
+        : fetchCashBalance({}),
   });
 
   const expensesQuery = useQuery({
     queryKey: ["expenses", fy.start, fy.end, search, selectedAccount, selectedMode],
-    queryFn: () =>
-      fetchExpenses({
-        data: {
-          from: fy.start,
-          to: fy.end,
-          search: search.trim() || undefined,
-          account_id: selectedAccount !== "all" ? selectedAccount : undefined,
-          payment_mode: selectedMode !== "all" ? selectedMode : undefined,
-        },
-      }),
+    queryFn: () => {
+      const payload = {
+        from: fy.start,
+        to: fy.end,
+        search: search.trim() || undefined,
+        account_id: selectedAccount !== "all" ? selectedAccount : undefined,
+        payment_mode: selectedMode !== "all" ? selectedMode : undefined,
+      };
+      return typeof window !== "undefined"
+        ? api.post<Awaited<ReturnType<typeof fetchExpenses>>>("/expenses/list", payload)
+        : fetchExpenses({ data: payload });
+    },
   });
 
   const accounts = accountsData ?? [];

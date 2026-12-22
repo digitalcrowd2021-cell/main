@@ -1,0 +1,12 @@
+run,route,profile,ttfb_ms,load_ms,fcp_ms,lcp_ms,lcp_tag,cls,long_task_count,max_long_task_ms,resource_entries,visible_encoded_body_bytes,api_count,http_errors
+0,/,desktop,216,2194,1412,1412,SPAN,0,2,52,60,545080,0,0
+1,/auth,desktop,232,669,528,528,H2,0,0,0,59,544664,1,0
+2,/member/login,desktop,173,526,284,700,IMG,0,3,53,64,775076,0,0
+3,/,desktop,176,1637,492,492,SPAN,0,2,50,60,551130,0,0
+4,/auth,desktop,174,511,300,300,H2,0,0,0,59,545021,1,0
+5,/member/login,desktop,151,503,316,884,IMG,0,0,0,64,775473,0,0
+6,/,desktop,423,1225,988,988,SPAN,0,1,54,60,545643,0,0
+7,/auth,desktop,155,586,300,300,H2,0,2,55,59,544612,1,0
+8,/member/login,desktop,199,5582,952,5124,IMG,0,3,52,64,787439,0,0
+9,/member/login,mobile-emulated,178,1817,972,2588,IMG,0,3,242,64,776026,0,0
+10,/,mobile-emulated,496,2640,1260,1260,SPAN,0,2,238,60,557847,0,0

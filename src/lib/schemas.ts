@@ -94,4 +94,6 @@ export const memberFilterSchema = z.object({
   pageSize: z.number().int().min(5).max(200).default(20),
   sortBy: z.string().default("created_at"),
   sortDir: z.enum(["asc", "desc"]).default("desc"),
+  compact: z.boolean().optional(),
+  include_photos: z.boolean().optional(),
 });

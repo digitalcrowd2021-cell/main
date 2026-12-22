@@ -5,6 +5,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { ArrowLeft, Download, Printer } from "lucide-react";
 import { listJournalEntries } from "@/lib/accounting.functions";
 import { useSession } from "@/hooks/use-session";
+import { api } from "@/lib/api";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,7 +58,10 @@ function JournalPage() {
   const fetchEntries = useServerFn(listJournalEntries);
   const { data } = useQuery({
     queryKey: ["journal", fy.start, module, search],
-    queryFn: () => fetchEntries({ data: { from: fy.start, to: fy.end, module, search } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/accounting/journal-entries/list", { from: fy.start, to: fy.end, module, search })
+        : fetchEntries({ data: { from: fy.start, to: fy.end, module, search } }),
   });
 
   const [page, setPage] = useState(0);

@@ -6,6 +6,7 @@ import { ArrowLeftRight, Download, WalletMinimal, Plus, Printer } from "lucide-r
 import { toast } from "sonner";
 import { listSavingsAccounts, openSavingsAccount, postSavingsTransaction } from "@/lib/savings.functions";
 import { useSession } from "@/hooks/use-session";
+import { api } from "@/lib/api";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { SavingsActions } from "@/components/savings-actions";
 import { MemberPicker } from "@/components/member-picker";
@@ -59,7 +60,10 @@ function SavingsPage() {
   const fetchAccounts = useServerFn(listSavingsAccounts);
   const { data, isLoading } = useQuery({
     queryKey: ["savings-accounts", search, status],
-    queryFn: () => fetchAccounts({ data: { search, status } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/savings/list", { search, status })
+        : fetchAccounts({ data: { search, status } }),
   });
 
   const rows = (data?.items ?? []) as unknown as SavingsAccountRow[];

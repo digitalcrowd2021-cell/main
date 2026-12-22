@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { getSociety, updateSociety } from "@/lib/society.functions";
 import { societySchema, type SocietyFormValues } from "@/lib/schemas";
@@ -36,7 +37,10 @@ function SocietyPage() {
   const queryClient = useQueryClient();
   const fetchSociety = useServerFn(getSociety);
   const save = useServerFn(updateSociety);
-  const { data, isLoading } = useQuery({ queryKey: ["society"], queryFn: () => fetchSociety() });
+  const { data, isLoading } = useQuery({
+    queryKey: ["society"],
+    queryFn: () => (typeof window !== "undefined" ? api.get("/society") : fetchSociety()),
+  });
   const [values, setValues] = useState<SocietyFormValues | null>(null);
   const [busy, setBusy] = useState(false);
 

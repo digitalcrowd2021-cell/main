@@ -18,6 +18,7 @@ import { getWalletSummary, type WalletSummaryResponse } from "@/lib/wallet.funct
 import { WalletTransferDialog } from "@/components/wallet/wallet-transfer-dialog";
 import { WalletTransferHistory } from "@/components/wallet/wallet-transfer-history";
 import { useSession } from "@/hooks/use-session";
+import { api } from "@/lib/api";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,7 +73,10 @@ function WalletPage() {
   const fetchSummary = useServerFn(getWalletSummary);
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["wallet-summary", selectedDate],
-    queryFn: () => fetchSummary({ data: { date: selectedDate } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/wallet/summary", { date: selectedDate })
+        : fetchSummary({ data: { date: selectedDate } }),
   });
 
   const summary = data as unknown as WalletSummaryResponse | undefined;

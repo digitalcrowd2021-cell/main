@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { listMembers, setKycStatus } from "@/lib/members.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
@@ -36,7 +37,10 @@ function KycPage() {
 
   const { data, isLoading } = useQuery({
     queryKey: ["kyc-queue", filter],
-    queryFn: () => fetchMembers({ data: { kycStatus: filter, page: 1, pageSize: 100, sortBy: "created_at", sortDir: "desc" } }),
+    queryFn: () => {
+      const payload = { kycStatus: filter, page: 1, pageSize: 100, sortBy: "created_at" as const, sortDir: "desc" as const, include_photos: false };
+      return typeof window !== "undefined" ? api.post("/members/list", payload) : fetchMembers({ data: payload });
+    },
   });
 
   const rows = (data?.items ?? []) as unknown as Array<{

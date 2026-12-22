@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { Banknote, Landmark, Scale, WalletCards, ArrowLeftRight, Sigma } from "lucide-react";
 import { listCollections } from "@/lib/collections.functions";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
@@ -38,7 +39,10 @@ function CollectionsPage() {
   const fetchCollections = useServerFn(listCollections);
   const { data, isFetching } = useQuery({
     queryKey: ["collections", period.from, period.to, module, mode, search],
-    queryFn: () => fetchCollections({ data: { from: period.from, to: period.to, module: module as "all", payment_mode: mode, search } }),
+    queryFn: () => {
+      const payload = { from: period.from, to: period.to, module: module as "all", payment_mode: mode, search };
+      return typeof window !== "undefined" ? api.post("/collections/list", payload) : fetchCollections({ data: payload });
+    },
   });
   const rows = (data?.rows ?? []) as Row[];
   const totals = data?.totals ?? { cash: 0, bank: 0, transfer: 0, adjustment: 0, total: 0 };

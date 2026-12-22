@@ -61,7 +61,7 @@ app.use(
   }),
 );
 app.use(compression());
-app.use(cors({ origin: config.corsOrigins, credentials: true }));
+app.use(cors({ origin: config.corsOrigins, credentials: true, maxAge: 86400 }));
 app.use('/api/backup/restore', express.json({ limit: '50mb' }));
 app.use('/api/backups/restore', express.json({ limit: '50mb' }));
 app.use('/api/backup/restore', express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));

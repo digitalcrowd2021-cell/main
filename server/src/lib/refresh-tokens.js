@@ -161,7 +161,7 @@ export async function rotateRefreshToken(req, res, { subjectType, rawToken }) {
 export async function revokeRefreshToken(req, res, { subjectType, rawToken }) {
   const cookieName = subjectType === 'member' ? MEMBER_REFRESH_COOKIE : STAFF_REFRESH_COOKIE;
   clearRefreshCookie(req, res, cookieName);
-  if (!rawToken) return;
+  if (!rawToken) return null;
   const tokenHash = hashRefreshToken(rawToken);
   const existing = await queryOne(`SELECT family_id FROM refresh_tokens WHERE token_hash = ? AND subject_type = ? LIMIT 1`, [tokenHash, subjectType]);
   if (existing?.family_id) {
@@ -169,5 +169,7 @@ export async function revokeRefreshToken(req, res, { subjectType, rawToken }) {
       `UPDATE refresh_tokens SET revoked_at = NOW(6) WHERE family_id = ? AND revoked_at IS NULL`,
       [existing.family_id],
     );
+    return existing.family_id;
   }
+  return null;
 }

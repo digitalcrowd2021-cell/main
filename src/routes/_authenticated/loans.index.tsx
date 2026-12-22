@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Banknote, Plus, Settings2 } from "lucide-react";
 import { listLoanApplications } from "@/lib/loans.functions";
+import { api } from "@/lib/api";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,7 +68,10 @@ function LoansPage() {
   const fetchApplications = useServerFn(listLoanApplications);
   const { data, isLoading } = useQuery({
     queryKey: ["loan-applications", status, search],
-    queryFn: () => fetchApplications({ data: { status, search } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/loans/applications/list", { status, search })
+        : fetchApplications({ data: { status, search } }),
   });
 
   const rows = (data ?? []) as unknown as Row[];

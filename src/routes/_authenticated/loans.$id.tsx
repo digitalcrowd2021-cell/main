@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { ArrowLeft, Check, Download, IndianRupee, Printer, X } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -106,7 +107,8 @@ function LoanDetail() {
 
   const { data, isLoading } = useQuery({
     queryKey: ["loan-application", id],
-    queryFn: () => fetchApplication({ data: { id } }),
+    queryFn: () =>
+      typeof window !== "undefined" ? api.post("/loans/applications/get", { id }) : fetchApplication({ data: { id } }),
   });
 
   const [approvedAmount, setApprovedAmount] = useState("");

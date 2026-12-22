@@ -14,12 +14,30 @@ export function signToken(user, familyId) {
 }
 
 const ACCESS_CACHE_TTL_MS = 30_000;
+const SESSION_CACHE_TTL_MS = 10_000;
 let allPermsCache = { ts: 0, value: null };
 const rolePermsCache = new Map();
+const sessionContextCache = new Map();
 
 export function invalidateAccessCache() {
   allPermsCache = { ts: 0, value: null };
   rolePermsCache.clear();
+  sessionContextCache.clear();
+}
+
+export function invalidateUserSessionCache(userId) {
+  const prefix = `${userId}:`;
+  for (const key of sessionContextCache.keys()) {
+    if (key.startsWith(prefix)) sessionContextCache.delete(key);
+  }
+}
+
+export function invalidateSessionFamily(familyId) {
+  if (!familyId) return;
+  const suffix = `:${familyId}`;
+  for (const key of sessionContextCache.keys()) {
+    if (key.endsWith(suffix)) sessionContextCache.delete(key);
+  }
 }
 
 /** Roles + effective permissions for a user (replaces has_role / has_permission). */
@@ -66,6 +84,7 @@ export async function assertStaffSession(payload) {
 }
 
 export async function revokeStaffSessions(tx, userId) {
+  invalidateUserSessionCache(userId);
   await tx.execute(
     "UPDATE refresh_tokens SET revoked_at=NOW(6) WHERE subject_type='staff' AND subject_id=? AND revoked_at IS NULL",
     [userId],
@@ -85,6 +104,16 @@ export async function requireAuth(req, _res, next) {
       throw unauthorized('Session expired, please sign in again');
     }
 
+    const cacheKey = `${payload.sub}:${payload.sid}`;
+    const now = Date.now();
+    const cached = sessionContextCache.get(cacheKey);
+    if (cached && now - cached.ts <= SESSION_CACHE_TTL_MS) {
+      req.user = cached.user;
+      req.access = cached.access;
+      req.userId = cached.user.id;
+      return next();
+    }
+
     await assertStaffSession(payload);
     const [user, access] = await Promise.all([
       queryOne(
@@ -98,6 +127,7 @@ export async function requireAuth(req, _res, next) {
     if (!user) throw unauthorized('Account no longer exists');
     if (!user.is_active) throw forbidden('This account has been deactivated');
 
+    sessionContextCache.set(cacheKey, { ts: now, user, access });
     req.user = user;
     req.access = access;
     req.userId = user.id;

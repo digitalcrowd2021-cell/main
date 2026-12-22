@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { ArrowLeft, Banknote, FileStack, Percent, TriangleAlert, Users } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { getLoanReport } from "@/lib/reports.functions";
@@ -46,7 +47,10 @@ export function LoanReports({ exportModule = "reports" }: { exportModule?: strin
   const fetchReport = useServerFn(getLoanReport);
   const { data } = useQuery({
     queryKey: ["loan-report", period.from, period.to],
-    queryFn: () => fetchReport({ data: { asOf: period.to, from: period.from, to: period.to } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/reports/loans", { asOf: period.to, from: period.from, to: period.to })
+        : fetchReport({ data: { asOf: period.to, from: period.from, to: period.to } }),
   });
   const applications = (data?.applications ?? []) as unknown as PortfolioApp[];
   const overdue = (data?.overdue ?? []) as unknown as OverdueRow[];

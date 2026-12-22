@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { Award, Download, PieChart, Plus, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { listShareAccounts, listShareTransactions, recordShareTransaction } from "@/lib/shares.functions";
@@ -83,9 +84,12 @@ function SharesPage() {
 
   const accountsQuery = useQuery({
     queryKey: ["share-accounts", search],
-    queryFn: () => fetchAccounts({ data: { search } }),
+    queryFn: () => (typeof window !== "undefined" ? api.post("/shares/list", { search }) : fetchAccounts({ data: { search } })),
   });
-  const txnQuery = useQuery({ queryKey: ["share-txns"], queryFn: () => fetchTxns({ data: {} }) });
+  const txnQuery = useQuery({
+    queryKey: ["share-txns"],
+    queryFn: () => (typeof window !== "undefined" ? api.post("/shares/transactions", {}) : fetchTxns({ data: {} })),
+  });
 
   const accounts = (accountsQuery.data?.items ?? []) as unknown as AccountRow[];
   const txns = (txnQuery.data ?? []) as unknown as TxnRow[];

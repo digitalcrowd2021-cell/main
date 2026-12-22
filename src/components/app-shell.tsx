@@ -24,7 +24,7 @@ import {
   ArrowLeftRight,
   Loader2,
 } from "lucide-react";
-import { signOut } from "@/lib/api";
+import { api, signOut } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
 import { searchEverything } from "@/lib/members.functions";
 import { Button } from "@/components/ui/button";
@@ -269,7 +269,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button className="lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu className="size-5" />
           </button>
-          <GlobalSearch />
+          {can("members", "view") && <GlobalSearch />}
           <div className="ml-auto flex items-center gap-2">
             <Badge variant="outline" className="hidden sm:inline-flex">
               Live
@@ -336,7 +336,13 @@ function GlobalSearch() {
     setSearching(true);
     timerRef.current = setTimeout(async () => {
       try {
-        const res = await search({ data: { term: value } });
+        const res =
+          typeof window !== "undefined"
+            ? await api.post<{ members: Array<{ id: string; member_number: string; full_name: string }> }>(
+                "/members/search",
+                { term: value },
+              )
+            : await search({ data: { term: value } });
         if (latestQueryRef.current === value) {
           setResults(res.members);
         }

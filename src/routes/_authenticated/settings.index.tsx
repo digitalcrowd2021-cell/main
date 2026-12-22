@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { useState } from "react";
 import { toast } from "sonner";
 import { getSociety, updateNumberingSeries } from "@/lib/society.functions";
@@ -32,7 +33,10 @@ function SettingsPage() {
   const queryClient = useQueryClient();
   const fetchSociety = useServerFn(getSociety);
   const save = useServerFn(updateNumberingSeries);
-  const { data, isLoading } = useQuery({ queryKey: ["society"], queryFn: () => fetchSociety() });
+  const { data, isLoading } = useQuery({
+    queryKey: ["society"],
+    queryFn: () => (typeof window !== "undefined" ? api.get("/society") : fetchSociety()),
+  });
   const [draft, setDraft] = useState<Record<string, Partial<SeriesRow>>>({});
 
   if (isLoading) return <Skeleton className="h-72 w-full" />;

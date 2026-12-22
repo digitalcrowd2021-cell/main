@@ -1,0 +1,31 @@
+round,path,status,dns_ms,tcp_ms,tls_ms,ttfb_ms,total_ms,body_wire_bytes,cf_cache,encoding,cache_control
+1,/,200,33.2,31.1,42.1,187.6,209.2,5387,DYNAMIC,gzip,-
+1,/auth,200,7.5,34.8,47.8,183.6,203.1,4032,DYNAMIC,gzip,-
+1,/member/login,200,18.2,31.8,46.9,167.5,187,3122,DYNAMIC,gzip,-
+1,/api/health,200,28.1,31.8,46.3,190,190.1,45,DYNAMIC,-,-
+1,/api/auth/signup-open,200,18.6,65.4,50.3,237.6,237.8,14,DYNAMIC,-,"private, no-store"
+1,/api/app-version/public,200,7.4,34.1,41.3,154.7,154.9,356,DYNAMIC,gzip,"private, no-store"
+2,/,200,16.8,30.4,44.1,175.4,213.5,5452,DYNAMIC,gzip,-
+2,/auth,200,13.9,31.8,49.6,176.5,197,4023,DYNAMIC,gzip,-
+2,/member/login,200,16.3,32.2,41.8,175,175.2,3077,DYNAMIC,gzip,-
+2,/api/health,200,14.9,31.5,42,167.7,167.9,45,DYNAMIC,-,-
+2,/api/auth/signup-open,200,9.5,33.2,48.8,188.6,188.8,14,DYNAMIC,-,"private, no-store"
+2,/api/app-version/public,200,12.9,31,47.4,161.9,162.2,356,DYNAMIC,gzip,"private, no-store"
+3,/,200,14,31.1,48.4,165.8,202.8,5448,DYNAMIC,gzip,-
+3,/auth,200,19.7,31.2,44.8,176.9,193,4004,DYNAMIC,gzip,-
+3,/member/login,200,20.7,32.4,44.8,168,186.7,3096,DYNAMIC,gzip,-
+3,/api/health,200,10.4,34.1,51.2,203.2,203.4,45,DYNAMIC,-,-
+3,/api/auth/signup-open,200,17.6,30,42.5,166.2,166.3,14,DYNAMIC,-,"private, no-store"
+3,/api/app-version/public,200,11.1,34.6,45.9,166.3,166.7,356,DYNAMIC,gzip,"private, no-store"
+4,/,200,17.7,31.9,43.8,300.4,342.2,5460,DYNAMIC,gzip,-
+4,/auth,200,10.7,31.6,42.5,161.5,205.3,4083,DYNAMIC,gzip,-
+4,/member/login,200,8.6,46.5,43.9,171.4,193.4,3095,DYNAMIC,gzip,-
+4,/api/health,200,10.3,30.2,41.3,158.1,158.2,45,DYNAMIC,-,-
+4,/api/auth/signup-open,200,15.3,32.1,44.2,177.3,177.4,14,DYNAMIC,-,"private, no-store"
+4,/api/app-version/public,200,15.7,31.7,39.5,165.9,166.2,356,DYNAMIC,gzip,"private, no-store"
+5,/,200,12.3,43.6,39.7,172.3,211.1,5377,DYNAMIC,gzip,-
+5,/auth,200,120.2,31.1,40.4,261.6,301.6,4074,DYNAMIC,gzip,-
+5,/member/login,200,11.7,35.6,41,158.6,180.2,3095,DYNAMIC,gzip,-
+5,/api/health,200,7.2,33.1,40.9,154.6,154.8,45,DYNAMIC,-,-
+5,/api/auth/signup-open,200,15.3,30.9,39.7,166.2,166.4,14,DYNAMIC,-,"private, no-store"
+5,/api/app-version/public,200,11.2,34.5,62.5,176.2,176.6,356,DYNAMIC,gzip,"private, no-store"

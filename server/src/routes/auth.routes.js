@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { query, queryOne, execute, transaction } from '../db.js';
 import { parse, wrap, badRequest, unauthorized, forbidden } from '../lib/http.js';
-import { hashPassword, loadAccess, requireAuth, revokeStaffSessions, signToken, verifyPassword } from '../lib/auth.js';
+import { hashPassword, invalidateSessionFamily, loadAccess, requireAuth, revokeStaffSessions, signToken, verifyPassword } from '../lib/auth.js';
 import {
   STAFF_REFRESH_COOKIE,
   extractRefreshToken,
@@ -94,9 +94,12 @@ router.post(
       [user.id],
     );
 
-    const access = await loadAccess(user.id);
-    const [{ familyId }] = await Promise.all([
+    const [access, { familyId }, society] = await Promise.all([
+      loadAccess(user.id),
       issueRefreshToken(req, res, { subjectType: 'staff', subjectId: user.id }),
+      user.society_id
+        ? queryOne('SELECT * FROM societies WHERE id = ?', [user.society_id])
+        : queryOne('SELECT * FROM societies WHERE (SELECT COUNT(*) FROM societies)=1'),
       transaction((tx) =>
         writeAudit(tx, user, {
           action: 'login',
@@ -114,6 +117,14 @@ router.post(
       user: publicUser(user),
       roles: access.roles,
       permissions: access.permissions,
+      society: society
+        ? {
+            ...society,
+            working_days: parseJson(society.working_days),
+            holidays: parseJson(society.holidays),
+            interest_config: parseJson(society.interest_config),
+          }
+        : null,
     });
   }),
 );
@@ -173,13 +184,31 @@ router.post(
       rawToken,
     });
 
-    const user = await queryOne('SELECT * FROM users WHERE id = ? LIMIT 1', [subjectId]);
+    const [user, access] = await Promise.all([
+      queryOne('SELECT * FROM users WHERE id = ? LIMIT 1', [subjectId]),
+      loadAccess(subjectId),
+    ]);
     if (!user) throw unauthorized('Account no longer exists');
     if (!user.is_active) throw forbidden('This account has been deactivated');
+
+    const society = user.society_id
+      ? await queryOne('SELECT * FROM societies WHERE id = ?', [user.society_id])
+      : await queryOne('SELECT * FROM societies WHERE (SELECT COUNT(*) FROM societies)=1');
 
     res.json({
       token: signToken(user, familyId),
       expiresIn: config.jwt.expiresIn,
+      user: publicUser(user),
+      roles: access.roles,
+      permissions: access.permissions,
+      society: society
+        ? {
+            ...society,
+            working_days: parseJson(society.working_days),
+            holidays: parseJson(society.holidays),
+            interest_config: parseJson(society.interest_config),
+          }
+        : null,
     });
   }),
 );
@@ -188,7 +217,8 @@ router.post(
   '/logout',
   wrap(async (req, res) => {
     const rawToken = extractRefreshToken(req, STAFF_REFRESH_COOKIE);
-    await revokeRefreshToken(req, res, { subjectType: 'staff', rawToken });
+    const familyId = await revokeRefreshToken(req, res, { subjectType: 'staff', rawToken });
+    if (familyId) invalidateSessionFamily(familyId);
     res.json({ ok: true });
   }),
 );

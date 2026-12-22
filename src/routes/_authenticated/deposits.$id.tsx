@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { ArrowLeft, Download, Printer, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { getDepositStatement, reverseDepositTransaction } from "@/lib/deposits.functions";
@@ -83,7 +84,10 @@ function DepositDetail() {
   const fetchStatement = useServerFn(getDepositStatement);
   const { data, isLoading } = useQuery({
     queryKey: ["deposit-statement", id, fy?.start],
-    queryFn: () => fetchStatement({ data: { accountId: id, from: fy?.start, to: fy?.end } }),
+    queryFn: () =>
+      typeof window !== "undefined"
+        ? api.post("/deposits/accounts/statement", { accountId: id, from: fy?.start, to: fy?.end })
+        : fetchStatement({ data: { accountId: id, from: fy?.start, to: fy?.end } }),
   });
 
   const account = data?.account as unknown as Account | undefined;

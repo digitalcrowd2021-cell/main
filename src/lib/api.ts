@@ -31,6 +31,8 @@ export type ApiSession = {
   };
   roles: string[];
   permissions: string[];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  society?: any | null;
 };
 
 /* ------------------------------------------------------------------ tokens */
@@ -115,10 +117,25 @@ export function refreshAccessToken(portal: "staff"): Promise<string | null> {
       body: "{}", signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     if (!response.ok) return null;
-    const data = await response.json() as { token?: string };
+    const data = await response.json() as {
+      token?: string;
+      user?: ApiSession["user"];
+      roles?: string[];
+      permissions?: string[];
+      society?: unknown;
+    };
     if (!data.token || epoch !== generation) return null;
     setStoredToken(data.token);
     resetSessionExpiryLock(portal);
+    if (registeredQueryClient && data.user) {
+      registeredQueryClient.setQueryData(["session"], {
+        userId: data.user.id,
+        profile: data.user,
+        roles: data.roles ?? [],
+        permissions: data.permissions ?? [],
+        society: data.society ?? null,
+      });
+    }
     return data.token;
   }).catch(() => null).finally(() => {
     if (refreshInFlight[portal] === request) refreshInFlight[portal] = null;

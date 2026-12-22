@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { api } from "@/lib/api";
 import { ArrowLeft, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { listLoanProducts, saveLoanProduct, type LoanProductValues } from "@/lib/loans.functions";
@@ -70,7 +71,10 @@ function ProductsPage() {
   const fetchProducts = useServerFn(listLoanProducts);
   const save = useServerFn(saveLoanProduct);
 
-  const { data } = useQuery({ queryKey: ["loan-products"], queryFn: () => fetchProducts({}) });
+  const { data } = useQuery({
+    queryKey: ["loan-products"],
+    queryFn: () => (typeof window !== "undefined" ? api.post("/loans/products/list", {}) : fetchProducts({})),
+  });
   const products = (data ?? []) as unknown as Product[];
 
   const mutation = useMutation({
