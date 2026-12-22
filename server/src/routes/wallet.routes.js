@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { query, transaction } from '../db.js';
 import { parse, wrap } from '../lib/http.js';
 import { requirePermission } from '../lib/auth.js';
-import { clientIp } from '../lib/util.js';
+import { clientIp, money } from '../lib/util.js';
 import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { writeAudit } from '../services/core.js';
 import { getLiquidBalances } from '../services/accounting-balance.js';
@@ -45,9 +45,11 @@ router.post(
       getLiquidBalances(null, societyId),
       listCashAndBankAccounts(null, societyId),
     ]);
-    const cashAvailable = liquid.cash;
-    const bankAvailable = liquid.bank;
-    const totalAvailable = liquid.total;
+    const cashAvailable = cash_account ? money(cash_account.balance) : liquid.cash;
+    const bankAvailable = bank_accounts.length > 0
+      ? money(bank_accounts.reduce((sum, b) => sum + Number(b.balance || 0), 0))
+      : liquid.bank;
+    const totalAvailable = money(cashAvailable + bankAvailable);
 
     // 2. Selected date inflow (debits) and outflow (credits) across Cash (1000) & Bank accounts
     const allIds = [cash_account?.id, ...bank_accounts.map((b) => b.id)].filter(Boolean);

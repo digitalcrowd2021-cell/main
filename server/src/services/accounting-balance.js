@@ -45,9 +45,14 @@ export async function getLiquidBalances(db, societyId, { lock = false } = {}) {
 
   const sumForType = async (isCashFlag, canonicalCode) => {
     const rows = await exec(
-      `SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0) AS balance
+      `SELECT COALESCE(SUM(CASE WHEN je.id IS NOT NULL THEN (jl.debit - jl.credit) ELSE 0 END), 0) AS balance
          FROM account_heads ah
          LEFT JOIN journal_lines jl ON jl.account_id = ah.id
+         LEFT JOIN journal_entries je ON je.id = jl.entry_id
+               AND je.society_id = ah.society_id
+               AND je.is_reversal = 0
+               AND je.module <> 'fund_transfer'
+               AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reversal_of = je.id)
         WHERE ah.society_id = ?
           AND (ah.code = ? OR ${isCashFlag} = 1)`,
       [societyId, canonicalCode],

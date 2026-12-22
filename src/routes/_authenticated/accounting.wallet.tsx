@@ -228,9 +228,11 @@ function WalletPage() {
           </Card>
         </div>
 
-        {bankAccounts.length > 1 && (
+        {bankAccounts.filter((b) => b.code !== "1010" && Math.abs(b.balance) > 0).length > 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {bankAccounts.map((b) => (
+            {bankAccounts
+              .filter((b) => b.code !== "1010" && Math.abs(b.balance) > 0)
+              .map((b) => (
               <Card key={b.id} className="border-blue-200/50 bg-blue-50/30">
                 <CardContent className="flex items-center justify-between p-3.5">
                   <div className="min-w-0">
@@ -360,9 +362,11 @@ function WalletPage() {
           </Card>
         </div>
 
-        {bankAccounts.length > 1 && (
+        {bankAccounts.filter((b) => b.code !== "1010" && Math.abs(b.balance) > 0).length > 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {bankAccounts.map((b) => (
+            {bankAccounts
+              .filter((b) => b.code !== "1010" && Math.abs(b.balance) > 0)
+              .map((b) => (
               <Card key={b.id} className="border-blue-200/50 bg-blue-50/30">
                 <CardContent className="flex items-center justify-between p-3.5">
                   <div className="min-w-0">
