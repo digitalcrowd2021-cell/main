@@ -6,6 +6,7 @@ import { requirePermission, requireAnyPermission } from '../lib/auth.js';
 import { clientIp, money, newId } from '../lib/util.js';
 import { resolveSociety } from '../lib/society-scope.js';
 import {
+  calculateEmiSchedulePreview,
   computeRepaymentAllocation,
   confirmLoanTerms,
   createLoanApplication,
@@ -16,7 +17,7 @@ import {
   recordLoanRepayment,
 } from '../services/loans.js';
 import { addDaysIso, buildScheduleRows, computeMaturityDate, toIsoDate } from '../services/loan-math.js';
-import { addMonths } from '../lib/util.js';
+import { addMonths, today } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 import { buildLoanDocumentationData, generateLoanDocumentationPdf } from '../services/loan-documentation-pdf.js';
 
@@ -372,6 +373,84 @@ router.post(
       dayOfMonth: data.day_of_month ?? null,
     });
     res.json(result);
+  }),
+);
+
+router.post(
+  '/emi-calculator/calculate',
+  requirePermission('loans', 'view'),
+  wrap(async (req, res) => {
+    const data = parse(
+      z.object({
+        product_id: z.string().uuid().optional().or(z.literal('')),
+        principal_amount: z.coerce.number().positive('Loan amount must be greater than zero'),
+        interest_rate: z.coerce.number().min(0).max(100),
+        interest_method: z.enum(['flat', 'reducing']).default('reducing'),
+        interest_period: z.enum(['annual', 'monthly']).default('annual'),
+        day_count_convention: z.enum(['actual_365', 'actual_360']).default('actual_365'),
+        tenure_months: z.coerce.number().int().min(0).max(360).default(0),
+        tenure_days: z.coerce.number().int().min(0).max(3650).default(0),
+        repayment_frequency: z.enum(['daily', 'weekly', 'monthly']).default('monthly'),
+        proposed_disbursement_date: z.string().optional().or(z.literal('')),
+        interest_collection_policy: z.enum(['periodic', 'upfront_only', 'upfront_and_periodic']).default('periodic'),
+        upfront_days: z.coerce.number().int().min(0).max(3650).optional(),
+        applicable_charges: z.coerce.number().min(0).optional(),
+      }),
+      req.body,
+    );
+
+    let product = null;
+    if (data.product_id) {
+      product = await queryOne(
+        'SELECT * FROM loan_products WHERE id = ? AND society_id = ? LIMIT 1',
+        [data.product_id, req.user.society_id],
+      );
+      if (!product) throw notFound('Loan product not found');
+      if (product.max_amount != null && Number(data.principal_amount) > Number(product.max_amount)) {
+        throw badRequest(`Requested amount exceeds product maximum of ${product.max_amount}`);
+      }
+      if (product.max_tenure_months != null && Number(data.tenure_months) > Number(product.max_tenure_months)) {
+        throw badRequest(`Tenure months (${data.tenure_months}) exceeds product maximum of ${product.max_tenure_months} months`);
+      }
+      if (product.max_tenure_days != null && Number(data.tenure_days) > Number(product.max_tenure_days)) {
+        throw badRequest(`Tenure days (${data.tenure_days}) exceeds product maximum of ${product.max_tenure_days} days`);
+      }
+    }
+
+    const applicableCharges =
+      data.applicable_charges != null
+        ? money(data.applicable_charges)
+        : product
+          ? money((money(data.principal_amount) * Number(product.processing_fee_rate ?? 0)) / 100)
+          : 0;
+
+    const result = calculateEmiSchedulePreview({
+      principalAmount: data.principal_amount,
+      annualRate: data.interest_rate,
+      interestMethod: data.interest_method,
+      interestPeriod: data.interest_period,
+      dayCountConvention: data.day_count_convention,
+      tenureMonths: data.tenure_months,
+      tenureDays: data.tenure_days,
+      frequency: data.repayment_frequency,
+      startDate: data.proposed_disbursement_date || today(),
+      interestCollectionPolicy: data.interest_collection_policy,
+      upfrontDays: data.upfront_days ?? null,
+      applicableCharges,
+    });
+
+    res.json({
+      ...result,
+      product: product
+        ? {
+            id: product.id,
+            code: product.code,
+            name: product.name,
+            processing_fee_rate: Number(product.processing_fee_rate ?? 0),
+            late_penalty_rate: Number(product.late_penalty_rate ?? 0),
+          }
+        : null,
+    });
   }),
 );
 

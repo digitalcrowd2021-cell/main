@@ -208,6 +208,125 @@ export function previewLoanSchedule(params) {
   return buildScheduleRows(params);
 }
 
+/**
+ * Staff EMI Calculator & Pre-Disbursement Instalment Schedule preview using
+ * buildScheduleRows and computeUpfrontInterest decimal-safe math.
+ */
+export function calculateEmiSchedulePreview({
+  principalAmount,
+  annualRate,
+  interestMethod = 'reducing',
+  interestPeriod = 'annual',
+  dayCountConvention = 'actual_365',
+  tenureMonths = 0,
+  tenureDays = 0,
+  frequency = 'monthly',
+  startDate,
+  firstDueDate = null,
+  weekday = null,
+  dayOfMonth = null,
+  interestCollectionPolicy = 'periodic',
+  upfrontDays = null,
+  applicableCharges = 0,
+}) {
+  const start = toIsoDate(startDate) || today();
+  const months = Math.max(0, Math.round(Number(tenureMonths || 0)));
+  const days = Math.max(0, Math.round(Number(tenureDays || 0)));
+  if (months === 0 && days === 0) {
+    throw badRequest('Loan tenure must be at least 1 month or 1 day.');
+  }
+
+  const principal = money(principalAmount);
+  if (!Number.isFinite(principal) || principal <= 0) {
+    throw badRequest('Loan amount must be greater than zero.');
+  }
+
+  const rate = Number(annualRate || 0);
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+    throw badRequest('Annual interest rate must be between 0% and 100%.');
+  }
+
+  const policy = interestCollectionPolicy || 'periodic';
+  const maturityDate = computeMaturityDate(start, months, days);
+  const totalTenureDays = Math.max(1, daysBetweenIso(start, maturityDate));
+  const resolvedUpfrontDays =
+    policy === 'upfront_only'
+      ? Math.max(1, Math.round(Number(upfrontDays || totalTenureDays)))
+      : policy === 'upfront_and_periodic'
+        ? Math.max(0, Math.round(Number(upfrontDays || 0)))
+        : 0;
+
+  let upfrontCalc = {
+    grossAmount: principal,
+    upfrontInterest: 0,
+    netDisbursement: principal,
+    days: 0,
+    annualRate: rate,
+    dayCountConvention,
+  };
+  if (policy !== 'periodic' && resolvedUpfrontDays > 0 && rate > 0) {
+    upfrontCalc = computeUpfrontInterest({
+      principalAmount: principal,
+      annualRate: rate,
+      days: resolvedUpfrontDays,
+      dayCountConvention,
+    });
+  }
+
+  const schedule = buildScheduleRows({
+    principalAmount: principal,
+    annualRate: rate,
+    interestMethod,
+    interestPeriod,
+    dayCountConvention,
+    tenureMonths: months,
+    tenureDays: days,
+    frequency,
+    startDate: start,
+    firstDueDate,
+    weekday,
+    dayOfMonth,
+    interestCollectionPolicy: policy,
+    upfrontDays: policy === 'upfront_and_periodic' ? resolvedUpfrontDays : 0,
+  });
+
+  const charges = money(Math.max(0, Number(applicableCharges || 0)));
+  const upfrontInterestDeduction = money(upfrontCalc.upfrontInterest);
+  const netDisbursementAmount = money(Math.max(0, principal - upfrontInterestDeduction - charges));
+  const totalPeriodicInterest = money(schedule.totalInterest);
+  const totalInterest = money(upfrontInterestDeduction + totalPeriodicInterest);
+  const totalRepayableAmount = money(schedule.totalRepayment);
+  const rows = schedule.rows || [];
+  const regularInstalmentAmount = rows.length > 0 ? money(rows[0].total_due) : 0;
+  const finalInstalmentAmount = rows.length > 0 ? money(rows[rows.length - 1].total_due) : 0;
+  const hasDifferentFinalInstalment =
+    rows.length > 1 && Math.abs(regularInstalmentAmount - finalInstalmentAmount) >= 0.01;
+
+  return {
+    ...schedule,
+    proposedDisbursementDate: start,
+    totalTenureDays,
+    upfrontInterestDays: resolvedUpfrontDays,
+    interestCollectionPolicy: policy,
+    interestMethod,
+    dayCountConvention,
+    repaymentFrequency: frequency,
+    loanAmount: principal,
+    annualRate: rate,
+    tenureMonths: months,
+    tenureDays: days,
+    upfrontInterestDeduction,
+    applicableCharges: charges,
+    netDisbursementAmount,
+    totalPeriodicInterest,
+    totalInterest,
+    totalRepayableAmount,
+    regularInstalmentAmount,
+    finalInstalmentAmount,
+    hasDifferentFinalInstalment,
+  };
+}
+
 /** Confirm approved loan terms & interest before disbursement (Module 6). */
 export async function confirmLoanTerms(tx, actor, payload, ip) {
   const app = await tx.queryOne('SELECT * FROM loan_applications WHERE id = ? FOR UPDATE', [payload.application_id]);

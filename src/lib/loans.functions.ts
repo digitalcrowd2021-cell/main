@@ -237,3 +237,84 @@ export const toggleLoanDocument = createServerFn({ method: "POST" })
     z.object({ id: z.string().uuid(), is_received: z.boolean() }).parse(input),
   )
   .handler(async ({ data, context }) => context.api.post("/loans/documents/toggle", data));
+
+export type EmiCalculatorScheduleRow = {
+  installment_no: number;
+  due_date: string;
+  actual_days: number;
+  opening_principal: number;
+  principal: number;
+  interest: number;
+  total_due: number;
+  outstanding: number;
+};
+
+export type EmiCalculatorResult = {
+  rows: EmiCalculatorScheduleRow[];
+  installmentCount: number;
+  effectiveAnnualRate: number;
+  maturityDate: string | null;
+  firstEmiDate: string | null;
+  warnings: string[];
+  totalPrincipal: number;
+  totalInterest: number;
+  totalRepayment: number;
+  proposedDisbursementDate: string;
+  totalTenureDays: number;
+  upfrontInterestDays: number;
+  interestCollectionPolicy: "periodic" | "upfront_only" | "upfront_and_periodic";
+  interestMethod: "flat" | "reducing";
+  dayCountConvention: "actual_365" | "actual_360";
+  repaymentFrequency: "daily" | "weekly" | "monthly";
+  loanAmount: number;
+  annualRate: number;
+  tenureMonths: number;
+  tenureDays: number;
+  upfrontInterestDeduction: number;
+  applicableCharges: number;
+  netDisbursementAmount: number;
+  totalPeriodicInterest: number;
+  originalTotalRepayableAmount?: number;
+  totalRoundOffAmount?: number;
+  totalRepayableAmount: number;
+  originalRegularInstalmentAmount?: number;
+  regularInstalmentAmount: number;
+  roundOffPerInstalment?: number;
+  originalFinalInstalmentAmount?: number;
+  finalInstalmentAmount: number;
+  hasDifferentFinalInstalment: boolean;
+  roundingEnabled?: boolean;
+  roundingTreatment?: "adjust_final_installment" | "recognize_gain";
+  product?: {
+    id: string;
+    code: string;
+    name: string;
+    processing_fee_rate: number;
+    late_penalty_rate: number;
+  } | null;
+};
+
+export const calculateStaffEmi = createServerFn({ method: "POST" })
+  .middleware([requireApiAuth])
+  .validator((input: unknown) =>
+    z
+      .object({
+        product_id: z.string().uuid().optional().or(z.literal("")),
+        principal_amount: z.coerce.number().positive("Loan amount must be greater than zero"),
+        interest_rate: z.coerce.number().min(0).max(100),
+        interest_method: z.enum(["flat", "reducing"]).default("reducing"),
+        interest_period: z.enum(["annual", "monthly"]).default("annual"),
+        day_count_convention: z.enum(["actual_365", "actual_360"]).default("actual_365"),
+        tenure_months: z.coerce.number().int().min(0).max(360).default(0),
+        tenure_days: z.coerce.number().int().min(0).max(3650).default(0),
+        repayment_frequency: z.enum(["daily", "weekly", "monthly"]).default("monthly"),
+        proposed_disbursement_date: z.string().optional().or(z.literal("")),
+        interest_collection_policy: z.enum(["periodic", "upfront_only", "upfront_and_periodic"]).default("periodic"),
+        upfront_days: z.coerce.number().int().min(0).max(3650).optional(),
+        applicable_charges: z.coerce.number().min(0).optional(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) =>
+    context.api.post<EmiCalculatorResult>("/loans/emi-calculator/calculate", data),
+  );
