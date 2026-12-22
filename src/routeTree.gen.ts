@@ -11,10 +11,20 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
+import { Route as AboutUsRouteImport } from './routes/about-us'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ContactRouteImport } from './routes/contact'
+import { Route as ContactUsRouteImport } from './routes/contact-us'
+import { Route as DailyDepositRouteImport } from './routes/daily-deposit'
+import { Route as FixedDepositRouteImport } from './routes/fixed-deposit'
+import { Route as GrievanceRedressalRouteImport } from './routes/grievance-redressal'
+import { Route as LoanServicesRouteImport } from './routes/loan-services'
+import { Route as MembershipRouteImport } from './routes/membership'
 import { Route as PrivacyPolicyRouteImport } from './routes/privacy-policy'
+import { Route as RecurringDepositRouteImport } from './routes/recurring-deposit'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as SavingsAccountRouteImport } from './routes/savings-account'
+import { Route as TermsAndConditionsRouteImport } from './routes/terms-and-conditions'
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
 import { Route as AuthenticatedBackupRouteImport } from './routes/_authenticated/backup'
 import { Route as AuthenticatedCaAuditRouteImport } from './routes/_authenticated/ca-audit'
@@ -45,6 +55,8 @@ import { Route as AuthenticatedLedgerMemberIdRouteImport } from './routes/_authe
 import { Route as AuthenticatedLoansIndexRouteImport } from './routes/_authenticated/loans.index'
 import { Route as AuthenticatedLoansIdRouteImport } from './routes/_authenticated/loans.$id'
 import { Route as AuthenticatedLoansCollectRouteImport } from './routes/_authenticated/loans.collect'
+import { Route as AuthenticatedLoansEmiCalculatorRouteImport } from './routes/_authenticated/loans.emi-calculator'
+import { Route as AuthenticatedLoansEmiRemindersRouteImport } from './routes/_authenticated/loans.emi-reminders'
 import { Route as AuthenticatedLoansNewRouteImport } from './routes/_authenticated/loans.new'
 import { Route as AuthenticatedLoansOverdueRouteImport } from './routes/_authenticated/loans.overdue'
 import { Route as AuthenticatedLoansProductsRouteImport } from './routes/_authenticated/loans.products'
@@ -54,10 +66,14 @@ import { Route as AuthenticatedMembersNewRouteImport } from './routes/_authentic
 import { Route as AuthenticatedReportsDateEditsRouteImport } from './routes/_authenticated/reports.date-edits'
 import { Route as AuthenticatedReportsDepositsRouteImport } from './routes/_authenticated/reports.deposits'
 import { Route as AuthenticatedReportsLoansRouteImport } from './routes/_authenticated/reports.loans'
+import { Route as AuthenticatedReportsRoundOffRouteImport } from './routes/_authenticated/reports.round-off'
 import { Route as AuthenticatedSavingsIndexRouteImport } from './routes/_authenticated/savings.index'
 import { Route as AuthenticatedSavingsIdRouteImport } from './routes/_authenticated/savings.$id'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings.index'
 import { Route as AuthenticatedSettingsAppVersionRouteImport } from './routes/_authenticated/settings.app-version'
+import { Route as AuthenticatedSettingsEmiNotificationsRouteImport } from './routes/_authenticated/settings.emi-notifications'
+import { Route as AuthenticatedSettingsEmiRoundingRouteImport } from './routes/_authenticated/settings.emi-rounding'
+import { Route as AuthenticatedSettingsGalleryRouteImport } from './routes/_authenticated/settings.gallery'
 import { Route as AuthenticatedSharesIndexRouteImport } from './routes/_authenticated/shares.index'
 import { Route as AuthenticatedSharesCertificatesRouteImport } from './routes/_authenticated/shares.certificates'
 import { Route as MemberPortalDashboardRouteImport } from './routes/member/_portal/dashboard'
@@ -82,6 +98,11 @@ const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AboutUsRoute = AboutUsRouteImport.update({
+  id: '/about-us',
+  path: '/about-us',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
@@ -92,14 +113,59 @@ const ContactRoute = ContactRouteImport.update({
   path: '/contact',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ContactUsRoute = ContactUsRouteImport.update({
+  id: '/contact-us',
+  path: '/contact-us',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DailyDepositRoute = DailyDepositRouteImport.update({
+  id: '/daily-deposit',
+  path: '/daily-deposit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FixedDepositRoute = FixedDepositRouteImport.update({
+  id: '/fixed-deposit',
+  path: '/fixed-deposit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GrievanceRedressalRoute = GrievanceRedressalRouteImport.update({
+  id: '/grievance-redressal',
+  path: '/grievance-redressal',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoanServicesRoute = LoanServicesRouteImport.update({
+  id: '/loan-services',
+  path: '/loan-services',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MembershipRoute = MembershipRouteImport.update({
+  id: '/membership',
+  path: '/membership',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrivacyPolicyRoute = PrivacyPolicyRouteImport.update({
   id: '/privacy-policy',
   path: '/privacy-policy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RecurringDepositRoute = RecurringDepositRouteImport.update({
+  id: '/recurring-deposit',
+  path: '/recurring-deposit',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SavingsAccountRoute = SavingsAccountRouteImport.update({
+  id: '/savings-account',
+  path: '/savings-account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsAndConditionsRoute = TermsAndConditionsRouteImport.update({
+  id: '/terms-and-conditions',
+  path: '/terms-and-conditions',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedAuditRoute = AuthenticatedAuditRouteImport.update({
@@ -266,6 +332,18 @@ const AuthenticatedLoansCollectRoute =
     path: '/loans/collect',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedLoansEmiCalculatorRoute =
+  AuthenticatedLoansEmiCalculatorRouteImport.update({
+    id: '/loans/emi-calculator',
+    path: '/loans/emi-calculator',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedLoansEmiRemindersRoute =
+  AuthenticatedLoansEmiRemindersRouteImport.update({
+    id: '/loans/emi-reminders',
+    path: '/loans/emi-reminders',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedLoansNewRoute = AuthenticatedLoansNewRouteImport.update({
   id: '/loans/new',
   path: '/loans/new',
@@ -317,6 +395,12 @@ const AuthenticatedReportsLoansRoute =
     path: '/reports/loans',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedReportsRoundOffRoute =
+  AuthenticatedReportsRoundOffRouteImport.update({
+    id: '/reports/round-off',
+    path: '/reports/round-off',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSavingsIndexRoute =
   AuthenticatedSavingsIndexRouteImport.update({
     id: '/savings/',
@@ -338,6 +422,24 @@ const AuthenticatedSettingsAppVersionRoute =
   AuthenticatedSettingsAppVersionRouteImport.update({
     id: '/settings/app-version',
     path: '/settings/app-version',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedSettingsEmiNotificationsRoute =
+  AuthenticatedSettingsEmiNotificationsRouteImport.update({
+    id: '/settings/emi-notifications',
+    path: '/settings/emi-notifications',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedSettingsEmiRoundingRoute =
+  AuthenticatedSettingsEmiRoundingRouteImport.update({
+    id: '/settings/emi-rounding',
+    path: '/settings/emi-rounding',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedSettingsGalleryRoute =
+  AuthenticatedSettingsGalleryRouteImport.update({
+    id: '/settings/gallery',
+    path: '/settings/gallery',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedSharesIndexRoute =
@@ -418,10 +520,20 @@ const VerifyMemberTokenRoute = VerifyMemberTokenRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/about-us': typeof AboutUsRoute
   '/auth': typeof AuthRoute
   '/contact': typeof ContactRoute
+  '/contact-us': typeof ContactUsRoute
+  '/daily-deposit': typeof DailyDepositRoute
+  '/fixed-deposit': typeof FixedDepositRoute
+  '/grievance-redressal': typeof GrievanceRedressalRoute
+  '/loan-services': typeof LoanServicesRoute
+  '/membership': typeof MembershipRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
+  '/recurring-deposit': typeof RecurringDepositRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/savings-account': typeof SavingsAccountRoute
+  '/terms-and-conditions': typeof TermsAndConditionsRoute
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
   '/ca-audit': typeof AuthenticatedCaAuditRoute
@@ -448,6 +560,8 @@ export interface FileRoutesByFullPath {
   '/ledger/$memberId': typeof AuthenticatedLedgerMemberIdRoute
   '/loans/$id': typeof AuthenticatedLoansIdRoute
   '/loans/collect': typeof AuthenticatedLoansCollectRoute
+  '/loans/emi-calculator': typeof AuthenticatedLoansEmiCalculatorRoute
+  '/loans/emi-reminders': typeof AuthenticatedLoansEmiRemindersRoute
   '/loans/new': typeof AuthenticatedLoansNewRoute
   '/loans/overdue': typeof AuthenticatedLoansOverdueRoute
   '/loans/products': typeof AuthenticatedLoansProductsRoute
@@ -456,8 +570,12 @@ export interface FileRoutesByFullPath {
   '/reports/date-edits': typeof AuthenticatedReportsDateEditsRoute
   '/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/reports/loans': typeof AuthenticatedReportsLoansRoute
+  '/reports/round-off': typeof AuthenticatedReportsRoundOffRoute
   '/savings/$id': typeof AuthenticatedSavingsIdRoute
   '/settings/app-version': typeof AuthenticatedSettingsAppVersionRoute
+  '/settings/emi-notifications': typeof AuthenticatedSettingsEmiNotificationsRoute
+  '/settings/emi-rounding': typeof AuthenticatedSettingsEmiRoundingRoute
+  '/settings/gallery': typeof AuthenticatedSettingsGalleryRoute
   '/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/dashboard': typeof MemberPortalDashboardRoute
   '/member/fd': typeof MemberPortalFdRoute
@@ -482,10 +600,20 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/about-us': typeof AboutUsRoute
   '/auth': typeof AuthRoute
   '/contact': typeof ContactRoute
+  '/contact-us': typeof ContactUsRoute
+  '/daily-deposit': typeof DailyDepositRoute
+  '/fixed-deposit': typeof FixedDepositRoute
+  '/grievance-redressal': typeof GrievanceRedressalRoute
+  '/loan-services': typeof LoanServicesRoute
+  '/membership': typeof MembershipRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
+  '/recurring-deposit': typeof RecurringDepositRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/savings-account': typeof SavingsAccountRoute
+  '/terms-and-conditions': typeof TermsAndConditionsRoute
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
   '/ca-audit': typeof AuthenticatedCaAuditRoute
@@ -512,6 +640,8 @@ export interface FileRoutesByTo {
   '/ledger/$memberId': typeof AuthenticatedLedgerMemberIdRoute
   '/loans/$id': typeof AuthenticatedLoansIdRoute
   '/loans/collect': typeof AuthenticatedLoansCollectRoute
+  '/loans/emi-calculator': typeof AuthenticatedLoansEmiCalculatorRoute
+  '/loans/emi-reminders': typeof AuthenticatedLoansEmiRemindersRoute
   '/loans/new': typeof AuthenticatedLoansNewRoute
   '/loans/overdue': typeof AuthenticatedLoansOverdueRoute
   '/loans/products': typeof AuthenticatedLoansProductsRoute
@@ -520,8 +650,12 @@ export interface FileRoutesByTo {
   '/reports/date-edits': typeof AuthenticatedReportsDateEditsRoute
   '/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/reports/loans': typeof AuthenticatedReportsLoansRoute
+  '/reports/round-off': typeof AuthenticatedReportsRoundOffRoute
   '/savings/$id': typeof AuthenticatedSavingsIdRoute
   '/settings/app-version': typeof AuthenticatedSettingsAppVersionRoute
+  '/settings/emi-notifications': typeof AuthenticatedSettingsEmiNotificationsRoute
+  '/settings/emi-rounding': typeof AuthenticatedSettingsEmiRoundingRoute
+  '/settings/gallery': typeof AuthenticatedSettingsGalleryRoute
   '/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/dashboard': typeof MemberPortalDashboardRoute
   '/member/fd': typeof MemberPortalFdRoute
@@ -548,10 +682,20 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
+  '/about-us': typeof AboutUsRoute
   '/auth': typeof AuthRoute
   '/contact': typeof ContactRoute
+  '/contact-us': typeof ContactUsRoute
+  '/daily-deposit': typeof DailyDepositRoute
+  '/fixed-deposit': typeof FixedDepositRoute
+  '/grievance-redressal': typeof GrievanceRedressalRoute
+  '/loan-services': typeof LoanServicesRoute
+  '/membership': typeof MembershipRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
+  '/recurring-deposit': typeof RecurringDepositRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/savings-account': typeof SavingsAccountRoute
+  '/terms-and-conditions': typeof TermsAndConditionsRoute
   '/_authenticated/audit': typeof AuthenticatedAuditRoute
   '/_authenticated/backup': typeof AuthenticatedBackupRoute
   '/_authenticated/ca-audit': typeof AuthenticatedCaAuditRoute
@@ -578,6 +722,8 @@ export interface FileRoutesById {
   '/_authenticated/ledger/$memberId': typeof AuthenticatedLedgerMemberIdRoute
   '/_authenticated/loans/$id': typeof AuthenticatedLoansIdRoute
   '/_authenticated/loans/collect': typeof AuthenticatedLoansCollectRoute
+  '/_authenticated/loans/emi-calculator': typeof AuthenticatedLoansEmiCalculatorRoute
+  '/_authenticated/loans/emi-reminders': typeof AuthenticatedLoansEmiRemindersRoute
   '/_authenticated/loans/new': typeof AuthenticatedLoansNewRoute
   '/_authenticated/loans/overdue': typeof AuthenticatedLoansOverdueRoute
   '/_authenticated/loans/products': typeof AuthenticatedLoansProductsRoute
@@ -586,8 +732,12 @@ export interface FileRoutesById {
   '/_authenticated/reports/date-edits': typeof AuthenticatedReportsDateEditsRoute
   '/_authenticated/reports/deposits': typeof AuthenticatedReportsDepositsRoute
   '/_authenticated/reports/loans': typeof AuthenticatedReportsLoansRoute
+  '/_authenticated/reports/round-off': typeof AuthenticatedReportsRoundOffRoute
   '/_authenticated/savings/$id': typeof AuthenticatedSavingsIdRoute
   '/_authenticated/settings/app-version': typeof AuthenticatedSettingsAppVersionRoute
+  '/_authenticated/settings/emi-notifications': typeof AuthenticatedSettingsEmiNotificationsRoute
+  '/_authenticated/settings/emi-rounding': typeof AuthenticatedSettingsEmiRoundingRoute
+  '/_authenticated/settings/gallery': typeof AuthenticatedSettingsGalleryRoute
   '/_authenticated/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/_portal/dashboard': typeof MemberPortalDashboardRoute
   '/member/_portal/fd': typeof MemberPortalFdRoute
@@ -614,10 +764,20 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/about-us'
     | '/auth'
     | '/contact'
+    | '/contact-us'
+    | '/daily-deposit'
+    | '/fixed-deposit'
+    | '/grievance-redressal'
+    | '/loan-services'
+    | '/membership'
     | '/privacy-policy'
+    | '/recurring-deposit'
     | '/reset-password'
+    | '/savings-account'
+    | '/terms-and-conditions'
     | '/audit'
     | '/backup'
     | '/ca-audit'
@@ -644,6 +804,8 @@ export interface FileRouteTypes {
     | '/ledger/$memberId'
     | '/loans/$id'
     | '/loans/collect'
+    | '/loans/emi-calculator'
+    | '/loans/emi-reminders'
     | '/loans/new'
     | '/loans/overdue'
     | '/loans/products'
@@ -652,8 +814,12 @@ export interface FileRouteTypes {
     | '/reports/date-edits'
     | '/reports/deposits'
     | '/reports/loans'
+    | '/reports/round-off'
     | '/savings/$id'
     | '/settings/app-version'
+    | '/settings/emi-notifications'
+    | '/settings/emi-rounding'
+    | '/settings/gallery'
     | '/shares/certificates'
     | '/member/dashboard'
     | '/member/fd'
@@ -678,10 +844,20 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/about-us'
     | '/auth'
     | '/contact'
+    | '/contact-us'
+    | '/daily-deposit'
+    | '/fixed-deposit'
+    | '/grievance-redressal'
+    | '/loan-services'
+    | '/membership'
     | '/privacy-policy'
+    | '/recurring-deposit'
     | '/reset-password'
+    | '/savings-account'
+    | '/terms-and-conditions'
     | '/audit'
     | '/backup'
     | '/ca-audit'
@@ -708,6 +884,8 @@ export interface FileRouteTypes {
     | '/ledger/$memberId'
     | '/loans/$id'
     | '/loans/collect'
+    | '/loans/emi-calculator'
+    | '/loans/emi-reminders'
     | '/loans/new'
     | '/loans/overdue'
     | '/loans/products'
@@ -716,8 +894,12 @@ export interface FileRouteTypes {
     | '/reports/date-edits'
     | '/reports/deposits'
     | '/reports/loans'
+    | '/reports/round-off'
     | '/savings/$id'
     | '/settings/app-version'
+    | '/settings/emi-notifications'
+    | '/settings/emi-rounding'
+    | '/settings/gallery'
     | '/shares/certificates'
     | '/member/dashboard'
     | '/member/fd'
@@ -743,10 +925,20 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/_authenticated'
+    | '/about-us'
     | '/auth'
     | '/contact'
+    | '/contact-us'
+    | '/daily-deposit'
+    | '/fixed-deposit'
+    | '/grievance-redressal'
+    | '/loan-services'
+    | '/membership'
     | '/privacy-policy'
+    | '/recurring-deposit'
     | '/reset-password'
+    | '/savings-account'
+    | '/terms-and-conditions'
     | '/_authenticated/audit'
     | '/_authenticated/backup'
     | '/_authenticated/ca-audit'
@@ -773,6 +965,8 @@ export interface FileRouteTypes {
     | '/_authenticated/ledger/$memberId'
     | '/_authenticated/loans/$id'
     | '/_authenticated/loans/collect'
+    | '/_authenticated/loans/emi-calculator'
+    | '/_authenticated/loans/emi-reminders'
     | '/_authenticated/loans/new'
     | '/_authenticated/loans/overdue'
     | '/_authenticated/loans/products'
@@ -781,8 +975,12 @@ export interface FileRouteTypes {
     | '/_authenticated/reports/date-edits'
     | '/_authenticated/reports/deposits'
     | '/_authenticated/reports/loans'
+    | '/_authenticated/reports/round-off'
     | '/_authenticated/savings/$id'
     | '/_authenticated/settings/app-version'
+    | '/_authenticated/settings/emi-notifications'
+    | '/_authenticated/settings/emi-rounding'
+    | '/_authenticated/settings/gallery'
     | '/_authenticated/shares/certificates'
     | '/member/_portal/dashboard'
     | '/member/_portal/fd'
@@ -809,10 +1007,20 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
+  AboutUsRoute: typeof AboutUsRoute
   AuthRoute: typeof AuthRoute
   ContactRoute: typeof ContactRoute
+  ContactUsRoute: typeof ContactUsRoute
+  DailyDepositRoute: typeof DailyDepositRoute
+  FixedDepositRoute: typeof FixedDepositRoute
+  GrievanceRedressalRoute: typeof GrievanceRedressalRoute
+  LoanServicesRoute: typeof LoanServicesRoute
+  MembershipRoute: typeof MembershipRoute
   PrivacyPolicyRoute: typeof PrivacyPolicyRoute
+  RecurringDepositRoute: typeof RecurringDepositRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  SavingsAccountRoute: typeof SavingsAccountRoute
+  TermsAndConditionsRoute: typeof TermsAndConditionsRoute
   MemberPortalRoute: typeof MemberPortalRouteWithChildren
   MemberForgotPasswordRoute: typeof MemberForgotPasswordRoute
   MemberLoginRoute: typeof MemberLoginRoute
@@ -835,6 +1043,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/about-us': {
+      id: '/about-us'
+      path: '/about-us'
+      fullPath: '/about-us'
+      preLoaderRoute: typeof AboutUsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth': {
       id: '/auth'
       path: '/auth'
@@ -849,6 +1064,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ContactRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/contact-us': {
+      id: '/contact-us'
+      path: '/contact-us'
+      fullPath: '/contact-us'
+      preLoaderRoute: typeof ContactUsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/daily-deposit': {
+      id: '/daily-deposit'
+      path: '/daily-deposit'
+      fullPath: '/daily-deposit'
+      preLoaderRoute: typeof DailyDepositRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/fixed-deposit': {
+      id: '/fixed-deposit'
+      path: '/fixed-deposit'
+      fullPath: '/fixed-deposit'
+      preLoaderRoute: typeof FixedDepositRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/grievance-redressal': {
+      id: '/grievance-redressal'
+      path: '/grievance-redressal'
+      fullPath: '/grievance-redressal'
+      preLoaderRoute: typeof GrievanceRedressalRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/loan-services': {
+      id: '/loan-services'
+      path: '/loan-services'
+      fullPath: '/loan-services'
+      preLoaderRoute: typeof LoanServicesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/membership': {
+      id: '/membership'
+      path: '/membership'
+      fullPath: '/membership'
+      preLoaderRoute: typeof MembershipRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/privacy-policy': {
       id: '/privacy-policy'
       path: '/privacy-policy'
@@ -856,11 +1113,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyPolicyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/recurring-deposit': {
+      id: '/recurring-deposit'
+      path: '/recurring-deposit'
+      fullPath: '/recurring-deposit'
+      preLoaderRoute: typeof RecurringDepositRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/reset-password': {
       id: '/reset-password'
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/savings-account': {
+      id: '/savings-account'
+      path: '/savings-account'
+      fullPath: '/savings-account'
+      preLoaderRoute: typeof SavingsAccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms-and-conditions': {
+      id: '/terms-and-conditions'
+      path: '/terms-and-conditions'
+      fullPath: '/terms-and-conditions'
+      preLoaderRoute: typeof TermsAndConditionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/audit': {
@@ -1073,6 +1351,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLoansCollectRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/loans/emi-calculator': {
+      id: '/_authenticated/loans/emi-calculator'
+      path: '/loans/emi-calculator'
+      fullPath: '/loans/emi-calculator'
+      preLoaderRoute: typeof AuthenticatedLoansEmiCalculatorRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/loans/emi-reminders': {
+      id: '/_authenticated/loans/emi-reminders'
+      path: '/loans/emi-reminders'
+      fullPath: '/loans/emi-reminders'
+      preLoaderRoute: typeof AuthenticatedLoansEmiRemindersRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/loans/new': {
       id: '/_authenticated/loans/new'
       path: '/loans/new'
@@ -1136,6 +1428,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedReportsLoansRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/reports/round-off': {
+      id: '/_authenticated/reports/round-off'
+      path: '/reports/round-off'
+      fullPath: '/reports/round-off'
+      preLoaderRoute: typeof AuthenticatedReportsRoundOffRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/savings/': {
       id: '/_authenticated/savings/'
       path: '/savings'
@@ -1162,6 +1461,27 @@ declare module '@tanstack/react-router' {
       path: '/settings/app-version'
       fullPath: '/settings/app-version'
       preLoaderRoute: typeof AuthenticatedSettingsAppVersionRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/settings/emi-notifications': {
+      id: '/_authenticated/settings/emi-notifications'
+      path: '/settings/emi-notifications'
+      fullPath: '/settings/emi-notifications'
+      preLoaderRoute: typeof AuthenticatedSettingsEmiNotificationsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/settings/emi-rounding': {
+      id: '/_authenticated/settings/emi-rounding'
+      path: '/settings/emi-rounding'
+      fullPath: '/settings/emi-rounding'
+      preLoaderRoute: typeof AuthenticatedSettingsEmiRoundingRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/settings/gallery': {
+      id: '/_authenticated/settings/gallery'
+      path: '/settings/gallery'
+      fullPath: '/settings/gallery'
+      preLoaderRoute: typeof AuthenticatedSettingsGalleryRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/shares/': {
@@ -1289,6 +1609,8 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedLedgerMemberIdRoute: typeof AuthenticatedLedgerMemberIdRoute
   AuthenticatedLoansIdRoute: typeof AuthenticatedLoansIdRoute
   AuthenticatedLoansCollectRoute: typeof AuthenticatedLoansCollectRoute
+  AuthenticatedLoansEmiCalculatorRoute: typeof AuthenticatedLoansEmiCalculatorRoute
+  AuthenticatedLoansEmiRemindersRoute: typeof AuthenticatedLoansEmiRemindersRoute
   AuthenticatedLoansNewRoute: typeof AuthenticatedLoansNewRoute
   AuthenticatedLoansOverdueRoute: typeof AuthenticatedLoansOverdueRoute
   AuthenticatedLoansProductsRoute: typeof AuthenticatedLoansProductsRoute
@@ -1297,8 +1619,12 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedReportsDateEditsRoute: typeof AuthenticatedReportsDateEditsRoute
   AuthenticatedReportsDepositsRoute: typeof AuthenticatedReportsDepositsRoute
   AuthenticatedReportsLoansRoute: typeof AuthenticatedReportsLoansRoute
+  AuthenticatedReportsRoundOffRoute: typeof AuthenticatedReportsRoundOffRoute
   AuthenticatedSavingsIdRoute: typeof AuthenticatedSavingsIdRoute
   AuthenticatedSettingsAppVersionRoute: typeof AuthenticatedSettingsAppVersionRoute
+  AuthenticatedSettingsEmiNotificationsRoute: typeof AuthenticatedSettingsEmiNotificationsRoute
+  AuthenticatedSettingsEmiRoundingRoute: typeof AuthenticatedSettingsEmiRoundingRoute
+  AuthenticatedSettingsGalleryRoute: typeof AuthenticatedSettingsGalleryRoute
   AuthenticatedSharesCertificatesRoute: typeof AuthenticatedSharesCertificatesRoute
   AuthenticatedAccountingIndexRoute: typeof AuthenticatedAccountingIndexRoute
   AuthenticatedCollectionsIndexRoute: typeof AuthenticatedCollectionsIndexRoute
@@ -1337,6 +1663,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedLedgerMemberIdRoute: AuthenticatedLedgerMemberIdRoute,
   AuthenticatedLoansIdRoute: AuthenticatedLoansIdRoute,
   AuthenticatedLoansCollectRoute: AuthenticatedLoansCollectRoute,
+  AuthenticatedLoansEmiCalculatorRoute: AuthenticatedLoansEmiCalculatorRoute,
+  AuthenticatedLoansEmiRemindersRoute: AuthenticatedLoansEmiRemindersRoute,
   AuthenticatedLoansNewRoute: AuthenticatedLoansNewRoute,
   AuthenticatedLoansOverdueRoute: AuthenticatedLoansOverdueRoute,
   AuthenticatedLoansProductsRoute: AuthenticatedLoansProductsRoute,
@@ -1345,8 +1673,13 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedReportsDateEditsRoute: AuthenticatedReportsDateEditsRoute,
   AuthenticatedReportsDepositsRoute: AuthenticatedReportsDepositsRoute,
   AuthenticatedReportsLoansRoute: AuthenticatedReportsLoansRoute,
+  AuthenticatedReportsRoundOffRoute: AuthenticatedReportsRoundOffRoute,
   AuthenticatedSavingsIdRoute: AuthenticatedSavingsIdRoute,
   AuthenticatedSettingsAppVersionRoute: AuthenticatedSettingsAppVersionRoute,
+  AuthenticatedSettingsEmiNotificationsRoute:
+    AuthenticatedSettingsEmiNotificationsRoute,
+  AuthenticatedSettingsEmiRoundingRoute: AuthenticatedSettingsEmiRoundingRoute,
+  AuthenticatedSettingsGalleryRoute: AuthenticatedSettingsGalleryRoute,
   AuthenticatedSharesCertificatesRoute: AuthenticatedSharesCertificatesRoute,
   AuthenticatedAccountingIndexRoute: AuthenticatedAccountingIndexRoute,
   AuthenticatedCollectionsIndexRoute: AuthenticatedCollectionsIndexRoute,
@@ -1396,10 +1729,20 @@ const MemberPortalRouteWithChildren = MemberPortalRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
+  AboutUsRoute: AboutUsRoute,
   AuthRoute: AuthRoute,
   ContactRoute: ContactRoute,
+  ContactUsRoute: ContactUsRoute,
+  DailyDepositRoute: DailyDepositRoute,
+  FixedDepositRoute: FixedDepositRoute,
+  GrievanceRedressalRoute: GrievanceRedressalRoute,
+  LoanServicesRoute: LoanServicesRoute,
+  MembershipRoute: MembershipRoute,
   PrivacyPolicyRoute: PrivacyPolicyRoute,
+  RecurringDepositRoute: RecurringDepositRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  SavingsAccountRoute: SavingsAccountRoute,
+  TermsAndConditionsRoute: TermsAndConditionsRoute,
   MemberPortalRoute: MemberPortalRouteWithChildren,
   MemberForgotPasswordRoute: MemberForgotPasswordRoute,
   MemberLoginRoute: MemberLoginRoute,
