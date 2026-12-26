@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "start:prod": "node .output/server/index.mjs",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "verify:release": "npx tsc --noEmit && npm --prefix server run test:audit && npm run build"
   },
   "overrides": {
     "rolldown": "1.2.1"

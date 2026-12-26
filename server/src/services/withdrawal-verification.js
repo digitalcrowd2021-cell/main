@@ -13,7 +13,7 @@ export const DEFAULT_WITHDRAWAL_VERIFICATION = {
 export async function getWithdrawalVerificationSettings(dbOrTx, societyId) {
   try {
     const row = await dbOrTx.queryOne(
-      `SELECT setting_value, updated_at, updated_by FROM system_settings
+      `SELECT setting_value, updated_at FROM system_settings
         WHERE society_id = ? AND setting_key = 'withdrawal_verification' LIMIT 1`,
       [societyId],
     );
@@ -25,7 +25,7 @@ export async function getWithdrawalVerificationSettings(dbOrTx, societyId) {
       require_photo_verification: parsed.require_photo_verification !== false,
       require_signature_verification: parsed.require_signature_verification !== false,
       updated_at: row.updated_at || null,
-      updated_by: row.updated_by || null,
+      updated_by: parsed.updated_by || null,
     };
   } catch {
     return { ...DEFAULT_WITHDRAWAL_VERIFICATION, updated_at: null, updated_by: null };

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { AccountingWalletPage } from "./accounting.wallet";
+import { AccountingWalletPage } from "@/components/wallet/accounting-wallet-page";
 
 export const Route = createFileRoute("/_authenticated/wallettowallettransfer")({
   head: () => ({

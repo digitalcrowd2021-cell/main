@@ -24,6 +24,7 @@ export type ReportMeta = {
   range?: string | undefined;
   generatedBy?: string | undefined;
   includeSignatures?: boolean | undefined;
+  footerNote?: string | undefined;
 };
 
 function escapeCsv(value: unknown): string {
@@ -115,6 +116,11 @@ ${buildLetterheadHeader(society, meta.reportTitle, meta.range ? `Period: ${meta.
       .join("")}</tbody>
   </table>
 </div>
+${
+  meta.footerNote
+    ? `<p style="margin:6px 0 0;font-size:10px;color:#5b6479;">${escHtml(meta.footerNote)}</p>`
+    : ""
+}
 ${
   meta.includeSignatures
     ? `<div class="signs"><div>Prepared By${meta.generatedBy ? ` (${escHtml(meta.generatedBy)})` : ""}</div><div>Verified By</div><div>Authorized Signatory</div></div>`
@@ -313,6 +319,19 @@ export async function downloadTablePdf<T>(
     pdf.setTextColor(91, 100, 121);
     pdf.text("No records found for the selected criteria.", margin + 2, y + 6);
     y += 10;
+  }
+
+  if (meta.footerNote) {
+    if (y + 10 > pageHeight - 16) {
+      pdf.addPage();
+      drawPageChrome(false);
+      y = 20;
+    }
+    pdf.setFont(fontFamily, "normal");
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(91, 100, 121);
+    pdf.text(meta.footerNote, margin, y + 5);
+    y += 8;
   }
 
   if (meta.includeSignatures) {

@@ -123,7 +123,13 @@ function CaAuditPortalPage() {
     enabled: !!voucherEntryId,
   });
 
-  async function doExport<T>(name: string, kind: "csv" | "pdf" | "print", cols: ExportColumn<T>[], rows: T[]) {
+  async function doExport<T>(
+    name: string,
+    kind: "csv" | "pdf" | "print",
+    cols: ExportColumn<T>[],
+    rows: T[],
+    extraMeta?: Partial<ReportMeta>,
+  ) {
     const isAsOf = name === "balance-sheet";
     const fileBase = isAsOf ? `Unity_CA_${name}_as_of_${asOf}` : `Unity_CA_${name}_${from}_to_${to}`;
     const meta: ReportMeta = {
@@ -131,6 +137,7 @@ function CaAuditPortalPage() {
       reportTitle: name.replace(/-/g, " ").toUpperCase(),
       range: isAsOf ? `As of ${formatDate(asOf)}` : `${formatDate(from)} – ${formatDate(to)}`,
       generatedBy: session?.profile?.full_name ?? undefined,
+      ...extraMeta,
     };
     try {
       if (kind === "csv") {
@@ -577,7 +584,7 @@ function CaAuditPortalPage() {
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
               <table className="w-full text-xs sm:text-sm">
-                <thead className="bg-muted/60 uppercase text-muted-foreground">
+                <thead className="whitespace-nowrap bg-muted/60 uppercase text-muted-foreground">
                   <tr>
                     <th className="p-2.5 text-left">Account</th>
                     <th className="p-2.5 text-right">Open Dr</th>
@@ -697,7 +704,7 @@ function CaAuditPortalPage() {
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
               <table className="w-full text-xs sm:text-sm">
-                <thead className="bg-muted/60 uppercase text-muted-foreground">
+                <thead className="whitespace-nowrap bg-muted/60 uppercase text-muted-foreground">
                   <tr>
                     <th className="p-2.5 text-left">Date</th>
                     <th className="p-2.5 text-left">Voucher</th>
@@ -819,7 +826,7 @@ function CaAuditPortalPage() {
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
               <table className="w-full text-xs sm:text-sm">
-                <thead className="bg-muted/60 uppercase text-muted-foreground">
+                <thead className="whitespace-nowrap bg-muted/60 uppercase text-muted-foreground">
                   <tr>
                     <th className="p-2.5 text-left">Date</th>
                     <th className="p-2.5 text-left">Voucher</th>
@@ -854,6 +861,8 @@ function CaAuditPortalPage() {
             const statements = (savingsQuery.data?.memberStatements ?? []) as any[];
             const sum = savingsQuery.data?.summary ?? {};
             const cutoff = savingsQuery.data?.cutoffDate || to;
+            const displayedDeposits = (r: any) => Number(r.total_deposits ?? 0) + Number(r.transfer_in ?? 0);
+            const displayedWithdrawals = (r: any) => Number(r.total_withdrawals ?? 0) + Number(r.transfer_out ?? 0);
             const totalRow = {
               isTotal: true,
               member_number: "TOTAL",
@@ -868,21 +877,18 @@ function CaAuditPortalPage() {
               debit_adjustments: Number(sum.totalDebitAdjustments ?? 0),
               interest_credited: Number(sum.totalInterestCredited ?? 0),
               closing_balance: Number(sum.totalSubledgerBalance ?? 0),
-              reconciliation_diff: statements.reduce((acc, r) => acc + Number(r.reconciliation_diff ?? 0), 0),
-              reconciliation_status: Number(sum.memberMismatchCount ?? 0) > 0 ? "mismatch" : "matched",
             };
             const exportRows = statements.length > 0 ? [...statements, totalRow] : [];
+            const savingsFooterNote = "Deposits include incoming transfers; withdrawals include outgoing transfers.";
             const formattedCols = [
               { header: "Member No", value: (r: any) => r.member_number },
               { header: "Name", value: (r: any) => r.full_name },
               { header: "Account", value: (r: any) => r.account_number },
               { header: "Opening", value: (r: any) => formatCurrency(r.opening_balance) },
-              { header: "Deposits", value: (r: any) => formatCurrency(r.total_deposits) },
-              { header: "Transfer In", value: (r: any) => formatCurrency(r.transfer_in ?? 0) },
-              { header: "Transfer Out", value: (r: any) => formatCurrency(r.transfer_out ?? 0) },
-              { header: "Withdrawals", value: (r: any) => formatCurrency(r.total_withdrawals) },
+              { header: "Deposits", value: (r: any) => formatCurrency(displayedDeposits(r)) },
+              { header: "Withdrawals", value: (r: any) => formatCurrency(displayedWithdrawals(r)) },
               { header: "Credit Adj.", value: (r: any) => formatCurrency(r.credit_adjustments ?? 0) },
-              { header: "Debit Adj./Chg", value: (r: any) => formatCurrency(r.debit_adjustments ?? 0) },
+              { header: "Debit Adj.", value: (r: any) => formatCurrency(r.debit_adjustments ?? 0) },
               { header: "Interest", value: (r: any) => formatCurrency(r.interest_credited) },
               { header: "Closing", value: (r: any) => formatCurrency(r.closing_balance) },
             ];
@@ -892,7 +898,7 @@ function CaAuditPortalPage() {
                   <div>
                     <CardTitle className="text-base">Savings Account &amp; Liability Reconciliation</CardTitle>
                     <CardDescription>
-                      Cutoff Date: <strong>{formatDate(cutoff)}</strong> · Subledger:{" "}
+                      Cutoff Date: <strong>{formatDate(cutoff)}</strong> · Accounts: <strong>{statements.length}</strong> · Subledger:{" "}
                       {formatCurrency(sum.totalSubledgerBalance ?? 0)} · GL (2000):{" "}
                       {formatCurrency(sum.glSavingsLiability ?? 0)} · Variance:{" "}
                       {formatCurrency(sum.reconciliationVariance ?? 0)}
@@ -916,12 +922,10 @@ function CaAuditPortalPage() {
                             { header: "Name", value: (r: any) => r.full_name },
                             { header: "Account", value: (r: any) => r.account_number },
                             { header: "Opening", value: (r: any) => r.opening_balance },
-                            { header: "Deposits", value: (r: any) => r.total_deposits },
-                            { header: "Transfer In", value: (r: any) => r.transfer_in ?? 0 },
-                            { header: "Transfer Out", value: (r: any) => r.transfer_out ?? 0 },
-                            { header: "Withdrawals", value: (r: any) => r.total_withdrawals },
+                            { header: "Deposits", value: (r: any) => displayedDeposits(r) },
+                            { header: "Withdrawals", value: (r: any) => displayedWithdrawals(r) },
                             { header: "Credit Adj.", value: (r: any) => r.credit_adjustments ?? 0 },
-                            { header: "Debit Adj./Chg", value: (r: any) => r.debit_adjustments ?? 0 },
+                            { header: "Debit Adj.", value: (r: any) => r.debit_adjustments ?? 0 },
                             { header: "Interest", value: (r: any) => r.interest_credited },
                             { header: "Closing", value: (r: any) => r.closing_balance },
                           ],
@@ -934,14 +938,22 @@ function CaAuditPortalPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void doExport("savings-member-statements", "pdf", formattedCols, exportRows)}
+                      onClick={() =>
+                        void doExport("savings-member-statements", "pdf", formattedCols, exportRows, {
+                          footerNote: savingsFooterNote,
+                        })
+                      }
                     >
                       <Download className="mr-1.5 size-4" /> PDF
                     </Button>
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void doExport("savings-member-statements", "print", formattedCols, exportRows)}
+                      onClick={() =>
+                        void doExport("savings-member-statements", "print", formattedCols, exportRows, {
+                          footerNote: savingsFooterNote,
+                        })
+                      }
                     >
                       <Printer className="mr-1.5 size-4" /> Print
                     </Button>
@@ -951,52 +963,49 @@ function CaAuditPortalPage() {
                   <table className="w-full table-auto text-xs sm:text-sm">
                     <thead className="bg-muted/60 text-[11px] uppercase tracking-tight text-muted-foreground">
                       <tr>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-left font-semibold">Member</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-left font-semibold">Account</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Opening</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Deposits</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Transfer In</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Transfer Out</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Withdrawals</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Credit Adj.</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Debit Adj./Chg</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Interest</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Closing Bal.</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-left font-semibold">Member</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-left font-semibold">Account</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold">Opening</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold">Deposits</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold">Withdrawals</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold">Credit Adj.</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold">Debit Adj.</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold">Interest</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold">Closing</th>
                       </tr>
                     </thead>
                     <tbody>
                       {statements.map((m: any) => (
                         <tr key={m.id} className="border-t">
-                          <td className="whitespace-nowrap px-2 py-2.5 text-left">{m.member_number} · {m.full_name}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-left font-mono text-xs">{m.account_number}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(m.opening_balance)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(m.total_deposits)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(m.transfer_in ?? 0)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(m.transfer_out ?? 0)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(m.total_withdrawals)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(m.credit_adjustments ?? 0)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(m.debit_adjustments ?? 0)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(m.interest_credited)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-medium tabular-nums">{formatCurrency(m.closing_balance)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-left">{m.member_number} · {m.full_name}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-left font-mono text-xs">{m.account_number}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">{formatCurrency(m.opening_balance)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-success">{formatCurrency(displayedDeposits(m))}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(displayedWithdrawals(m))}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-success">{formatCurrency(m.credit_adjustments ?? 0)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(m.debit_adjustments ?? 0)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">{formatCurrency(m.interest_credited)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-medium tabular-nums">{formatCurrency(m.closing_balance)}</td>
                         </tr>
                       ))}
                       {statements.length > 0 && (
                         <tr className="border-t-2 bg-muted/50 font-semibold">
-                          <td className="whitespace-nowrap px-2 py-2.5 text-left">TOTAL ({statements.length})</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-left">—</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.opening_balance)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(totalRow.total_deposits)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(totalRow.transfer_in)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(totalRow.transfer_out)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(totalRow.total_withdrawals)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(totalRow.credit_adjustments)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(totalRow.debit_adjustments)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.interest_credited)}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.closing_balance)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-left">TOTAL ({statements.length})</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-left">—</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.opening_balance)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-success">{formatCurrency(displayedDeposits(totalRow))}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(displayedWithdrawals(totalRow))}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-success">{formatCurrency(totalRow.credit_adjustments)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(totalRow.debit_adjustments)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.interest_credited)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.closing_balance)}</td>
                         </tr>
                       )}
                     </tbody>
                   </table>
+                  <div className="border-t px-3 py-2 text-[11px] text-muted-foreground">
+                    {savingsFooterNote}
+                  </div>
                 </CardContent>
               </Card>
             );
@@ -1082,7 +1091,7 @@ function CaAuditPortalPage() {
               </div>
               <div className="overflow-x-auto rounded-md border">
                 <table className="w-full text-xs sm:text-sm">
-                  <thead className="bg-muted/60 uppercase text-muted-foreground">
+                  <thead className="whitespace-nowrap bg-muted/60 uppercase text-muted-foreground">
                     <tr>
                       <th className="p-2.5 text-left">Loan #</th>
                       <th className="p-2.5 text-left">Member</th>
@@ -1221,7 +1230,7 @@ function CaAuditPortalPage() {
               )}
               <div className="overflow-x-auto rounded-md border">
                 <table className="w-full text-xs sm:text-sm">
-                  <thead className="bg-muted/60 uppercase text-muted-foreground">
+                  <thead className="whitespace-nowrap bg-muted/60 uppercase text-muted-foreground">
                     <tr>
                       <th className="p-2.5 text-left">Tenure</th>
                       <th className="p-2.5 text-left">Category</th>
@@ -1430,7 +1439,7 @@ function CaAuditPortalPage() {
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
               <table className="w-full text-xs sm:text-sm">
-                <thead className="bg-muted/60 uppercase text-muted-foreground">
+                <thead className="whitespace-nowrap bg-muted/60 uppercase text-muted-foreground">
                   <tr>
                     <th className="p-2.5 text-left">Date</th>
                     <th className="p-2.5 text-left">Voucher</th>

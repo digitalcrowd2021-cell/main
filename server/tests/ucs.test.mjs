@@ -41,13 +41,16 @@ async function test(name, fn) {
 }
 
 try {
-  await test('1. Idempotent 6-table UCS migration (74 base + 6 UCS = 80 tables) and disabled by default', async () => {
+  await test('1. Idempotent 6-table UCS migration (exactly 6 ucs_* tables) and disabled by default', async () => {
     const before = await query('SHOW TABLES');
-    assert.equal(before.filter((r) => !Object.values(r)[0].startsWith('ucs_')).length, 74);
+    const beforeNonUcs = before.filter((r) => !Object.values(r)[0].startsWith('ucs_')).length;
     await migrateUcs();
     await migrateUcs(); // repeat run must be idempotent
     const after = await query('SHOW TABLES');
-    assert.equal(after.length, 80);
+    const afterUcs = after.filter((r) => Object.values(r)[0].startsWith('ucs_')).length;
+    const afterNonUcs = after.filter((r) => !Object.values(r)[0].startsWith('ucs_')).length;
+    assert.equal(afterUcs, 6);
+    assert.equal(afterNonUcs, beforeNonUcs);
     const settings = await getUcsSettings(society.id);
     assert.equal(Number(settings.enabled), 0);
     assert.equal(Number(settings.initial_score), 900);

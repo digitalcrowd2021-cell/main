@@ -25,6 +25,7 @@ export async function migratePerformanceIndexes() {
     ['journal_entries', 'ix_je_society_date', 'society_id, entry_date'],
     ['loan_disbursements', 'ix_ld_society_status_app', 'society_id, status, application_id'],
     ['loan_schedules', 'ix_ls_due_status_app', 'due_date, status, application_id'],
+    ['savings_transactions', 'ix_st_acct_date', 'savings_account_id, txn_date'],
   ];
   for (const [table, name, cols] of specs) {
     await ensureIndex(table, name, cols);

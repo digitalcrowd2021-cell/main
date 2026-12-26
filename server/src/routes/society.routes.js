@@ -192,14 +192,14 @@ router.put(
     };
 
     await transaction(async (tx) => {
+      const storedValue = { ...nextValue, updated_by: req.user.id };
       await tx.execute(
-        `INSERT INTO system_settings (id, society_id, setting_key, setting_value, updated_by)
-         VALUES (?, ?, 'withdrawal_verification', ?, ?)
+        `INSERT INTO system_settings (id, society_id, setting_key, setting_value)
+         VALUES (?, ?, 'withdrawal_verification', ?)
          ON DUPLICATE KEY UPDATE
            setting_value = VALUES(setting_value),
-           updated_by = VALUES(updated_by),
            updated_at = CURRENT_TIMESTAMP(6)`,
-        [newId(), req.user.society_id, JSON.stringify(nextValue), req.user.id],
+        [newId(), req.user.society_id, JSON.stringify(storedValue)],
       );
 
       await writeAudit(tx, req.user, {

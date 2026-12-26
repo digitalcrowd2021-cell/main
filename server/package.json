@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "seed:hash": "node scripts/hash.js"
+    "seed:hash": "node scripts/hash.js",
+    "test:audit": "node --test tests/ucs.test.mjs tests/system-audit.test.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
