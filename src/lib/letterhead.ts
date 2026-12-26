@@ -103,7 +103,11 @@ export function buildLetterheadHeader(
 
 export function buildLetterheadFooter(society?: LetterheadSociety | null, leftNote = "Official Society Document"): string {
   const s = resolveSocietyMeta(society);
-  const stamp = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(new Date());
+  const stamp = new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
   return `<footer class="lh-footer">
   <span>${escHtml(s.name)} &mdash; ${escHtml(leftNote)}</span>
   <span>Generated ${escHtml(stamp)}</span>

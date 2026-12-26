@@ -1,4 +1,4 @@
-import { dismissReadPush, notificationDestination } from "@/lib/push-notifications";
+import { dismissReadPush, parseNotificationRoute } from "@/lib/push-notifications";
 import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
@@ -97,8 +97,8 @@ function MemberNotificationsPage() {
 
   function handleDeepLink(item: MemberNotification) {
     setSelected(null);
-    const dest = notificationDestination(item.deep_link);
-    void navigate({ to: dest as never });
+    const target = parseNotificationRoute(item.deep_link);
+    void navigate({ to: target.to as never, ...(target.search ? { search: target.search as never } : {}) });
   }
 
   return (

@@ -1332,6 +1332,7 @@ router.post(
       principal_component: money(row.principal_component),
       interest_component: money(row.interest_component),
       penalty_component: money(row.penalty_component ?? 0),
+      round_off_component: money(row.round_off_component ?? 0),
       previous_outstanding: previousOutstanding,
       outstanding_after: remainingOutstanding,
       payment_mode: row.payment_mode,

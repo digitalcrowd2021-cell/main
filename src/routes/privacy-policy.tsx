@@ -348,10 +348,10 @@ function PrivacyPolicy() {
                   <div className="flex items-center gap-2">
                     <Mail className="h-4 w-4 text-muted-foreground" />
                     <a
-                      href="mailto:unitycredit2026@gmail.com"
+                      href="mailto:support@unitycredit.in"
                       className="text-sm text-primary hover:underline"
                     >
-                      unitycredit2026@gmail.com
+                      support@unitycredit.in
                     </a>
                   </div>
                   <div className="flex items-center gap-2">

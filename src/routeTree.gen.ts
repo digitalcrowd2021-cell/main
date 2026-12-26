@@ -25,6 +25,7 @@ import { Route as RecurringDepositRouteImport } from './routes/recurring-deposit
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SavingsAccountRouteImport } from './routes/savings-account'
 import { Route as TermsAndConditionsRouteImport } from './routes/terms-and-conditions'
+import { Route as AuthenticatedAdvertisementsRouteImport } from './routes/_authenticated/advertisements'
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
 import { Route as AuthenticatedBackupRouteImport } from './routes/_authenticated/backup'
 import { Route as AuthenticatedCaAuditRouteImport } from './routes/_authenticated/ca-audit'
@@ -38,6 +39,7 @@ import { Route as AuthenticatedMembershipFeesRouteImport } from './routes/_authe
 import { Route as AuthenticatedNotificationsRouteImport } from './routes/_authenticated/notifications'
 import { Route as AuthenticatedRolesRouteImport } from './routes/_authenticated/roles'
 import { Route as AuthenticatedSocietyRouteImport } from './routes/_authenticated/society'
+import { Route as AuthenticatedUcsRouteImport } from './routes/_authenticated/ucs'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
 import { Route as AuthenticatedWallettowallettransferRouteImport } from './routes/_authenticated/wallettowallettransfer'
 import { Route as MemberPortalRouteImport } from './routes/member/_portal'
@@ -74,6 +76,7 @@ import { Route as AuthenticatedSettingsAppVersionRouteImport } from './routes/_a
 import { Route as AuthenticatedSettingsEmiNotificationsRouteImport } from './routes/_authenticated/settings.emi-notifications'
 import { Route as AuthenticatedSettingsEmiRoundingRouteImport } from './routes/_authenticated/settings.emi-rounding'
 import { Route as AuthenticatedSettingsGalleryRouteImport } from './routes/_authenticated/settings.gallery'
+import { Route as AuthenticatedSettingsVerificationRouteImport } from './routes/_authenticated/settings.verification'
 import { Route as AuthenticatedSharesIndexRouteImport } from './routes/_authenticated/shares.index'
 import { Route as AuthenticatedSharesCertificatesRouteImport } from './routes/_authenticated/shares.certificates'
 import { Route as MemberPortalDashboardRouteImport } from './routes/member/_portal/dashboard'
@@ -168,6 +171,12 @@ const TermsAndConditionsRoute = TermsAndConditionsRouteImport.update({
   path: '/terms-and-conditions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedAdvertisementsRoute =
+  AuthenticatedAdvertisementsRouteImport.update({
+    id: '/advertisements',
+    path: '/advertisements',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedAuditRoute = AuthenticatedAuditRouteImport.update({
   id: '/audit',
   path: '/audit',
@@ -235,6 +244,11 @@ const AuthenticatedRolesRoute = AuthenticatedRolesRouteImport.update({
 const AuthenticatedSocietyRoute = AuthenticatedSocietyRouteImport.update({
   id: '/society',
   path: '/society',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedUcsRoute = AuthenticatedUcsRouteImport.update({
+  id: '/ucs',
+  path: '/ucs',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
@@ -442,6 +456,12 @@ const AuthenticatedSettingsGalleryRoute =
     path: '/settings/gallery',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedSettingsVerificationRoute =
+  AuthenticatedSettingsVerificationRouteImport.update({
+    id: '/settings/verification',
+    path: '/settings/verification',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSharesIndexRoute =
   AuthenticatedSharesIndexRouteImport.update({
     id: '/shares/',
@@ -534,6 +554,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/savings-account': typeof SavingsAccountRoute
   '/terms-and-conditions': typeof TermsAndConditionsRoute
+  '/advertisements': typeof AuthenticatedAdvertisementsRoute
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
   '/ca-audit': typeof AuthenticatedCaAuditRoute
@@ -547,6 +568,7 @@ export interface FileRoutesByFullPath {
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/roles': typeof AuthenticatedRolesRoute
   '/society': typeof AuthenticatedSocietyRoute
+  '/ucs': typeof AuthenticatedUcsRoute
   '/users': typeof AuthenticatedUsersRoute
   '/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
   '/member': typeof MemberPortalRouteWithChildren
@@ -576,6 +598,7 @@ export interface FileRoutesByFullPath {
   '/settings/emi-notifications': typeof AuthenticatedSettingsEmiNotificationsRoute
   '/settings/emi-rounding': typeof AuthenticatedSettingsEmiRoundingRoute
   '/settings/gallery': typeof AuthenticatedSettingsGalleryRoute
+  '/settings/verification': typeof AuthenticatedSettingsVerificationRoute
   '/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/dashboard': typeof MemberPortalDashboardRoute
   '/member/fd': typeof MemberPortalFdRoute
@@ -614,6 +637,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/savings-account': typeof SavingsAccountRoute
   '/terms-and-conditions': typeof TermsAndConditionsRoute
+  '/advertisements': typeof AuthenticatedAdvertisementsRoute
   '/audit': typeof AuthenticatedAuditRoute
   '/backup': typeof AuthenticatedBackupRoute
   '/ca-audit': typeof AuthenticatedCaAuditRoute
@@ -627,6 +651,7 @@ export interface FileRoutesByTo {
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/roles': typeof AuthenticatedRolesRoute
   '/society': typeof AuthenticatedSocietyRoute
+  '/ucs': typeof AuthenticatedUcsRoute
   '/users': typeof AuthenticatedUsersRoute
   '/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
   '/member': typeof MemberPortalRouteWithChildren
@@ -656,6 +681,7 @@ export interface FileRoutesByTo {
   '/settings/emi-notifications': typeof AuthenticatedSettingsEmiNotificationsRoute
   '/settings/emi-rounding': typeof AuthenticatedSettingsEmiRoundingRoute
   '/settings/gallery': typeof AuthenticatedSettingsGalleryRoute
+  '/settings/verification': typeof AuthenticatedSettingsVerificationRoute
   '/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/dashboard': typeof MemberPortalDashboardRoute
   '/member/fd': typeof MemberPortalFdRoute
@@ -696,6 +722,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/savings-account': typeof SavingsAccountRoute
   '/terms-and-conditions': typeof TermsAndConditionsRoute
+  '/_authenticated/advertisements': typeof AuthenticatedAdvertisementsRoute
   '/_authenticated/audit': typeof AuthenticatedAuditRoute
   '/_authenticated/backup': typeof AuthenticatedBackupRoute
   '/_authenticated/ca-audit': typeof AuthenticatedCaAuditRoute
@@ -709,6 +736,7 @@ export interface FileRoutesById {
   '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/_authenticated/roles': typeof AuthenticatedRolesRoute
   '/_authenticated/society': typeof AuthenticatedSocietyRoute
+  '/_authenticated/ucs': typeof AuthenticatedUcsRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
   '/_authenticated/wallettowallettransfer': typeof AuthenticatedWallettowallettransferRoute
   '/member/_portal': typeof MemberPortalRouteWithChildren
@@ -738,6 +766,7 @@ export interface FileRoutesById {
   '/_authenticated/settings/emi-notifications': typeof AuthenticatedSettingsEmiNotificationsRoute
   '/_authenticated/settings/emi-rounding': typeof AuthenticatedSettingsEmiRoundingRoute
   '/_authenticated/settings/gallery': typeof AuthenticatedSettingsGalleryRoute
+  '/_authenticated/settings/verification': typeof AuthenticatedSettingsVerificationRoute
   '/_authenticated/shares/certificates': typeof AuthenticatedSharesCertificatesRoute
   '/member/_portal/dashboard': typeof MemberPortalDashboardRoute
   '/member/_portal/fd': typeof MemberPortalFdRoute
@@ -778,6 +807,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/savings-account'
     | '/terms-and-conditions'
+    | '/advertisements'
     | '/audit'
     | '/backup'
     | '/ca-audit'
@@ -791,6 +821,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/roles'
     | '/society'
+    | '/ucs'
     | '/users'
     | '/wallettowallettransfer'
     | '/member'
@@ -820,6 +851,7 @@ export interface FileRouteTypes {
     | '/settings/emi-notifications'
     | '/settings/emi-rounding'
     | '/settings/gallery'
+    | '/settings/verification'
     | '/shares/certificates'
     | '/member/dashboard'
     | '/member/fd'
@@ -858,6 +890,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/savings-account'
     | '/terms-and-conditions'
+    | '/advertisements'
     | '/audit'
     | '/backup'
     | '/ca-audit'
@@ -871,6 +904,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/roles'
     | '/society'
+    | '/ucs'
     | '/users'
     | '/wallettowallettransfer'
     | '/member'
@@ -900,6 +934,7 @@ export interface FileRouteTypes {
     | '/settings/emi-notifications'
     | '/settings/emi-rounding'
     | '/settings/gallery'
+    | '/settings/verification'
     | '/shares/certificates'
     | '/member/dashboard'
     | '/member/fd'
@@ -939,6 +974,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/savings-account'
     | '/terms-and-conditions'
+    | '/_authenticated/advertisements'
     | '/_authenticated/audit'
     | '/_authenticated/backup'
     | '/_authenticated/ca-audit'
@@ -952,6 +988,7 @@ export interface FileRouteTypes {
     | '/_authenticated/notifications'
     | '/_authenticated/roles'
     | '/_authenticated/society'
+    | '/_authenticated/ucs'
     | '/_authenticated/users'
     | '/_authenticated/wallettowallettransfer'
     | '/member/_portal'
@@ -981,6 +1018,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/emi-notifications'
     | '/_authenticated/settings/emi-rounding'
     | '/_authenticated/settings/gallery'
+    | '/_authenticated/settings/verification'
     | '/_authenticated/shares/certificates'
     | '/member/_portal/dashboard'
     | '/member/_portal/fd'
@@ -1141,6 +1179,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TermsAndConditionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/advertisements': {
+      id: '/_authenticated/advertisements'
+      path: '/advertisements'
+      fullPath: '/advertisements'
+      preLoaderRoute: typeof AuthenticatedAdvertisementsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/audit': {
       id: '/_authenticated/audit'
       path: '/audit'
@@ -1230,6 +1275,13 @@ declare module '@tanstack/react-router' {
       path: '/society'
       fullPath: '/society'
       preLoaderRoute: typeof AuthenticatedSocietyRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/ucs': {
+      id: '/_authenticated/ucs'
+      path: '/ucs'
+      fullPath: '/ucs'
+      preLoaderRoute: typeof AuthenticatedUcsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/users': {
@@ -1484,6 +1536,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsGalleryRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/settings/verification': {
+      id: '/_authenticated/settings/verification'
+      path: '/settings/verification'
+      fullPath: '/settings/verification'
+      preLoaderRoute: typeof AuthenticatedSettingsVerificationRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/shares/': {
       id: '/_authenticated/shares/'
       path: '/shares'
@@ -1586,6 +1645,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthenticatedRouteRouteChildren {
+  AuthenticatedAdvertisementsRoute: typeof AuthenticatedAdvertisementsRoute
   AuthenticatedAuditRoute: typeof AuthenticatedAuditRoute
   AuthenticatedBackupRoute: typeof AuthenticatedBackupRoute
   AuthenticatedCaAuditRoute: typeof AuthenticatedCaAuditRoute
@@ -1599,6 +1659,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedNotificationsRoute: typeof AuthenticatedNotificationsRoute
   AuthenticatedRolesRoute: typeof AuthenticatedRolesRoute
   AuthenticatedSocietyRoute: typeof AuthenticatedSocietyRoute
+  AuthenticatedUcsRoute: typeof AuthenticatedUcsRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
   AuthenticatedWallettowallettransferRoute: typeof AuthenticatedWallettowallettransferRoute
   AuthenticatedAccountingCorrectionsRoute: typeof AuthenticatedAccountingCorrectionsRoute
@@ -1625,6 +1686,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsEmiNotificationsRoute: typeof AuthenticatedSettingsEmiNotificationsRoute
   AuthenticatedSettingsEmiRoundingRoute: typeof AuthenticatedSettingsEmiRoundingRoute
   AuthenticatedSettingsGalleryRoute: typeof AuthenticatedSettingsGalleryRoute
+  AuthenticatedSettingsVerificationRoute: typeof AuthenticatedSettingsVerificationRoute
   AuthenticatedSharesCertificatesRoute: typeof AuthenticatedSharesCertificatesRoute
   AuthenticatedAccountingIndexRoute: typeof AuthenticatedAccountingIndexRoute
   AuthenticatedCollectionsIndexRoute: typeof AuthenticatedCollectionsIndexRoute
@@ -1637,6 +1699,7 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedAdvertisementsRoute: AuthenticatedAdvertisementsRoute,
   AuthenticatedAuditRoute: AuthenticatedAuditRoute,
   AuthenticatedBackupRoute: AuthenticatedBackupRoute,
   AuthenticatedCaAuditRoute: AuthenticatedCaAuditRoute,
@@ -1650,6 +1713,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedNotificationsRoute: AuthenticatedNotificationsRoute,
   AuthenticatedRolesRoute: AuthenticatedRolesRoute,
   AuthenticatedSocietyRoute: AuthenticatedSocietyRoute,
+  AuthenticatedUcsRoute: AuthenticatedUcsRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
   AuthenticatedWallettowallettransferRoute:
     AuthenticatedWallettowallettransferRoute,
@@ -1680,6 +1744,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedSettingsEmiNotificationsRoute,
   AuthenticatedSettingsEmiRoundingRoute: AuthenticatedSettingsEmiRoundingRoute,
   AuthenticatedSettingsGalleryRoute: AuthenticatedSettingsGalleryRoute,
+  AuthenticatedSettingsVerificationRoute:
+    AuthenticatedSettingsVerificationRoute,
   AuthenticatedSharesCertificatesRoute: AuthenticatedSharesCertificatesRoute,
   AuthenticatedAccountingIndexRoute: AuthenticatedAccountingIndexRoute,
   AuthenticatedCollectionsIndexRoute: AuthenticatedCollectionsIndexRoute,

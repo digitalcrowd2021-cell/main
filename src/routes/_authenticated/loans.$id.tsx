@@ -11,6 +11,7 @@ import {
   previewPreDisbursementSchedule,
   resolveLoanDisbursement,
   getLoanApplication,
+  getLoanRepaymentReceipt,
   recordLoanRepayment,
   toggleLoanDocument,
   type EmiCalculatorResult,
@@ -32,7 +33,16 @@ import { computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure }
 import { AmountInWords } from "@/components/ui/amount-in-words";
 import { EditDateButton } from "@/components/edit-date-dialog";
 import { LoanInstallmentSchedule } from "@/components/loan-installment-schedule";
-import { downloadLoanDisbursementReceiptPdf, downloadLoanSchedulePdf, printLoanSchedule, printLoanDisbursementReceipt } from "@/lib/print";
+import {
+  downloadLoanDisbursementReceiptPdf,
+  downloadLoanSchedulePdf,
+  printLoanSchedule,
+  printLoanDisbursementReceipt,
+  type LoanRepaymentReceiptData,
+  type PrintSociety,
+} from "@/lib/print";
+import { ThermalReceiptDialog } from "@/components/thermal-receipt-dialog";
+import { loanReceiptToThermal, type ThermalReceiptData } from "@/lib/thermal-print";
 import { loanProfitApi } from "@/lib/ca-audit.functions";
 import { useSession } from "@/hooks/use-session";
 
@@ -112,6 +122,11 @@ function LoanDetail() {
   const [preDisbFormatChoice, setPreDisbFormatChoice] = useState<"with_interest" | "without_interest">("with_interest");
   const toggleDoc = useServerFn(toggleLoanDocument);
   const postRepayment = useServerFn(recordLoanRepayment);
+  const fetchRepaymentReceipt = useServerFn(getLoanRepaymentReceipt);
+  const [thermalReceipt, setThermalReceipt] = useState<ThermalReceiptData | null>(null);
+  const [thermalSociety, setThermalSociety] = useState<PrintSociety | null | undefined>(undefined);
+  const [lastPostedReceipt, setLastPostedReceipt] = useState<ThermalReceiptData | null>(null);
+  const [busyReceiptId, setBusyReceiptId] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ["loan-application", id],
@@ -156,11 +171,22 @@ function LoanDetail() {
           narration: "Loan repayment collection",
         },
       }),
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       toast.success(`Repayment posted — receipt ${res.receipt_number}`);
       queryClient.invalidateQueries({ queryKey: ["loan-application", id] });
       queryClient.invalidateQueries({ queryKey: ["loan-report"] });
       setRepayAmount("");
+      if (res.id) {
+        try {
+          const saved = (await fetchRepaymentReceipt({ data: { repayment_id: res.id } })) as unknown as LoanRepaymentReceiptData;
+          const thermal = loanReceiptToThermal(saved);
+          setLastPostedReceipt(thermal);
+          setThermalSociety(saved.society ?? session?.society);
+          setThermalReceipt(thermal);
+        } catch {
+          // Fallback if receipt fetch fails
+        }
+      }
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -1244,6 +1270,16 @@ function LoanDetail() {
                 <Button className="w-full" disabled={!repayAmount || repayment.isPending} onClick={() => repayment.mutate()}>
                   {repayment.isPending ? "Posting…" : "Post repayment"}
                 </Button>
+                {lastPostedReceipt && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => setThermalReceipt(lastPostedReceipt)}
+                  >
+                    <Printer className="mr-1.5 size-4" /> Print Receipt ({lastPostedReceipt.receiptNumber})
+                  </Button>
+                )}
               </CardContent>
             </Card>
           )}
@@ -1287,6 +1323,65 @@ function LoanDetail() {
               ))}
             </CardContent>
           </Card>
+
+          {Array.isArray((data as { repayments?: unknown[] }).repayments) &&
+            ((data as { repayments?: unknown[] }).repayments?.length ?? 0) > 0 && (
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base">Repayment Receipts</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 text-xs">
+                  {((data as {
+                    repayments?: Array<{
+                      id?: string;
+                      receipt_number?: string;
+                      is_reversed?: number | boolean;
+                      txn_date?: string;
+                      amount?: number | string;
+                      payment_mode?: string;
+                    }>;
+                  }).repayments ?? []).map((rep) => {
+                    const repId = String(rep.id ?? "");
+                    const receiptNo = String(rep.receipt_number ?? "");
+                    const reversed = Boolean(rep.is_reversed);
+                    return (
+                      <div key={repId} className="flex items-center justify-between gap-2 rounded-md border p-2.5">
+                        <div className="min-w-0">
+                          <p className="font-semibold truncate">{receiptNo}</p>
+                          <p className="text-muted-foreground">
+                            {formatDate(String(rep.txn_date ?? ""))} · {formatCurrency(Number(rep.amount ?? 0))} ·{" "}
+                            <span className="capitalize">{String(rep.payment_mode ?? "cash")}</span>
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={reversed || busyReceiptId === repId}
+                          onClick={async () => {
+                            setBusyReceiptId(repId);
+                            try {
+                              const saved = (await fetchRepaymentReceipt({
+                                data: { repayment_id: repId },
+                              })) as unknown as LoanRepaymentReceiptData;
+                              setThermalSociety(saved.society ?? session?.society);
+                              setThermalReceipt(loanReceiptToThermal(saved));
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Failed to load receipt");
+                            } finally {
+                              setBusyReceiptId(null);
+                            }
+                          }}
+                        >
+                          <Printer className="mr-1 size-3.5" />
+                          {reversed ? "Reversed" : busyReceiptId === repId ? "Loading…" : "Print"}
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </CardContent>
+              </Card>
+            )}
         </div>
 
         <div className="lg:col-span-3">
@@ -1779,6 +1874,15 @@ function LoanDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ThermalReceiptDialog
+        open={thermalReceipt !== null}
+        onOpenChange={(o) => {
+          if (!o) setThermalReceipt(null);
+        }}
+        society={thermalSociety ?? session?.society}
+        receipt={thermalReceipt}
+      />
     </>
   );
 }

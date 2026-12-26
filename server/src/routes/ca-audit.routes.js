@@ -382,7 +382,7 @@ router.post(
       query(
         `SELECT la.id, la.application_number, la.status, la.approved_amount, la.disbursed_amount,
                 m.member_number, m.full_name, lp.name AS product_name,
-                COALESCE(SUM(ls.principal - ls.paid_amount), 0) AS remaining_principal_est,
+                COALESCE(SUM(GREATEST(0, ls.principal - LEAST(ls.principal, ls.paid_amount))), 0) AS remaining_principal_est,
                 COALESCE(SUM(ls.total_due - ls.paid_amount), 0) AS total_outstanding
            FROM loan_applications la
            JOIN members m ON m.id = la.member_id

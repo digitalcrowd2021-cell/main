@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Download, Printer, Receipt } from "lucide-react";
 import { toast } from "sonner";
 import type { MembershipFeeReceiptPayload } from "@/lib/membership-fees.functions";
-import { formatDate } from "@/lib/format";
+import { amountInWords, formatCurrency, formatDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ThermalReceiptDialog } from "@/components/thermal-receipt-dialog";
@@ -102,14 +102,14 @@ function buildReceiptHtml(receipt: MembershipFeeReceiptPayload, autoPrint = fals
           <td>Membership Fee Received</td>
           <td>${esc(receipt.payment_mode || "CASH")}</td>
           <td>${esc(receipt.payment_reference || "—")}</td>
-          <td class="num">₹100.00</td>
+          <td class="num">${esc(formatCurrency(receipt.amount))}</td>
         </tr>
       </tbody>
     </table>
 
     <div class="amount-box">
-      <div><strong>Amount in Words:</strong> ₹100 (Rupees One Hundred Only)</div>
-      <div style="font-size: 15px; font-weight: 700; color: #2c3a63;">Total: ₹100.00</div>
+      <div><strong>Amount in Words:</strong> ${esc(receipt.amount_words || amountInWords(receipt.amount))}</div>
+      <div style="font-size: 15px; font-weight: 700; color: #2c3a63;">Total: ${esc(formatCurrency(receipt.amount))}</div>
     </div>
 
     <div class="signs">
@@ -196,8 +196,8 @@ export function MembershipFeeReceiptDialog({
     txnDate: receipt.collected_at || receipt.collection_date,
     txnType: "membership_fee",
     paymentMode: receipt.payment_mode?.toLowerCase() || "cash",
-    amount: 100,
-    newBalance: 100,
+    amount: Number(receipt.amount ?? 0),
+    newBalance: Number(receipt.amount ?? 0),
     accountNumber: "MEMBERSHIP",
     memberNumber: receipt.member_number,
     memberName: receipt.member_name,

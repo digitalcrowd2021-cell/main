@@ -49,6 +49,7 @@ const NAV: NavGroup[] = [
     items: [
       { label: "Society Profile", to: "/society", permission: ["society", "view"] },
       { label: "Numbering & Settings", to: "/settings", permission: ["settings", "view"] },
+      { label: "Verification Settings", to: "/settings/verification", superAdminOnly: true },
       { label: "EMI Rounding Settings", to: "/settings/emi-rounding", superAdminOnly: true },
       { label: "EMI Notification Settings", to: "/settings/emi-notifications", superAdminOnly: true },
       { label: "App Version Management", to: "/settings/app-version", superAdminOnly: true },
@@ -135,6 +136,7 @@ const NAV: NavGroup[] = [
     label: "Administration",
     icon: ShieldCheck,
     items: [
+      { label: "Unity Credit Score", to: "/ucs", superAdminOnly: true },
       { label: "Correction Centre", to: "/correction-centre", superAdminOnly: true },
       { label: "Users", to: "/users", permission: ["users", "view"] },
       { label: "Roles & Permissions", to: "/roles", permission: ["roles", "view"] },
@@ -152,6 +154,7 @@ const NAV: NavGroup[] = [
     icon: Globe,
     items: [
       { label: "Photo Gallery", to: "/settings/gallery", superAdminOnly: true },
+      { label: "Advertisements", to: "/advertisements", superAdminOnly: true },
     ],
   },
 ];
@@ -185,33 +188,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen bg-background">
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-sidebar text-sidebar-foreground transition-transform lg:static lg:translate-x-0",
+          "fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground transition-transform lg:static lg:translate-x-0",
           open ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <div className="flex items-center gap-3 border-b border-sidebar-border px-5 py-4">
-          <div className="grid size-9 place-items-center rounded-md  text-sm font-bold text-sidebar-primary-foreground">
-            <div className="flex size-9 items-center justify-center rounded-md overflow-hidden">
+        <div className="flex items-center gap-2.5 border-b border-sidebar-border px-4 py-3">
+          <div className="grid size-8 place-items-center rounded-md text-sm font-bold text-sidebar-primary-foreground">
+            <div className="flex size-8 items-center justify-center rounded-md overflow-hidden">
   <img
     src="/Cslogo.webp"
     alt="Logo"
-    width={28}
-    height={28}
+    width={24}
+    height={24}
     decoding="async"
-    className="size-7 object-contain"
+    className="size-6 object-contain"
   />
 </div>
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.</p>
-            <p className="truncate text-xs text-sidebar-foreground/60">Management System</p>
+            <p className="truncate text-[13px] font-semibold">Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.</p>
+            <p className="truncate text-[11px] text-sidebar-foreground/60">Management System</p>
           </div>
           <button className="ml-auto lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu">
             <X className="size-5" />
           </button>
         </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        <nav className="flex-1 space-y-3 overflow-y-auto px-2.5 py-3">
           {NAV.map((group) => {
             const visible = group.items.filter((item) => {
               if (item.superAdminOnly && !roles.includes("super_admin")) return false;
@@ -221,7 +224,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             const Icon = group.icon;
             return (
               <div key={group.label}>
-                <p className="flex items-center gap-2 px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/50">
+                <p className="flex items-center gap-1.5 px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-sidebar-foreground/50">
                   <Icon className="size-3.5" />
                   {group.label}
                 </p>
@@ -229,7 +232,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {visible.map((item) => (
                     <li key={item.label}>
                       {item.soon || !item.to ? (
-                        <span className="flex cursor-not-allowed items-center justify-between rounded-md px-3 py-1.5 text-sm text-sidebar-foreground/35">
+                        <span className="flex cursor-not-allowed items-center justify-between rounded-md px-2.5 py-1 text-[13px] text-sidebar-foreground/35">
                           {item.label}
                           <Lock className="size-3" />
                         </span>
@@ -238,7 +241,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           to={item.to}
                           onClick={() => setOpen(false)}
                           className={cn(
-                            "flex items-center justify-between rounded-md px-3 py-1.5 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                            "flex items-center justify-between rounded-md px-2.5 py-1 text-[13px] transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                             pathname === item.to && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
                           )}
                         >
@@ -254,8 +257,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t border-sidebar-border p-3">
-          <div className="flex items-center gap-3 rounded-md px-2 py-2">
+        <div className="border-t border-sidebar-border p-2.5">
+          <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5">
             <div className="grid size-8 shrink-0 place-items-center rounded-full bg-sidebar-accent text-xs font-semibold text-sidebar-accent-foreground">
               {initials(session?.profile?.full_name)}
             </div>

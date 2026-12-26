@@ -865,7 +865,7 @@ export async function reverseLoanRepayment(tx, actor, payload, ip) {
   if (src.is_reversed) throw badRequest(`Transaction ${src.txn_number} is already reversed`);
   if (src.reversal_of) throw badRequest('A reversal entry cannot itself be reversed');
 
-  let remaining = money(src.amount);
+  let remaining = money(Math.max(0, Number(src.amount) - Number(src.penalty_component || 0)));
   const schedules = await tx.query(
     `SELECT * FROM loan_schedules WHERE application_id = ? AND paid_amount > 0 ORDER BY installment_no DESC FOR UPDATE`,
     [src.application_id],

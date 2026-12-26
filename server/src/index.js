@@ -41,13 +41,17 @@ import notificationsRoutes from './routes/notifications.routes.js';
 import complianceRoutes, { memberConsentRouter } from './routes/compliance.routes.js';
 import caAuditRoutes from './routes/ca-audit.routes.js';
 import savingsReportsRoutes from './routes/savings-reports.routes.js';
+import ucsRoutes from './routes/ucs.routes.js';
 import verifyRoutes from './routes/verify.routes.js';
 import publicRoutes from './routes/public.routes.js';
 import galleryAdminRoutes from './routes/gallery-admin.routes.js';
+import advertisementsRoutes from './routes/advertisements.routes.js';
 // import maintenanceRoutes from './routes/maintenance.routes.js';
 // import { migrateMaintenance } from './services/migrate-maintenance.js';
 import { startNotificationWorker } from './services/notifications.js';
 import { initializeBackupScheduler } from './services/backup.service.js';
+import { startSavingsMonthlyReportScheduler } from './services/savings-ledger-reports.js';
+import { startAdvertisementScheduler } from './services/advertisements.service.js';
 
 const app = express();
 
@@ -71,6 +75,7 @@ app.use('/api/backups/restore', express.json({ limit: '50mb' }));
 app.use('/api/backup/restore', express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
 app.use('/api/backups/restore', express.text({ limit: '50mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
 app.use(['/api/members/create', '/api/members/photo/upload', '/api/members/signature/upload'], express.json({ limit: '6mb' }));
+app.use('/api/admin/advertisements', express.json({ limit: '4mb' }));
 app.use(['/api/wallet/transfers', '/api/accounting/wallet/transfers'], express.json({ limit: '4mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.text({ limit: '2mb', type: ['text/plain', 'application/sql', 'text/x-sql'] }));
@@ -128,17 +133,19 @@ app.use('/api/accounting/wallet', walletRoutes);
 app.use('/api/date-edit', dateEditRoutes);
 app.use('/api/correction-centre', correctionCentreRoutes);
 app.use('/api/app-version', adminAppVersionRouter);
+app.use('/api/admin/notifications', notificationsRoutes);
 app.use('/api/admin/notifications', adminNotificationsRoutes);
 app.use('/api/staff-emi', staffEmiNotificationsRoutes);
 app.use('/api/emi-rounding', emiRoundingRoutes);
 app.use('/api/membership-fees', membershipFeesRoutes);
 app.use('/api/memberships', membershipsFeeAliasRouter);
 app.use('/api/admin', adminTransfersRoutes);
-app.use('/api/admin/notifications', notificationsRoutes);
 app.use('/api/admin/compliance', complianceRoutes);
 app.use('/api/admin/gallery', galleryAdminRoutes);
+app.use('/api/admin/advertisements', advertisementsRoutes);
 app.use('/api/ca-audit', caAuditRoutes);
 app.use('/api/savings-reports', savingsReportsRoutes);
+app.use('/api/ucs', ucsRoutes);
 
 app.use((_req, res) => res.status(404).json({ error: 'Endpoint not found' }));
 app.use(errorHandler);
@@ -149,6 +156,8 @@ async function start() {
     console.log('[api] required database migrations completed');
     try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
     try { startEmiReminderScheduler(); } catch (e) { console.error('[emi-scheduler] error:', e.message); }
+    try { startSavingsMonthlyReportScheduler(); } catch (e) { console.error('[savings-monthly] scheduler error:', e.message); }
+    try { startAdvertisementScheduler(); } catch (e) { console.error('[advertisements] scheduler error:', e.message); }
     try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
   } catch (error) {
     console.error('[api] startup stopped:', error.message);

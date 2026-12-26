@@ -5,7 +5,7 @@ import { wrap, parse, notFound, badRequest, forbidden } from '../lib/http.js';
 import { requirePermission } from '../lib/auth.js';
 import { writeAudit } from '../services/core.js';
 import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
-import { issueVerification, verifyRequest } from '../services/withdrawal-verification.js';
+import { getWithdrawalVerificationSettings, issueVerification, verifyRequest } from '../services/withdrawal-verification.js';
 import { clientIp } from '../lib/util.js';
 import { readMemberPhoto, readMemberSignature } from '../lib/member-photos.js';
 import { openSavingsAccount, postSavingsTransaction, reverseSavingsTransaction } from '../services/savings.js';
@@ -209,6 +209,11 @@ router.post(
     const minimumBalance = 0; // Cash/savings withdrawals do not apply the ₹500 fund-transfer lock
     const availableBalance = Math.max(0, currentBalance - minimumBalance);
 
+    const verificationSettings = await getWithdrawalVerificationSettings({ queryOne }, req.user.society_id);
+    const reqPhoto = verificationSettings.require_photo_verification !== false;
+    const reqSig = verificationSettings.require_signature_verification !== false;
+    const canIssue = (!reqPhoto || Boolean(photoDataUrl)) && (!reqSig || Boolean(signatureDataUrl));
+
     res.json({
       account: {
         id: row.id,
@@ -231,7 +236,11 @@ router.post(
       },
       photo_data_url: photoDataUrl,
       signature_data_url: signatureDataUrl,
-      ...(photoDataUrl && signatureDataUrl ? issueVerification(req, row, photoDataUrl, signatureDataUrl) : {}),
+      verification_settings: {
+        require_photo_verification: reqPhoto,
+        require_signature_verification: reqSig,
+      },
+      ...(canIssue ? issueVerification(req, row, photoDataUrl, signatureDataUrl, verificationSettings) : {}),
     });
   }),
 );
@@ -245,12 +254,16 @@ router.post(
     if (['withdrawal', 'deposit'].includes(payload.txn_type) && payload.payment_mode === 'transfer') {
       throw badRequest('Choose cash, bank or adjustment');
     }
-    const verification = payload.txn_type === 'withdrawal' ? verifyRequest(req, payload) : null;
+    const verificationSettings =
+      payload.txn_type === 'withdrawal'
+        ? await getWithdrawalVerificationSettings({ queryOne }, req.user.society_id)
+        : null;
+    const verification = payload.txn_type === 'withdrawal' ? verifyRequest(req, payload, verificationSettings) : null;
     const result = await transaction((tx) =>
       postSavingsTransaction(
         tx,
         req.user,
-        { ...payload, verification },
+        { ...payload, verification, verificationSettings },
         clientIp(req),
       ),
     );

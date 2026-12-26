@@ -10,6 +10,7 @@ import { clientIp } from '../lib/util.js';
 import { writeAudit } from '../services/core.js';
 
 const router = Router();
+router.use(resolveSociety, requireSocietyBooks);
 
 router.post(
   '/list',
@@ -77,6 +78,7 @@ const auditLogLimiter = rateLimit({
 
 router.post(
   '/log',
+  requirePermission('audit', 'view'),
   auditLogLimiter,
   wrap(async (req, res) => {
     const data = parse(

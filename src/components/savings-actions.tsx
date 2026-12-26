@@ -201,8 +201,12 @@ function SavingsForm({
   const value = Number(amount);
   const valid = /^\d+(\.\d{1,2})?$/.test(amount) && value > 0 && Number.isSafeInteger(Math.round(value * 100));
   const after = (Math.round((a?.balance || 0) * 100) + (withdrawal ? -1 : 1) * Math.round(value * 100)) / 100;
-  const missing = !info?.photo_data_url || !info.signature_data_url;
-  const verified = photo && signature && !missing && !!info?.verification_token;
+  const reqPhoto = (info as { verification_settings?: { require_photo_verification?: boolean } } | undefined)?.verification_settings?.require_photo_verification ?? true;
+  const reqSig = (info as { verification_settings?: { require_signature_verification?: boolean } } | undefined)?.verification_settings?.require_signature_verification ?? true;
+  const missingPhoto = reqPhoto && !info?.photo_data_url;
+  const missingSig = reqSig && !info?.signature_data_url;
+  const missing = missingPhoto || missingSig;
+  const verified = (!reqPhoto || photo) && (!reqSig || signature) && !missing && !!info?.verification_token;
   const invalid = !a
     ? "Select an account"
     : a.status !== "active"
@@ -369,14 +373,19 @@ function SavingsForm({
                   </span>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Identity label="Member Photograph" src={info.photo_data_url} checked={photo} onCheck={setPhoto}>
+                  <Identity
+                    label={`Member Photograph ${reqPhoto ? "(Required)" : "(Optional)"}`}
+                    src={info.photo_data_url}
+                    checked={photo}
+                    onCheck={setPhoto}
+                  >
                     <span>
                       {m.full_name} · {m.member_number}
                       <br />I have verified the member’s identity against the registered photograph.
                     </span>
                   </Identity>
                   <Identity
-                    label="Specimen Signature"
+                    label={`Specimen Signature ${reqSig ? "(Required)" : "(Optional)"}`}
                     src={info.signature_data_url}
                     checked={signature}
                     onCheck={setSignature}
@@ -387,7 +396,11 @@ function SavingsForm({
                 </div>
                 {missing && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-amber-50 p-3 text-amber-900">
-                    Both images are required for withdrawal.
+                    {reqPhoto && reqSig
+                      ? "Both images are required for withdrawal."
+                      : reqPhoto
+                        ? "Member photograph is required for withdrawal."
+                        : "Member specimen signature is required for withdrawal."}
                     {can("members", "edit") && (
                       <Button asChild size="sm">
                         <a href={"/members/" + m.id + "?tab=edit"}>Update Member Details</a>
@@ -490,7 +503,12 @@ function SavingsForm({
             <p>
               {date} · Remarks {narration || "—"}
             </p>
-            <p className="text-emerald-700">Photograph verified · Specimen signature verified</p>
+            <p className="text-emerald-700">
+              {[
+                reqPhoto ? (photo ? "Photograph verified" : "Photograph pending") : "Photograph check optional",
+                reqSig ? (signature ? "Specimen signature verified" : "Signature pending") : "Signature check optional",
+              ].join(" · ")}
+            </p>
             <DialogFooter className="gap-2">
               <Button variant="outline" disabled={busy} onClick={() => setReview(false)}>
                 Cancel

@@ -3,6 +3,7 @@ import { depositProgress, installmentCount, isCollectionDay } from './deposit-pr
 import { newId, parseJson } from '../lib/util.js';
 import { dispatchMemberEventNotification } from './notifications.js';
 import { runAllSocietiesStaffEmiCycle } from './staff-emi-notifications.js';
+import { runScheduledUcsAssessments } from './ucs.service.js';
 
 let schedulerTimer = null;
 let isRunning = false;
@@ -332,9 +333,11 @@ export function startEmiReminderScheduler() {
   // Check every 5 minutes; idempotent per (entity, due_date, offset)
   schedulerTimer = setInterval(() => {
     runReminderCycle().catch(() => {});
+    runScheduledUcsAssessments().catch(() => {});
   }, 5 * 60 * 1000);
   // Also run once 15 seconds after boot in case server was down at 09:00 IST
   setTimeout(() => {
     runReminderCycle().catch(() => {});
+    runScheduledUcsAssessments().catch(() => {});
   }, 15_000);
 }

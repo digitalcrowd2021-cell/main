@@ -8,13 +8,17 @@ import {
   Bell,
   BookmarkPlus,
   CheckCircle2,
+  History,
   KeyRound,
+  QrCode,
   Receipt,
   Search,
   Send,
   ShieldAlert,
+  Smartphone,
   Trash2,
   UserCheck,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -60,7 +64,7 @@ function MemberFundTransferPage() {
   const notifQuery = useQuery({ queryKey: ["member-notifications"], queryFn: memberTransferApi.notifications });
   const consentQuery = useQuery({ queryKey: ["member-transfer-consent"], queryFn: memberTransferApi.getConsent });
 
-  const [tab, setTab] = useState(routeSearch.tab === "scan-pay" ? "scan-pay" : "transfer");
+  const [tab, setTab] = useState(routeSearch.tab === "transfer" ? "transfer" : "scan-pay");
 
   useEffect(() => {
     if (routeSearch.tab === "scan-pay") {
@@ -304,28 +308,31 @@ function MemberFundTransferPage() {
 
   return (
     <div className="space-y-4">
-      {/* Hero From Account Card */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0B2D8A] via-[#2738D6] to-[#5B21B6] p-4 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)] sm:p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="grid size-10 place-items-center rounded-xl bg-white/15">
+      {/* Account Summary Card */}
+      <div className="rounded-xl bg-gradient-to-br from-[#1D4ED8] to-[#4338CA] p-4 text-white flex flex-col gap-3 shadow-[0_12px_30px_-10px_rgba(29,78,216,0.45)]">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white">
               <ArrowLeftRight className="size-5" />
-            </span>
-            <div>
-              <p className="text-[11px] text-blue-100">From Regular Savings</p>
-              <p className="text-sm font-semibold">
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs text-white/80">From Regular Savings</span>
+              <span className="font-mono text-xs font-medium text-white tabular-nums">
                 {activeSavings?.account_number ? `•••• ${String(activeSavings.account_number).slice(-4)}` : "No active account"}
-              </p>
+              </span>
             </div>
           </div>
-          <div className="text-right">
-            <p className="text-[11px] text-blue-100">Available</p>
-            <p className="text-lg font-bold tabular-nums sm:text-xl">{formatCurrency(availableTransferableBalance)}</p>
+          <div className="flex flex-col items-end">
+            <span className="text-xs text-white/80">Available</span>
+            <span className="text-2xl font-bold leading-tight text-white tabular-nums">
+              {formatCurrency(availableTransferableBalance)}
+            </span>
           </div>
         </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-2.5 text-[11px] text-blue-100">
-          <span>
-            Balance: <strong className="text-white tabular-nums">{formatCurrency(availableBalance)}</strong>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/20 pt-2.5 text-xs">
+          <span className="text-white/85 tabular-nums">
+            Balance: {formatCurrency(availableBalance)}
             {minLockEnabled ? ` · Locked: ${formatCurrency(minLockAmount)}` : ""}
           </span>
           <div className="flex items-center gap-2">
@@ -334,14 +341,14 @@ function MemberFundTransferPage() {
                 <button
                   type="button"
                   onClick={() => { setMpinMode("change"); setMpinDialogOpen(true); }}
-                  className="rounded-full bg-white/15 px-2.5 py-0.5 font-semibold text-white hover:bg-white/25"
+                  className="rounded-full bg-[#FACC15] px-3 py-1 text-xs font-semibold text-[#1E1B4B] hover:opacity-90"
                 >
                   Change MPIN
                 </button>
                 <button
                   type="button"
                   onClick={() => { setMpinMode("reset"); setMpinDialogOpen(true); }}
-                  className="underline hover:text-white"
+                  className="text-white/90 underline hover:text-white"
                 >
                   Forgot MPIN?
                 </button>
@@ -350,36 +357,42 @@ function MemberFundTransferPage() {
               <button
                 type="button"
                 onClick={() => { setMpinMode("setup"); setMpinDialogOpen(true); }}
-                className="rounded-full bg-amber-400/90 px-2.5 py-0.5 font-semibold text-slate-950"
+                className="shrink-0 rounded-full bg-[#FACC15] px-3 py-1 text-xs font-semibold text-[#1E1B4B] hover:opacity-90"
               >
-                Set Up 6-Digit MPIN
+                Set 6-Digit MPIN
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* 3-Step Indicator Pills */}
-      <div className="grid grid-cols-3 gap-2">
-        {[
-          { step: 1, label: "1. Details" },
-          { step: 2, label: "2. MPIN" },
-          { step: 3, label: "3. Status" },
-        ].map((s) => (
-          <div
-            key={s.step}
-            className={`flex items-center justify-center rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-              currentStep === s.step
-                ? "bg-[#1D4ED8] text-white shadow-xs"
-                : currentStep > s.step
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  : "border border-[#E2E8F0] bg-white text-[#64748B]"
-            }`}
-          >
-            {s.label}
+      {/* Compact Inline Consent Strip */}
+      {!consentQuery.isLoading && !hasConsent && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-lg border border-[#FDE047] bg-[#FEF9C3] p-3 text-[#713F12]"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <ShieldAlert className="mt-0.5 size-5 shrink-0" />
+            <div className="flex flex-col gap-0.5">
+              <span className="text-sm font-semibold">
+                Fund Transfer Terms (v{consentQuery.data?.version || "1.0"})
+              </span>
+              <span className="text-xs">
+                Accept member transfer limits &amp; MPIN terms to pay.
+              </span>
+            </div>
           </div>
-        ))}
-      </div>
+          <button
+            type="button"
+            onClick={handleAcceptConsent}
+            disabled={busy}
+            className="shrink-0 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-50"
+          >
+            Accept
+          </button>
+        </div>
+      )}
 
       <Tabs
         value={tab}
@@ -388,31 +401,6 @@ function MemberFundTransferPage() {
         }}
         className="space-y-4"
       >
-        {!consentQuery.isLoading && !hasConsent && (
-          <Card className="rounded-2xl border-amber-300 bg-amber-50/70">
-            <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-[#0F2357]">Consent Required: Fund Transfer Terms &amp; Privacy Notice (v{consentQuery.data?.version || "1.0"})</p>
-                <p className="text-xs text-[#64748B]">
-                  By accepting, you acknowledge member-to-member transfer limits, MPIN security responsibilities, and transaction alert notifications.
-                </p>
-              </div>
-              <Button size="sm" onClick={handleAcceptConsent} disabled={busy} className="rounded-xl bg-[#1D4ED8] text-white">
-                Accept Terms &amp; Privacy Notice
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-2xl bg-white p-1 border border-[#E5ECF6] sm:inline-flex sm:w-auto sm:flex-wrap">
-          <TabsTrigger value="transfer" className="rounded-xl text-xs sm:text-sm">Transfer Money</TabsTrigger>
-          <TabsTrigger value="scan-pay" className="rounded-xl text-xs sm:text-sm">Scan &amp; Pay</TabsTrigger>
-          <TabsTrigger value="my-qr" className="rounded-xl text-xs sm:text-sm">My QR Code</TabsTrigger>
-          <TabsTrigger value="beneficiaries" className="rounded-xl text-xs sm:text-sm">Beneficiaries ({beneficiaries.length})</TabsTrigger>
-          <TabsTrigger value="history" className="rounded-xl text-xs sm:text-sm">History ({historyRows.length})</TabsTrigger>
-          <TabsTrigger value="notifications" className="rounded-xl text-xs sm:text-sm">
-            Alerts {unreadCount > 0 && <Badge className="ml-1.5 h-5 px-1.5">{unreadCount}</Badge>}
-          </TabsTrigger>
-        </TabsList>
 
         <TabsContent value="scan-pay" className="space-y-4">
           <ScanAndPayPanel
@@ -443,33 +431,117 @@ function MemberFundTransferPage() {
         </TabsContent>
 
         <TabsContent value="transfer" className="space-y-4">
-          {transferResult && (
-            <Card className={transferResult.ok ? "border-success/40 bg-success/5" : "border-destructive/40 bg-destructive/5"}>
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-                <div className="flex items-center gap-3">
-                  {transferResult.ok ? (
-                    <CheckCircle2 className="size-6 text-success" />
-                  ) : (
-                    <AlertCircle className="size-6 text-destructive" />
-                  )}
-                  <div>
-                    <p className="font-semibold">
-                      {transferResult.ok
-                        ? `Transfer Successful · ${transferResult.transfer?.reference_number}`
-                        : "Transfer Failed"}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {transferResult.ok
-                        ? `${formatCurrency(transferResult.transfer?.amount ?? 0)} debited successfully.`
-                        : transferResult.error}
-                    </p>
-                  </div>
+          {transferResult && transferResult.ok && transferResult.transfer && (
+            <div className="space-y-3">
+              {/* Payment Success Hero Card */}
+              <div className="flex flex-col items-center gap-3 rounded-xl bg-gradient-to-br from-[#1D4ED8] to-[#4338CA] p-6 text-center text-white shadow-[0_12px_30px_-10px_rgba(29,78,216,0.45)]">
+                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-[#1D4ED8]">
+                  <CheckCircle2 className="size-8" />
                 </div>
-                {transferResult.ok && transferResult.transfer && (
-                  <Button variant="outline" size="sm" onClick={() => handleOpenReceipt(transferResult.transfer!.id)}>
-                    <Receipt className="mr-1.5 size-4" /> View Receipt
-                  </Button>
-                )}
+                <div className="flex flex-col gap-1">
+                  <span className="text-sm font-semibold text-white/90">Payment Successful</span>
+                  <span className="text-3xl font-bold tracking-tight text-white tabular-nums">
+                    {formatCurrency(transferResult.transfer.amount)}
+                  </span>
+                  <span className="text-xs text-white/80 tabular-nums">
+                    {formatDateTime(transferResult.transfer.created_at)}
+                  </span>
+                </div>
+                <div className="mt-1 flex w-full items-center justify-between gap-2 border-t border-white/20 pt-3 text-xs">
+                  <span className="text-white/85">Updated Available Balance</span>
+                  <span className="text-sm font-semibold text-white tabular-nums">
+                    {formatCurrency(availableTransferableBalance)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Recipient & Transaction Details */}
+              <div className="flex flex-col gap-3 rounded-xl border border-[#C4C5D7] bg-white p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#DCE1FF] text-sm font-semibold text-[#001551]">
+                      {(transferResult.transfer.receiver_name || "M")
+                        .trim()
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((p: string) => p[0]?.toUpperCase() || "")
+                        .join("")}
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-xs text-[#434655]">Paid To</span>
+                      <span className="text-sm font-semibold text-[#0B1C30]">
+                        {transferResult.transfer.receiver_name || "Unity Member"}
+                      </span>
+                      <span className="font-mono text-xs text-[#434655] tabular-nums">
+                        {transferResult.transfer.receiver_masked_account || "Unity Credit Member"}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center rounded-full bg-[#EFEFFF] px-2.5 py-0.5 text-xs font-semibold text-[#1D4ED8]">
+                    Verified
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-2.5 border-t border-[#C4C5D7] pt-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#434655]">From Account</span>
+                    <span className="font-mono text-[#0B1C30] tabular-nums">
+                      Regular Savings {activeSavings?.account_number ? `•••• ${String(activeSavings.account_number).slice(-4)}` : ""}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#434655]">Payment Method</span>
+                    <span className="font-semibold text-[#0B1C30]">
+                      Unity Member Transfer
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#434655]">Transaction ID</span>
+                    <span className="font-mono text-[#0B1C30] tabular-nums">
+                      {transferResult.transfer.reference_number}
+                    </span>
+                  </div>
+                  {transferResult.transfer.description && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#434655]">Note</span>
+                      <span className="text-[#0B1C30]">{transferResult.transfer.description}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-col gap-2">
+                <Button
+                  type="button"
+                  onClick={() => handleOpenReceipt(transferResult.transfer!.id)}
+                  className="w-full rounded-full bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"
+                >
+                  <Receipt className="mr-1.5 size-4" /> View &amp; Share Receipt
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setTransferResult(null);
+                    setTab("scan-pay");
+                  }}
+                  className="w-full rounded-full border-[#C4C5D7] bg-white text-[#0B1C30] hover:bg-[#EFF4FF]"
+                >
+                  Pay Another Member
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {transferResult && !transferResult.ok && (
+            <Card className="border-destructive/40 bg-destructive/5">
+              <CardContent className="flex items-center gap-3 p-4">
+                <AlertCircle className="size-6 text-destructive" />
+                <div>
+                  <p className="font-semibold">Transfer Failed</p>
+                  <p className="text-sm text-muted-foreground">{transferResult.error}</p>
+                </div>
               </CardContent>
             </Card>
           )}
@@ -901,6 +973,70 @@ function MemberFundTransferPage() {
             </CardContent>
           </Card>
         </TabsContent>
+
+        {/* Payment Mode Options (3x2 Grid with Large Icons & Labels) */}
+        <TabsList className="grid h-auto w-full grid-cols-3 gap-2 bg-transparent p-0 pt-1">
+          <TabsTrigger
+            value="scan-pay"
+            className="group flex h-auto flex-col items-center justify-center gap-2 rounded-xl border border-[#C4C5D7] bg-white px-2 py-3 text-center text-[#0B1C30] transition-colors hover:bg-[#EFF4FF] data-[state=active]:border-[#1D4ED8] data-[state=active]:bg-[#1D4ED8] data-[state=active]:text-white"
+          >
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFEFFF] text-[#1D4ED8] group-data-[state=active]:bg-white/15 group-data-[state=active]:text-white">
+              <QrCode className="size-6" />
+            </span>
+            <span className="text-xs font-semibold leading-tight">Scan &amp; Pay</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="transfer"
+            onClick={() => setSearchType("mobile")}
+            className="group flex h-auto flex-col items-center justify-center gap-2 rounded-xl border border-[#C4C5D7] bg-white px-2 py-3 text-center text-[#0B1C30] transition-colors hover:bg-[#EFF4FF] data-[state=active]:border-[#1D4ED8] data-[state=active]:bg-[#1D4ED8] data-[state=active]:text-white"
+          >
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFEFFF] text-[#1D4ED8] group-data-[state=active]:bg-white/15 group-data-[state=active]:text-white">
+              <Smartphone className="size-6" />
+            </span>
+            <span className="text-xs font-semibold leading-tight">Mobile Transfer</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="my-qr"
+            className="group flex h-auto flex-col items-center justify-center gap-2 rounded-xl border border-[#C4C5D7] bg-white px-2 py-3 text-center text-[#0B1C30] transition-colors hover:bg-[#EFF4FF] data-[state=active]:border-[#1D4ED8] data-[state=active]:bg-[#1D4ED8] data-[state=active]:text-white"
+          >
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFEFFF] text-[#1D4ED8] group-data-[state=active]:bg-white/15 group-data-[state=active]:text-white">
+              <QrCode className="size-6" />
+            </span>
+            <span className="text-xs font-semibold leading-tight">My QR</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="beneficiaries"
+            className="group flex h-auto flex-col items-center justify-center gap-2 rounded-xl border border-[#C4C5D7] bg-white px-2 py-3 text-center text-[#0B1C30] tabular-nums transition-colors hover:bg-[#EFF4FF] data-[state=active]:border-[#1D4ED8] data-[state=active]:bg-[#1D4ED8] data-[state=active]:text-white"
+          >
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFEFFF] text-[#1D4ED8] group-data-[state=active]:bg-white/15 group-data-[state=active]:text-white">
+              <Users className="size-6" />
+            </span>
+            <span className="text-xs font-semibold leading-tight">Payees ({beneficiaries.length})</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="history"
+            className="group flex h-auto flex-col items-center justify-center gap-2 rounded-xl border border-[#C4C5D7] bg-white px-2 py-3 text-center text-[#0B1C30] tabular-nums transition-colors hover:bg-[#EFF4FF] data-[state=active]:border-[#1D4ED8] data-[state=active]:bg-[#1D4ED8] data-[state=active]:text-white"
+          >
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFEFFF] text-[#1D4ED8] group-data-[state=active]:bg-white/15 group-data-[state=active]:text-white">
+              <History className="size-6" />
+            </span>
+            <span className="text-xs font-semibold leading-tight">History ({historyRows.length})</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="notifications"
+            className="group flex h-auto flex-col items-center justify-center gap-2 rounded-xl border border-[#C4C5D7] bg-white px-2 py-3 text-center text-[#0B1C30] tabular-nums transition-colors hover:bg-[#EFF4FF] data-[state=active]:border-[#1D4ED8] data-[state=active]:bg-[#1D4ED8] data-[state=active]:text-white"
+          >
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFEFFF] text-[#1D4ED8] group-data-[state=active]:bg-white/15 group-data-[state=active]:text-white">
+              <Bell className="size-6" />
+            </span>
+            <span className="text-xs font-semibold leading-tight">Alerts ({unreadCount})</span>
+          </TabsTrigger>
+        </TabsList>
       </Tabs>
 
       <MpinDialog

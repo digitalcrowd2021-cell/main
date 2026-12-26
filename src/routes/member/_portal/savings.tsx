@@ -1,11 +1,16 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowDownLeft, ArrowUpRight, Copy, Eye, EyeOff, WalletMinimal } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Copy, Eye, EyeOff, Receipt, WalletMinimal } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
+import {
+  MemberTransactionReceiptDialog,
+  type MemberTransactionReceipt,
+} from "@/components/member/member-transaction-receipt-dialog";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useMemberProfile, useMemberSavings } from "@/hooks/use-member-portal";
 import { cn } from "@/lib/utils";
@@ -30,11 +35,46 @@ const CREDIT_TYPES = new Set(["deposit", "interest", "transfer_in", "reversal_cr
 function MemberSavings() {
   const [hideBalance, setHideBalance] = useState(false);
   const [txnFilter, setTxnFilter] = useState<"all" | "credits" | "debits">("all");
+  const [receiptData, setReceiptData] = useState<MemberTransactionReceipt | null>(null);
   const profile = useMemberProfile();
   const savings = useMemberSavings();
   const accounts = savings.data?.accounts ?? [];
   const transactions = savings.data?.transactions ?? [];
+  const society = profile.data?.society;
   const member = profile.data?.member;
+
+  const formatSavingsTypeLabel = (txnType: string) => {
+    switch (txnType) {
+      case "deposit":
+        return "Savings Deposit";
+      case "withdrawal":
+        return "Cash Withdrawal";
+      case "interest":
+        return "Interest Credit";
+      case "transfer_out":
+        return "Fund Transfer · Debit";
+      case "transfer_in":
+        return "Fund Transfer · Credit";
+      default:
+        return txnType.replace(/_/g, " ");
+    }
+  };
+
+  const toMemberReceipt = (t: any): MemberTransactionReceipt => {
+    const acc = accounts.find((a: any) => a.id === t.savings_account_id) ?? accounts[0];
+    return {
+      status: t.is_reversed ? "Reversed" : "Completed",
+      amount: Number(t.amount ?? 0),
+      txnTypeLabel: formatSavingsTypeLabel(String(t.txn_type ?? "")),
+      referenceNumber: t.txn_number || t.receipt_number || "—",
+      accountNumber: acc?.account_number ?? "—",
+      txnDate: t.txn_date,
+      societyName: society?.name ?? null,
+      paymentMode: t.payment_mode ?? null,
+      narration: t.narration ?? null,
+      isReversed: Boolean(t.is_reversed),
+    };
+  };
 
   const filteredTxns = transactions.filter((t: any) => {
     const isCredit = CREDIT_TYPES.has(t.txn_type);
@@ -199,38 +239,54 @@ function MemberSavings() {
                   : t.txn_type === "transfer_in"
                     ? "Fund Transfer · Credit"
                     : t.txn_type;
+              const eligibleReceipt = !t.is_reversed && Boolean(t.receipt_number);
               return (
-                <div key={t.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span
-                      className={`grid size-9 shrink-0 place-items-center rounded-full ${
-                        isCredit ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-500"
-                      }`}
-                    >
-                      {isCredit ? <ArrowDownLeft className="size-4" /> : <ArrowUpRight className="size-4" />}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#0F2357]">{t.narration || t.receipt_number}</p>
-                      <p className="truncate text-[11px] capitalize text-[#64748B]">
-                        {formatDate(t.txn_date)} · {typeLabel} · {t.receipt_number}
+                <div key={t.id} className="px-4 py-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className={`grid size-9 shrink-0 place-items-center rounded-full ${
+                          isCredit ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-500"
+                        }`}
+                      >
+                        {isCredit ? <ArrowDownLeft className="size-4" /> : <ArrowUpRight className="size-4" />}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-[#0F2357]">{t.narration || t.receipt_number}</p>
+                        <p className="truncate text-[11px] capitalize text-[#64748B]">
+                          {formatDate(t.txn_date)} · {typeLabel} · {t.receipt_number}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p
+                        className={`text-sm font-bold tabular-nums ${
+                          t.is_reversed
+                            ? "text-[#64748B] line-through"
+                            : isCredit
+                              ? "text-emerald-600"
+                              : "text-rose-600"
+                        }`}
+                      >
+                        {isCredit ? "+" : "-"}
+                        {formatCurrency(t.amount)}
                       </p>
+                      <p className="text-[11px] text-[#64748B] tabular-nums">Bal {formatCurrency(t.balance_after)}</p>
                     </div>
                   </div>
-                  <div className="shrink-0 text-right">
-                    <p
-                      className={`text-sm font-bold tabular-nums ${
-                        t.is_reversed
-                          ? "text-[#64748B] line-through"
-                          : isCredit
-                            ? "text-emerald-600"
-                            : "text-rose-600"
-                      }`}
-                    >
-                      {isCredit ? "+" : "-"}
-                      {formatCurrency(t.amount)}
-                    </p>
-                    <p className="text-[11px] text-[#64748B] tabular-nums">Bal {formatCurrency(t.balance_after)}</p>
-                  </div>
+                  {eligibleReceipt && (
+                    <div className="flex flex-wrap items-center gap-1.5 pl-12">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 rounded-lg px-2.5 text-[11px]"
+                        onClick={() => setReceiptData(toMemberReceipt(t))}
+                      >
+                        <Receipt className="mr-1 size-3" /> View Receipt
+                      </Button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -240,6 +296,14 @@ function MemberSavings() {
           </CardContent>
         </Card>
       </section>
+
+      <MemberTransactionReceiptDialog
+        open={receiptData !== null}
+        onOpenChange={(o) => {
+          if (!o) setReceiptData(null);
+        }}
+        receipt={receiptData}
+      />
     </div>
   );
 }

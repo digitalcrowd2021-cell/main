@@ -35,9 +35,11 @@ import { AmountInWords } from "@/components/ui/amount-in-words";
 import { formatCurrency, formatDate, formatLoanTenure } from "@/lib/format";
 import {
   downloadLoanRepaymentReceiptPdf,
-  printLoanRepaymentReceipt,
   type LoanRepaymentReceiptData,
+  type PrintSociety,
 } from "@/lib/print";
+import { ThermalReceiptDialog } from "@/components/thermal-receipt-dialog";
+import { loanReceiptToThermal, type ThermalReceiptData } from "@/lib/thermal-print";
 
 export const Route = createFileRoute("/_authenticated/loans/collect")({
   head: () => ({
@@ -138,6 +140,8 @@ function CollectLoanPage() {
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [receiptModal, setReceiptModal] = useState<LoanRepaymentReceiptData | null>(null);
+  const [thermalReceipt, setThermalReceipt] = useState<ThermalReceiptData | null>(null);
+  const [thermalSociety, setThermalSociety] = useState<PrintSociety | null | undefined>(undefined);
   const [detailRow, setDetailRow] = useState<RepaymentRow | null>(null);
   const [busyReceiptId, setBusyReceiptId] = useState<string | null>(null);
 
@@ -165,7 +169,8 @@ function CollectLoanPage() {
       if (action === "view") {
         setReceiptModal(saved);
       } else if (action === "print") {
-        printLoanRepaymentReceipt(saved.society ?? session?.society, saved);
+        setThermalSociety(saved.society ?? session?.society);
+        setThermalReceipt(loanReceiptToThermal(saved));
       } else {
         await downloadLoanRepaymentReceiptPdf(saved.society ?? session?.society, saved);
         toast.success(`Downloaded Loan_Receipt_${saved.receipt_number}.pdf`);
@@ -1024,7 +1029,10 @@ function CollectLoanPage() {
               <>
                 <Button
                   variant="outline"
-                  onClick={() => printLoanRepaymentReceipt(receiptModal.society ?? session?.society, receiptModal)}
+                  onClick={() => {
+                    setThermalSociety(receiptModal.society ?? session?.society);
+                    setThermalReceipt(loanReceiptToThermal(receiptModal));
+                  }}
                 >
                   <Printer className="mr-1.5 size-4" /> Print Receipt
                 </Button>
@@ -1045,6 +1053,15 @@ function CollectLoanPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ThermalReceiptDialog
+        open={thermalReceipt !== null}
+        onOpenChange={(o) => {
+          if (!o) setThermalReceipt(null);
+        }}
+        society={thermalSociety ?? session?.society}
+        receipt={thermalReceipt}
+      />
     </div>
   );
 }

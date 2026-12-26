@@ -228,7 +228,7 @@ function MembershipFeesPage() {
     { header: "Member Name", value: (r) => r.member_name || "—" },
     { header: "Member No", value: (r) => r.member_number || "—" },
     { header: "Amount", value: (r) => Number(r.fee_amount) },
-    { header: "Mode", value: (r) => (r.payment_mode === "bank" ? "BANK TRANSFER" : r.payment_mode.toUpperCase()) },
+    { header: "Mode", value: (r) => (r.payment_mode === "bank" ? "BANK TRANSFER" : (r.payment_mode || "—").toUpperCase()) },
     { header: "Reference", value: (r) => r.payment_reference || "—" },
     { header: "Collection Date", value: (r) => (r.collection_date ? formatDate(r.collection_date) : "—") },
     { header: "Collected By", value: (r) => r.collected_by_name || "—" },

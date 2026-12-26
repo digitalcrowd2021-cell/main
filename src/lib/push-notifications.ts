@@ -166,8 +166,28 @@ const destinations = new Set([
   "/member/profile",
 ]);
 
+const AD_DEEP_LINK_RE = /^\/member\/dashboard\?ad=[0-9a-f-]{36}$/i;
+
 export function notificationDestination(link?: string | null) {
-  return link && destinations.has(link) ? link : "/member/notifications";
+  if (!link) return "/member/notifications";
+  if (destinations.has(link) || AD_DEEP_LINK_RE.test(link)) return link;
+  return "/member/notifications";
+}
+
+export function parseNotificationRoute(link?: string | null): {
+  to: string;
+  search?: Record<string, string>;
+} {
+  const dest = notificationDestination(link);
+  const qIdx = dest.indexOf("?");
+  if (qIdx === -1) return { to: dest };
+  const to = dest.slice(0, qIdx);
+  const params = new URLSearchParams(dest.slice(qIdx + 1));
+  const search: Record<string, string> = {};
+  params.forEach((v, k) => {
+    search[k] = v;
+  });
+  return { to, search };
 }
 
 async function openPendingTap() {

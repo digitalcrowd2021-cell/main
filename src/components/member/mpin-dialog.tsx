@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
 
 export type MpinDialogMode = "setup" | "change" | "reset";
 
@@ -26,6 +27,7 @@ export function MpinDialog({
   const [portalPassword, setPortalPassword] = useState("");
   const [memberNumber, setMemberNumber] = useState("");
   const [busy, setBusy] = useState(false);
+  const { isKeyboardOpen } = useKeyboardViewport();
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -76,7 +78,7 @@ export function MpinDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-3 text-sm">
+        <form onSubmit={handleSubmit} className={`${isKeyboardOpen ? "space-y-2" : "space-y-3"} text-sm`}>
           {mode === "change" && (
             <div className="space-y-1">
               <Label>Current 6-Digit MPIN</Label>

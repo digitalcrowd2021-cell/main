@@ -80,7 +80,9 @@ export async function postSavingsTransaction(tx, actor, payload, ip = null) {
         balance: money(existing.balance_after), idempotent: true };
     }
   }
-  if (type === 'withdrawal') await checkLockedIdentity(member, account, payload.verification);
+  if (type === 'withdrawal') {
+    await checkLockedIdentity(member, account, payload.verification, payload.verificationSettings);
+  }
 
   const txnNumber = await nextSeriesNumber(tx, societyId, 'savings_txn');
   const receiptNumber = await nextSeriesNumber(tx, societyId, 'receipt');
@@ -216,8 +218,19 @@ export async function postSavingsTransaction(tx, actor, payload, ip = null) {
       `INSERT INTO savings_withdrawal_verifications
         (id, society_id, savings_transaction_id, member_id, savings_account_id,
          photo_verified, signature_verified, verified_by, verified_at, photo_version, signature_version)
-       VALUES (?, ?, ?, ?, ?, 1, 1, ?, NOW(6), ?, ?)`,
-      [newId(), societyId, txnId, member.id, account.id, actor.id, member.photo_version, member.signature_version],
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(6), ?, ?)`,
+      [
+        newId(),
+        societyId,
+        txnId,
+        member.id,
+        account.id,
+        payload.photo_verified ? 1 : 0,
+        payload.signature_verified ? 1 : 0,
+        actor.id,
+        member.photo_version,
+        member.signature_version,
+      ],
     );
   }
   if (type === 'deposit' || type === 'withdrawal') {
@@ -225,7 +238,19 @@ export async function postSavingsTransaction(tx, actor, payload, ip = null) {
       action: type === 'deposit' ? 'deposit' : 'withdrawal_verified',
       module: 'savings', recordId: txnId, ip,
       description: 'Savings ' + type + ' ' + txnNumber + ' (' + account.account_number + ')',
-      newValue: { amount, balance, receiptNumber },
+      newValue: {
+        amount,
+        balance,
+        receiptNumber,
+        ...(type === 'withdrawal'
+          ? {
+              require_photo_verification: payload.verificationSettings?.require_photo_verification !== false,
+              require_signature_verification: payload.verificationSettings?.require_signature_verification !== false,
+              photo_verified: Boolean(payload.photo_verified),
+              signature_verified: Boolean(payload.signature_verified),
+            }
+          : {}),
+      },
     });
   }
 

@@ -35,7 +35,9 @@ const EVENT_METADATA = {
   membership_approved: { category: 'general', channelId: 'general_announcements', deepLink: '/member/profile' },
   membership_fee_paid: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/profile' },
   share_purchased: { category: 'transaction', channelId: 'transaction_alerts', deepLink: '/member/dashboard' },
+  ucs_loan_eligible: { category: 'loan', channelId: 'general_announcements', deepLink: '/member/notifications' },
   announcement: { category: 'general', channelId: 'general_announcements', deepLink: '/member/notifications' },
+  advertisement: { category: 'ADVERTISEMENT', channelId: 'general_announcements', deepLink: '/member/dashboard' },
 };
 
 /**
@@ -205,6 +207,13 @@ async function dispatchExternalRow(row, customSenders = null) {
       token: device.fcm_token, channelId: row.channel_id || 'transaction_alerts',
       deepLink: row.deep_link || '/member/notifications', eventType: row.event_type || 'general',
       notificationId: row.in_app_id || '',
+      ...(row.event_type === 'advertisement'
+        ? {
+            title: row.title,
+            body: row.message,
+            advertisementId: row.transfer_id || '',
+          }
+        : {}),
     });
   }
 

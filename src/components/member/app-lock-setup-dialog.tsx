@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { UnityAppLock, type AppLockStatus, type BiometricAvailability } from "@/lib/android-app-lock";
+import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
 
 export function AppLockSetupDialog({
   open,
@@ -23,6 +24,7 @@ export function AppLockSetupDialog({
   const [enableFingerprint, setEnableFingerprint] = useState(false);
   const [enableFace, setEnableFace] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { isKeyboardOpen } = useKeyboardViewport();
 
   useEffect(() => {
     if (!open) return;
@@ -104,7 +106,7 @@ export function AppLockSetupDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSave} className="space-y-4">
+        <form onSubmit={handleSave} className={isKeyboardOpen ? "space-y-2.5" : "space-y-4"}>
           <div className="space-y-1.5">
             <Label htmlFor="setup-pin">Create App PIN (4 or 6 digits)</Label>
             <Input

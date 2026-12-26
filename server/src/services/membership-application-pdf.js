@@ -49,7 +49,12 @@ function toIsoDateOnly(val) {
   if (!val) return '';
   if (val instanceof Date) {
     if (Number.isNaN(val.getTime())) return '';
-    return val.toISOString().slice(0, 10);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(val);
   }
   const s = String(val).trim();
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : '';
@@ -65,7 +70,7 @@ function formatDateDMY(val) {
 function calcAgeAtDate(dobVal, refVal) {
   const dobIso = toIsoDateOnly(dobVal);
   if (!dobIso) return '';
-  const refIso = toIsoDateOnly(refVal) || new Date().toISOString().slice(0, 10);
+  const refIso = toIsoDateOnly(refVal) || toIsoDateOnly(new Date());
   const [dy, dm, dd] = dobIso.split('-').map(Number);
   const [ry, rm, rd] = refIso.split('-').map(Number);
   let age = ry - dy;

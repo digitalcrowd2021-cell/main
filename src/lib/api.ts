@@ -219,8 +219,9 @@ export async function apiRequest<T = unknown>(path: string, options: ApiRequestO
   const member = path.startsWith("/member/") || path === "/member-auth/change-password";
   const token = options.token !== undefined ? options.token : getStoredToken();
 
+  const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
   const controller = new AbortController();
@@ -236,7 +237,7 @@ export async function apiRequest<T = unknown>(path: string, options: ApiRequestO
       method,
       credentials: "include",
       headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(body !== undefined ? { body: isFormData ? (body as FormData) : JSON.stringify(body) } : {}),
       signal: controller.signal,
     };
     response = member

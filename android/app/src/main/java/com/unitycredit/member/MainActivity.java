@@ -36,6 +36,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(UnityAppLockPlugin.class);
         registerPlugin(UnityCameraPlugin.class);
         registerPlugin(UnityCardPdfPlugin.class);
+        registerPlugin(UnityReceiptPlugin.class);
         registerPlugin(UnityPushGuardPlugin.class);
         registerPlugin(UnityNavigationPlugin.class);
         registerPlugin(UnityAppUpdatePlugin.class);
@@ -54,6 +55,12 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                WindowInsetsCompat rootInsets = ViewCompat.getRootWindowInsets(getWindow().getDecorView());
+                if (rootInsets != null && rootInsets.isVisible(WindowInsetsCompat.Type.ime())) {
+                    new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView())
+                            .hide(WindowInsetsCompat.Type.ime());
+                    return;
+                }
                 if (UnityAppLockPlugin.isCurrentlyLocked()) {
                     return;
                 }
@@ -170,7 +177,9 @@ public class MainActivity extends BridgeActivity {
         controller.setAppearanceLightNavigationBars(true);
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
             Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottom = Math.max(bars.bottom, ime.bottom);
+            v.setPadding(bars.left, bars.top, bars.right, bottom);
             return WindowInsetsCompat.CONSUMED;
         });
     }

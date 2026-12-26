@@ -74,10 +74,10 @@ function ContactPage() {
                   <div>
                     <p className="font-medium">Email</p>
                     <a 
-                      href="mailto:unitycredit2026@gmail.com" 
+                      href="mailto:support@unitycredit.in" 
                       className="text-sm text-primary hover:underline"
                     >
-                      unitycredit2026@gmail.com
+                      support@unitycredit.in
                     </a>
                   </div>
                 </div>

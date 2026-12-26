@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import {
   WalletMinimal,
   Repeat,
@@ -14,12 +15,24 @@ import {
   Landmark,
   ReceiptText,
   IdCard,
+  AlertCircle,
+  ExternalLink,
+  X,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
 import { formatCurrency, formatDate } from "@/lib/format";
+import {
+  formatAdCurrency,
+  formatAdEmiText,
+  memberAdvertisementsApi,
+  validateAdRedirectUrl,
+  type AdEmiFrequency,
+  type MemberAdItem,
+} from "@/lib/advertisements.functions";
 import {
   useMemberDeposits,
   useMemberLoans,
@@ -28,6 +41,9 @@ import {
 } from "@/hooks/use-member-portal";
 
 export const Route = createFileRoute("/member/_portal/dashboard")({
+  validateSearch: (search: Record<string, unknown>): { ad?: string } => ({
+    ...(typeof search["ad"] === "string" && search["ad"] ? { ad: search["ad"] } : {}),
+  }),
   head: () => ({
     meta: [
       { title: "My Dashboard | Member Portal" },
@@ -45,11 +61,84 @@ const CREDIT_TYPES = new Set(["deposit", "interest", "transfer_in", "reversal_cr
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function MemberDashboard() {
+  const { ad: deepLinkAdId } = Route.useSearch();
+  const navigate = useNavigate();
   const [hideBalance, setHideBalance] = useState(false);
+  const [selectedAd, setSelectedAd] = useState<MemberAdItem | null>(null);
+  const savedScrollRef = useRef<{ windowY: number; mainTop: number } | null>(null);
+
+  const openAdViewer = (ad: MemberAdItem) => {
+    const mainEl = document.querySelector("main");
+    savedScrollRef.current = {
+      windowY: window.scrollY,
+      mainTop: mainEl ? mainEl.scrollTop : 0,
+    };
+    setSelectedAd(ad);
+  };
+
+  const closeAdViewer = () => {
+    setSelectedAd(null);
+    if (deepLinkAdId) {
+      void navigate({ to: "/member/dashboard", search: {} as never, replace: true });
+    }
+    const saved = savedScrollRef.current;
+    savedScrollRef.current = null;
+    if (saved) {
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: saved.windowY, behavior: "instant" as ScrollBehavior });
+        const mainEl = document.querySelector("main");
+        if (mainEl) mainEl.scrollTop = saved.mainTop;
+      });
+    }
+  };
+
+  const openAdRedirect = (redirectUrl: string | null | undefined): boolean => {
+    const check = validateAdRedirectUrl(redirectUrl);
+    if (!check.valid || !check.normalized) return false;
+    if (check.isInternal) {
+      void navigate({ to: check.normalized as never });
+    } else {
+      window.open(check.normalized, "_blank", "noopener,noreferrer");
+    }
+    return true;
+  };
+
+  const handleBannerClick = (ad: MemberAdItem) => {
+    if (openAdRedirect(ad.redirect_url)) return;
+    openAdViewer(ad);
+  };
   const profile = useMemberProfile();
   const savings = useMemberSavings();
   const deposits = useMemberDeposits();
   const loans = useMemberLoans();
+
+  // Load advertisements independently so dashboard balances never block on ads
+  const adsQuery = useQuery({
+    queryKey: ["member-advertisements"],
+    queryFn: memberAdvertisementsApi.list,
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+  });
+
+  const deepLinkAdQuery = useQuery({
+    queryKey: ["member-advertisement-detail", deepLinkAdId],
+    queryFn: () => memberAdvertisementsApi.get(deepLinkAdId!),
+    enabled: Boolean(deepLinkAdId),
+    staleTime: 30_000,
+  });
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void adsQuery.refetch();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [adsQuery]);
+
+  const topBanners = adsQuery.data?.top_banner ?? [];
+  const featuredOffers = adsQuery.data?.featured_offers ?? [];
 
   const member = profile.data?.member;
   const savingsAccounts = savings.data?.accounts ?? [];
@@ -114,18 +203,21 @@ function MemberDashboard() {
       )}
 
       {Boolean(member?.must_change_password) && (
-        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 sm:text-sm">
+        <div className="rounded-lg border border-[#FDE047] bg-[#FEF9C3] p-3 text-xs text-[#713F12] sm:text-sm">
           Please change the temporary password issued by the society office.{" "}
-          <Link to="/member/settings" className="font-semibold underline">
+          <Link to="/member/settings" className="font-semibold underline underline-offset-2">
             Change now
           </Link>
         </div>
       )}
 
+      {/* Placement 1 — Top Banner Advertisements (hidden when empty) */}
+      <MemberAdCarousel ads={topBanners} onSelectAd={handleBannerClick} />
+
       {/* Top Row: Savings Hero Card + Quick Actions */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch lg:gap-6">
         <FadeIn className="lg:col-span-7">
-          <div className="relative flex h-full flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F1E4A] via-[#0039A8] to-[#3C28B8] p-5 text-white shadow-[0_12px_30px_-10px_rgba(37,56,214,0.45)] lg:p-7">
+          <div className="relative flex h-full flex-col justify-between overflow-hidden rounded-xl bg-gradient-to-br from-[#1D4ED8] to-[#4338CA] p-5 text-white shadow-[0_12px_30px_-10px_rgba(29,78,216,0.45)] lg:p-7">
             <div className="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-white/10" />
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -142,8 +234,8 @@ function MemberDashboard() {
                 </div>
               </div>
               {primarySavings && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D1FAE5] px-3 py-1 text-[11px] font-semibold text-[#065F46] lg:text-[12px]">
-                  <span className="size-1.5 rounded-full bg-[#047857]" />
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#1D4ED8] shadow-xs lg:text-[12px]">
+                  <span className="size-1.5 rounded-full bg-[#1D4ED8]" />
                   <span className="capitalize">{primarySavings.status}</span>
                 </span>
               )}
@@ -180,7 +272,7 @@ function MemberDashboard() {
                 ) : null}
                 <Link
                   to="/member/id-card"
-                  className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/25"
+                  className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8] shadow-xs transition-colors hover:bg-blue-50"
                 >
                   <IdCard className="size-3.5" /> My ID Card
                 </Link>
@@ -189,19 +281,51 @@ function MemberDashboard() {
           </div>
         </FadeIn>
 
-        {/* Quick Actions */}
-        <section className="flex flex-col justify-between gap-3 lg:col-span-5 lg:rounded-2xl lg:border lg:border-[#D5DCE8] lg:bg-white lg:p-6 lg:shadow-xs">
-          <h2 className="text-sm font-bold text-[#0F2357] lg:text-[18px] lg:font-semibold lg:text-[#191B23]">
+        {/* Quick Actions (2x2 Bento Grid with Subtitles) */}
+        <section className="flex flex-col justify-between gap-3 lg:col-span-5 lg:rounded-xl lg:border lg:border-[#C4C5D7] lg:bg-white lg:p-6 lg:shadow-xs">
+          <h2 className="text-base font-semibold text-[#0B1C30] lg:text-[18px]">
             Quick Actions
           </h2>
-          <div className="grid grid-cols-4 gap-2.5 sm:gap-3 lg:flex-1 lg:grid-cols-2 lg:gap-3.5">
-            <QuickAction to="/member/fund-transfer" search={{ tab: "scan-pay" }} icon={QrCode} label="Scan & Pay" tone="bg-[#DCE1FF] text-[#0039A8]" />
-            <QuickAction to="/member/savings" icon={WalletMinimal} label="Savings" tone="bg-[#D1FAE5] text-[#065F46]" />
-            <QuickAction to="/member/payment-history" icon={ReceiptText} label="Payments" tone="bg-[#FEF3C7] text-[#78350F]" />
-            <QuickAction to="/member/fd" icon={Wallet} label="Fixed Deposit" tone="bg-[#EDEDF9] text-[#3C28B8]" />
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:flex-1 lg:gap-3.5">
+            <QuickAction
+              to="/member/fund-transfer"
+              search={{ tab: "scan-pay" }}
+              icon={QrCode}
+              label="Scan & Pay"
+              subtitle="Instant QR"
+              tone="bg-[#1D4ED8] text-white"
+            />
+            <QuickAction
+              to="/member/savings"
+              icon={WalletMinimal}
+              label="Savings"
+              subtitle="Deposit"
+              tone="bg-[#EFEFFF] text-[#1D4ED8]"
+            />
+            <QuickAction
+              to="/member/payment-history"
+              icon={ReceiptText}
+              label="Payments"
+              subtitle="Transfer"
+              tone="bg-[#FEF9C3] text-[#713F12]"
+            />
+            <QuickAction
+              to="/member/fd"
+              icon={Wallet}
+              label="Fixed Deposit"
+              subtitle={`${primaryFd?.interest_rate ?? 7.5}% p.a.`}
+              tone="bg-[#DCE1FF] text-[#001551]"
+            />
           </div>
         </section>
       </section>
+
+      {/* Placement 2 — Featured Offers Advertisements (hidden when empty) */}
+      <MemberAdCarousel
+        title="Featured Offers"
+        ads={featuredOffers}
+        onSelectAd={handleBannerClick}
+      />
 
       {/* Your Accounts */}
       <section className="space-y-2.5 lg:space-y-4">
@@ -379,7 +503,470 @@ function MemberDashboard() {
           </CardContent>
         </Card>
       </section>
+
+      {/* Full-Screen Advertisement Viewer (tap or push deep-link) */}
+      <FullScreenAdViewer
+        open={Boolean(selectedAd || deepLinkAdId)}
+        selectedAd={selectedAd}
+        deepLinkAdId={deepLinkAdId}
+        deepLinkLoading={deepLinkAdQuery.isLoading}
+        deepLinkAd={deepLinkAdQuery.data}
+        onOpenRedirect={(url) => {
+          if (openAdRedirect(url)) {
+            closeAdViewer();
+          }
+        }}
+        onClose={closeAdViewer}
+      />
     </div>
+  );
+}
+
+function FullScreenAdViewer({
+  open,
+  selectedAd,
+  deepLinkAdId,
+  deepLinkLoading,
+  deepLinkAd,
+  onOpenRedirect,
+  onClose,
+}: {
+  open: boolean;
+  selectedAd: MemberAdItem | null;
+  deepLinkAdId: string | undefined;
+  deepLinkLoading: boolean;
+  deepLinkAd:
+    | {
+        active: boolean;
+        id?: string;
+        title?: string;
+        description?: string | null;
+        redirect_url?: string | null;
+        offer_label?: string | null;
+        price_amount?: number | null;
+        emi_amount?: number | null;
+        emi_frequency?: AdEmiFrequency | null;
+        image_url?: string;
+        message?: string;
+      }
+    | undefined;
+  onOpenRedirect: (url: string) => void;
+  onClose: () => void;
+}) {
+  const [scale, setScale] = useState(1);
+  const [translate, setTranslate] = useState({ x: 0, y: 0 });
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartScaleRef = useRef(1);
+  const isPinchingRef = useRef(false);
+  const panStartRef = useRef({ x: 0, y: 0 });
+  const touchStartPosRef = useRef({ x: 0, y: 0 });
+  const hasMovedRef = useRef(false);
+  const lastTapRef = useRef(0);
+
+  const activeAd = selectedAd
+    ? {
+        title: selectedAd.title,
+        description: selectedAd.description,
+        redirect_url: selectedAd.redirect_url,
+        offer_label: selectedAd.offer_label,
+        price_amount: selectedAd.price_amount,
+        emi_amount: selectedAd.emi_amount,
+        emi_frequency: selectedAd.emi_frequency,
+        image_url: selectedAd.image_url,
+      }
+    : deepLinkAd?.active && deepLinkAd.image_url
+      ? {
+          title: deepLinkAd.title || "Advertisement",
+          description: deepLinkAd.description ?? null,
+          redirect_url: deepLinkAd.redirect_url ?? null,
+          offer_label: deepLinkAd.offer_label ?? null,
+          price_amount: deepLinkAd.price_amount ?? null,
+          emi_amount: deepLinkAd.emi_amount ?? null,
+          emi_frequency: deepLinkAd.emi_frequency ?? null,
+          image_url: deepLinkAd.image_url,
+        }
+      : null;
+
+  useEffect(() => {
+    setScale(1);
+    setTranslate({ x: 0, y: 0 });
+  }, [open, activeAd?.image_url]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const clampTranslate = (x: number, y: number, currentScale: number) => {
+    const maxX = Math.max(0, (currentScale - 1) * 180);
+    const maxY = Math.max(0, (currentScale - 1) * 260);
+    return {
+      x: Math.min(maxX, Math.max(-maxX, x)),
+      y: Math.min(maxY, Math.max(-maxY, y)),
+    };
+  };
+
+  const toggleDoubleZoom = () => {
+    if (scale > 1.05) {
+      setScale(1);
+      setTranslate({ x: 0, y: 0 });
+    } else {
+      setScale(2.5);
+      setTranslate({ x: 0, y: 0 });
+    }
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t0 = e.touches[0];
+    const t1 = e.touches[1];
+    if (e.touches.length === 2 && t0 && t1) {
+      const dx = t0.clientX - t1.clientX;
+      const dy = t0.clientY - t1.clientY;
+      pinchStartDistRef.current = Math.hypot(dx, dy);
+      pinchStartScaleRef.current = scale;
+      isPinchingRef.current = true;
+      hasMovedRef.current = true;
+    } else if (e.touches.length === 1 && t0) {
+      isPinchingRef.current = false;
+      hasMovedRef.current = false;
+      touchStartPosRef.current = { x: t0.clientX, y: t0.clientY };
+      panStartRef.current = {
+        x: t0.clientX - translate.x,
+        y: t0.clientY - translate.y,
+      };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t0 = e.touches[0];
+    const t1 = e.touches[1];
+    if (e.touches.length === 2 && pinchStartDistRef.current && t0 && t1) {
+      const dx = t0.clientX - t1.clientX;
+      const dy = t0.clientY - t1.clientY;
+      const dist = Math.hypot(dx, dy);
+      const nextScale = Math.min(4, Math.max(1, pinchStartScaleRef.current * (dist / pinchStartDistRef.current)));
+      setScale(nextScale);
+      if (nextScale <= 1.02) {
+        setTranslate({ x: 0, y: 0 });
+      }
+      hasMovedRef.current = true;
+    } else if (e.touches.length === 1 && !isPinchingRef.current && t0) {
+      const dx = t0.clientX - touchStartPosRef.current.x;
+      const dy = t0.clientY - touchStartPosRef.current.y;
+      if (Math.hypot(dx, dy) > 6) {
+        hasMovedRef.current = true;
+      }
+      if (scale > 1.05) {
+        setTranslate(
+          clampTranslate(
+            t0.clientX - panStartRef.current.x,
+            t0.clientY - panStartRef.current.y,
+            scale,
+          ),
+        );
+      }
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchStartDistRef.current = null;
+      isPinchingRef.current = false;
+      if (scale <= 1.05) {
+        setScale(1);
+        setTranslate({ x: 0, y: 0 });
+      }
+    }
+    if (e.touches.length === 0 && !hasMovedRef.current) {
+      const now = Date.now();
+      if (now - lastTapRef.current < 280) {
+        toggleDoubleZoom();
+        lastTapRef.current = 0;
+      } else {
+        lastTapRef.current = now;
+      }
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      data-state="open"
+      aria-label={activeAd?.title || "Advertisement Viewer"}
+      className="fixed inset-0 z-50 flex flex-col bg-black/95 text-white overscroll-none touch-none"
+    >
+      {/* Top-right Close Button */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-end p-3 sm:p-4">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close advertisement"
+          className="pointer-events-auto grid size-10 place-items-center rounded-full bg-black/60 text-white ring-1 ring-white/20 backdrop-blur-xs transition-colors hover:bg-black/80"
+        >
+          <X className="size-5" />
+        </button>
+      </div>
+
+      {/* Main Content */}
+      {activeAd ? (
+        <>
+          <div
+            className="flex flex-1 items-center justify-center overflow-hidden p-3 sm:p-6"
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onDoubleClick={toggleDoubleZoom}
+          >
+            <img
+              src={activeAd.image_url}
+              alt={activeAd.title}
+              draggable={false}
+              className="max-h-full max-w-full select-none object-contain transition-transform duration-100 ease-out will-change-transform"
+              style={{
+                transform: `translate3d(${translate.x}px, ${translate.y}px, 0) scale(${scale})`,
+              }}
+            />
+          </div>
+
+          <div className="pointer-events-none z-10 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-4 pt-6 pb-5 sm:px-6">
+            <div className="mx-auto max-w-2xl space-y-1.5">
+              {activeAd.offer_label && (
+                <span className="inline-block rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-blue-200">
+                  {activeAd.offer_label}
+                </span>
+              )}
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-base font-semibold text-white sm:text-lg">{activeAd.title}</h2>
+                <span className="shrink-0 text-[11px] text-white/70">
+                  {scale > 1.05 ? "Double-tap to reset" : "Pinch or double-tap to zoom"}
+                </span>
+              </div>
+              {activeAd.description && (
+                <p className="text-xs leading-relaxed text-white/85 sm:text-sm">{activeAd.description}</p>
+              )}
+              {(formatAdCurrency(activeAd.price_amount) || formatAdEmiText(activeAd.emi_amount, activeAd.emi_frequency)) && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs sm:text-sm">
+                  {formatAdCurrency(activeAd.price_amount) && (
+                    <span className="font-semibold text-white tabular-nums">
+                      Price: {formatAdCurrency(activeAd.price_amount)}
+                    </span>
+                  )}
+                  {formatAdEmiText(activeAd.emi_amount, activeAd.emi_frequency) && (
+                    <span className="font-semibold text-blue-200 tabular-nums">
+                      EMI: {formatAdEmiText(activeAd.emi_amount, activeAd.emi_frequency)}
+                    </span>
+                  )}
+                </div>
+              )}
+              {activeAd.redirect_url && validateAdRedirectUrl(activeAd.redirect_url).valid && (
+                <div className="pointer-events-auto pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => onOpenRedirect(activeAd.redirect_url!)}
+                    className="gap-1.5 bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    Open Link
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      ) : deepLinkAdId && deepLinkLoading ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-sm space-y-3 rounded-2xl bg-white/10 p-5">
+            <Skeleton className="h-6 w-48 bg-white/20" />
+            <Skeleton className="h-44 w-full rounded-xl bg-white/20" />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 text-[#0B1C30] shadow-xl">
+            <div className="flex items-center gap-2 text-amber-800">
+              <AlertCircle className="size-5 text-amber-600" />
+              <h2 className="text-base font-semibold">Advertisement Unavailable</h2>
+            </div>
+            <p className="text-sm text-[#64748B]">
+              {deepLinkAd?.message || "This advertisement has expired or is no longer active."}
+            </p>
+            <div className="flex justify-end">
+              <Button type="button" onClick={onClose}>
+                Return to Dashboard
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MemberAdCarousel({
+  title,
+  ads,
+  onSelectAd,
+}: {
+  title?: string;
+  ads: MemberAdItem[];
+  onSelectAd: (ad: MemberAdItem) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const touchStartXRef = useRef<number | null>(null);
+  const didSwipeRef = useRef(false);
+  const [currentSlide, setCurrentSlide] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    if (currentSlide >= ads.length) setCurrentSlide(0);
+  }, [ads.length, currentSlide]);
+
+  const goToSlide = (index: number) => {
+    if (ads.length === 0) return;
+    const next = (index + ads.length) % ads.length;
+    setCurrentSlide(next);
+    const track = trackRef.current;
+    if (track) {
+      track.scrollTo({ left: track.clientWidth * next, behavior: "smooth" });
+    }
+  };
+
+  useEffect(() => {
+    if (paused || ads.length <= 1) return;
+    const id = window.setInterval(() => {
+      setCurrentSlide((prev) => {
+        const next = (prev + 1) % ads.length;
+        const track = trackRef.current;
+        if (track) {
+          track.scrollTo({ left: track.clientWidth * next, behavior: "smooth" });
+        }
+        return next;
+      });
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [paused, ads.length]);
+
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track || ads.length <= 1) return;
+    let timer: number | undefined;
+    const onScroll = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (track.clientWidth > 0) {
+          const idx = Math.round(track.scrollLeft / track.clientWidth);
+          if (idx >= 0 && idx < ads.length) {
+            setCurrentSlide(idx);
+          }
+        }
+      }, 80);
+    };
+    track.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      track.removeEventListener("scroll", onScroll);
+    };
+  }, [ads.length]);
+
+  if (ads.length === 0) return null;
+
+  return (
+    <section aria-label={title || "Promotional Banner"} className="space-y-2.5">
+      {title && (
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-[#0B1C30] lg:text-[18px]">{title}</h2>
+        </div>
+      )}
+
+      <div
+        className="relative w-full overflow-hidden rounded-[16px]"
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
+        onTouchStart={(e) => {
+          setPaused(true);
+          didSwipeRef.current = false;
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchMove={(e) => {
+          const startX = touchStartXRef.current;
+          const curX = e.touches[0]?.clientX;
+          if (startX !== null && curX !== undefined && Math.abs(curX - startX) > 10) {
+            didSwipeRef.current = true;
+          }
+        }}
+        onTouchEnd={() => {
+          setPaused(false);
+          touchStartXRef.current = null;
+        }}
+      >
+        <div
+          ref={trackRef}
+          className="flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="region"
+          aria-roledescription="carousel"
+          aria-label={title || "Promotional offers"}
+        >
+          {ads.map((ad) => (
+            <button
+              key={ad.id}
+              type="button"
+              onClick={() => {
+                if (didSwipeRef.current) {
+                  didSwipeRef.current = false;
+                  return;
+                }
+                onSelectAd(ad);
+              }}
+              aria-label={ad.title}
+              className="aspect-[5/2] w-full shrink-0 snap-center overflow-hidden bg-slate-100 focus:outline-none"
+            >
+              <img
+                src={ad.image_url}
+                alt={ad.title}
+                loading="lazy"
+                className="h-full w-full object-contain"
+              />
+            </button>
+          ))}
+        </div>
+
+        {ads.length > 1 && (
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-2.5 flex items-center justify-center gap-1.5"
+            role="tablist"
+            aria-label="Advertisement slides"
+          >
+            {ads.map((ad, idx) => {
+              const active = idx === currentSlide;
+              return (
+                <button
+                  key={ad.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={`Slide ${idx + 1}: ${ad.title}`}
+                  onClick={() => goToSlide(idx)}
+                  className={`pointer-events-auto h-1.5 rounded-full shadow-xs transition-all duration-150 ${
+                    active ? "w-5 bg-white" : "w-1.5 bg-white/60"
+                  }`}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -388,26 +975,35 @@ function QuickAction({
   search,
   icon: Icon,
   label,
+  subtitle,
   tone,
 }: {
   to: string;
   search?: Record<string, string>;
   icon: typeof WalletMinimal;
   label: string;
+  subtitle?: string;
   tone: string;
 }) {
   return (
     <Link
       to={to as never}
       search={search as never}
-      className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#E5ECF6] bg-white px-2 py-3 text-center shadow-xs transition-all hover:border-[#0039A8] hover:shadow-md lg:rounded-xl lg:p-4 lg:shadow-none"
+      className="flex items-center gap-3 rounded-xl border border-[#C4C5D7] bg-white p-3 transition-colors hover:bg-[#EFF4FF] lg:p-3.5"
     >
-      <span className={`grid size-10 place-items-center rounded-xl lg:size-11 ${tone}`}>
-        <Icon className="size-4.5" />
+      <span className={`grid size-11 shrink-0 place-items-center rounded-lg ${tone}`}>
+        <Icon className="size-5" />
       </span>
-      <span className="text-[11px] font-semibold leading-tight text-[#0F2357] lg:text-[14px] lg:text-[#191B23]">
-        {label}
-      </span>
+      <div className="min-w-0 flex flex-col">
+        <span className="truncate text-sm font-semibold leading-tight text-[#0B1C30]">
+          {label}
+        </span>
+        {subtitle && (
+          <span className="truncate text-xs text-[#434655] tabular-nums">
+            {subtitle}
+          </span>
+        )}
+      </div>
     </Link>
   );
 }

@@ -108,7 +108,7 @@ router.get(
         governingAct: 'Telangana MACS Act, 1995',
         headOffice: '#2-3-99, Bokkalguda, Adilabad – 504001, Telangana.',
         mobile: '+91 94407 77484',
-        email: 'unitycredit2026@gmail.com',
+        email: 'support@unitycredit.in',
         website: 'https://unitycredit.in/',
         officeHours: '10:30 AM – 5:00 PM',
       },
@@ -258,6 +258,31 @@ router.get(
 
     res.setHeader('Content-Type', 'image/webp');
     res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(buf);
+  }),
+);
+
+router.get(
+  '/ad-image/:id',
+  wrap(async (req, res) => {
+    const { id } = parse(z.object({ id: z.string().uuid() }), req.params);
+    const { nowIstSql } = await import('../services/advertisements.service.js');
+    const { readAdvertisementImageBuffer } = await import('../lib/ad-images.js');
+    const nowIst = nowIstSql();
+    const row = await queryOne(
+      `SELECT image_file, thumb_file
+         FROM advertisements
+        WHERE id = ? AND status = 'active' AND start_at <= ? AND (expiry_at IS NULL OR expiry_at > ?)`,
+      [id, nowIst, nowIst],
+    );
+    if (!row) throw notFound('Advertisement image not found');
+
+    const isThumb = req.query.size === 'thumb';
+    const buf = await readAdvertisementImageBuffer(isThumb ? row.thumb_file : row.image_file, isThumb);
+    if (!buf) throw notFound('Advertisement image file missing');
+
+    res.setHeader('Content-Type', 'image/webp');
+    res.setHeader('Cache-Control', 'public, max-age=300');
     res.send(buf);
   }),
 );

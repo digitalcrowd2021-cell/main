@@ -368,80 +368,105 @@ export function ScanAndPayPanel({
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Camera className="size-4 text-primary" /> Scan &amp; Pay
-        </CardTitle>
-        <CardDescription>
-          Scan a Unity Credit member&apos;s QR code using your camera or select a QR image from your gallery.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          {scanner.blocked ? (
-            <Button type="button" onClick={() => void scanner.openSettings()}>
-              Open Settings
-            </Button>
-          ) : scanner.phase === "idle" ? (
-            <Button type="button" loading={resolving} onClick={scanner.start}>
-              <Camera className="mr-1.5 size-4" /> Open Camera Scanner
-            </Button>
-          ) : (
-            <Button type="button" variant="destructive" onClick={scanner.stop}>
-              <StopCircle className="mr-1.5 size-4" /> Stop Camera
-            </Button>
-          )}
-
-          {scanner.torch !== null && (
-            <Button
-              type="button"
-              variant="outline"
-              aria-pressed={scanner.torch}
-              onClick={() => void scanner.toggleTorch()}
-            >
-              <Flashlight className="mr-1.5 size-4" /> Flashlight {scanner.torch ? "off" : "on"}
-            </Button>
-          )}
-          <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleGalleryFile} />
-          <Button
-            type="button"
-            variant="outline"
-            loading={resolving}
-            onClick={() => {
-              scanner.stop();
-              fileInputRef.current?.click();
-            }}
-          >
-            <ImageIcon className="mr-1.5 size-4" /> Scan from Gallery
-          </Button>
+    <div className="rounded-xl border border-[#C4C5D7] bg-white p-4 flex flex-col gap-3 shadow-xs">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <QrCode className="size-5 text-[#1D4ED8]" />
+          <h2 className="text-base font-semibold text-[#0B1C30]">Scan Member QR</h2>
         </div>
+        <span className="inline-flex items-center gap-1 rounded-full bg-[#EFEFFF] px-2.5 py-0.5 text-xs font-semibold text-[#1D4ED8]">
+          {scanner.phase === "live" || scanner.phase === "starting" ? "Camera Active" : "Ready"}
+        </span>
+      </div>
 
-        {scanner.error && (
-          <p role="alert" className="text-sm text-destructive">
-            {scanner.error}
-          </p>
-        )}
-        {scanner.phase === "starting" && (
-          <p role="status" className="text-sm">
-            Starting camera...
-          </p>
-        )}
-        {scanner.phase !== "idle" && (
-          <div className="relative overflow-hidden rounded-xl border bg-black">
-            <video
-              ref={scanner.videoRef}
-              playsInline
-              muted
-              autoPlay
-              className="aspect-square max-h-80 w-full object-cover"
-            />
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="size-48 rounded-xl border-2 border-primary/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
-            </div>
+      {/* 4:3 Camera Viewfinder */}
+      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#C4C5D7] bg-[#0B1C30]">
+        {scanner.phase !== "idle" ? (
+          <video
+            ref={scanner.videoRef}
+            playsInline
+            muted
+            autoPlay
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#0B1C30] to-[#102034] p-4 text-center text-white">
+            {scanner.blocked ? (
+              <Button type="button" onClick={() => void scanner.openSettings()} className="rounded-full bg-[#1D4ED8] text-white">
+                Open Camera Settings
+              </Button>
+            ) : (
+              <Button type="button" loading={resolving} onClick={scanner.start} className="rounded-full bg-[#1D4ED8] text-white hover:bg-[#1E40AF]">
+                <Camera className="mr-1.5 size-4" /> Open Camera Scanner
+              </Button>
+            )}
           </div>
         )}
-      </CardContent>
-    </Card>
+
+        {/* Corner Target Reticle */}
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className="relative h-40 w-40">
+            <span className="absolute left-0 top-0 h-6 w-6 rounded-tl-sm border-l-4 border-t-4 border-white" />
+            <span className="absolute right-0 top-0 h-6 w-6 rounded-tr-sm border-r-4 border-t-4 border-white" />
+            <span className="absolute bottom-0 left-0 h-6 w-6 rounded-bl-sm border-b-4 border-l-4 border-white" />
+            <span className="absolute bottom-0 right-0 h-6 w-6 rounded-br-sm border-b-4 border-r-4 border-white" />
+          </div>
+        </div>
+
+        {/* Floating Torch & Stop Controls */}
+        <div className="absolute right-2 top-2 flex items-center gap-1.5">
+          {scanner.torch !== null && (
+            <button
+              type="button"
+              aria-label="Toggle flashlight"
+              aria-pressed={scanner.torch}
+              onClick={() => void scanner.toggleTorch()}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0B1C30]/75 text-white transition-opacity hover:opacity-90"
+            >
+              <Flashlight className="size-4" />
+            </button>
+          )}
+          {scanner.phase !== "idle" && (
+            <button
+              type="button"
+              aria-label="Stop camera"
+              onClick={scanner.stop}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-red-600/90 text-white transition-opacity hover:opacity-90"
+            >
+              <StopCircle className="size-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {scanner.error && (
+        <p role="alert" className="text-xs font-medium text-[#BA1A1A]">
+          {scanner.error}
+        </p>
+      )}
+      {scanner.phase === "starting" && (
+        <p role="status" className="text-xs text-[#434655]">
+          Starting camera...
+        </p>
+      )}
+
+      <p className="text-xs text-[#434655]">
+        Scan a Unity Credit member&apos;s QR code using your camera or select a QR image from your gallery.
+      </p>
+
+      <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleGalleryFile} />
+      <Button
+        type="button"
+        variant="outline"
+        loading={resolving}
+        onClick={() => {
+          scanner.stop();
+          fileInputRef.current?.click();
+        }}
+        className="w-full rounded-full border-[#C4C5D7] bg-white font-semibold text-[#0B1C30] hover:bg-[#EFF4FF]"
+      >
+        <ImageIcon className="mr-1.5 size-4 text-[#1D4ED8]" /> Scan from Gallery
+      </Button>
+    </div>
   );
 }

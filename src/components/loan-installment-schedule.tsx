@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { computeLoanMaturityDate, formatCurrency, formatDate } from "@/lib/format";
+import { computeLoanMaturityDate, formatCurrency, formatDate, todayIstIso } from "@/lib/format";
 
 export type ScheduleRowItem = {
   id: string;
@@ -115,7 +115,7 @@ export function LoanInstallmentSchedule({
   const [emiSearch, setEmiSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = todayIstIso();
   const effectiveDisbDate = disbursementDate || appliedDate;
   const firstEmiDate = schedule[0]?.due_date || null;
   const effectiveMaturityDate =

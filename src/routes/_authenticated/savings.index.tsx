@@ -23,6 +23,12 @@ import { AmountInWords } from "@/components/ui/amount-in-words";
 import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
 import type { ThermalReceiptData } from "@/lib/thermal-print";
 import { ThermalReceiptDialog } from "@/components/thermal-receipt-dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  MonthlySavingsReportsTab,
+  SavingsLedgerTab,
+  SavingsOverviewSummaryStrip,
+} from "@/components/deposits-ledger-tabs";
 
 export const Route = createFileRoute("/_authenticated/savings/")({
   head: () => ({
@@ -109,13 +115,24 @@ function SavingsPage() {
         }
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <Stat label="Accounts" value={formatNumber(rows.length)} />
-        <Stat label="Active accounts" value={formatNumber(rows.filter((r) => r.status === "active").length)} />
-        <Stat label="Total deposits held" value={formatCurrency(data?.totalBalance ?? 0)} accent />
-      </div>
+      <Tabs defaultValue="overview" className="space-y-5">
+        <TabsList className="grid w-full max-w-2xl grid-cols-2 sm:grid-cols-4">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="deposits">Deposit History</TabsTrigger>
+          <TabsTrigger value="withdrawals">Withdrawal History</TabsTrigger>
+          <TabsTrigger value="monthly">Monthly Reports</TabsTrigger>
+        </TabsList>
 
-      <Card>
+        <TabsContent value="overview">
+          <SavingsOverviewSummaryStrip />
+
+          <div className="mb-6 grid gap-4 sm:grid-cols-3">
+            <Stat label="Accounts" value={formatNumber(rows.length)} />
+            <Stat label="Active accounts" value={formatNumber(rows.filter((r) => r.status === "active").length)} />
+            <Stat label="Total deposits held" value={formatCurrency(data?.totalBalance ?? 0)} accent />
+          </div>
+
+          <Card>
         <CardHeader className="flex flex-row flex-wrap gap-3 pb-3">
           <Input
             placeholder="Search member or account number"
@@ -197,6 +214,20 @@ function SavingsPage() {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="deposits">
+          <SavingsLedgerTab tabScope="deposits" />
+        </TabsContent>
+
+        <TabsContent value="withdrawals">
+          <SavingsLedgerTab tabScope="withdrawals" />
+        </TabsContent>
+
+        <TabsContent value="monthly">
+          <MonthlySavingsReportsTab />
+        </TabsContent>
+      </Tabs>
     </>
   );
 }

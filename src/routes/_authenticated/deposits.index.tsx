@@ -28,6 +28,12 @@ import { AmountInWords } from "@/components/ui/amount-in-words";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { exportToCsv, exportToPdf, type ExportColumn } from "@/lib/export";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  MonthlySavingsReportsTab,
+  SavingsLedgerTab,
+  SavingsOverviewSummaryStrip,
+} from "@/components/deposits-ledger-tabs";
 
 export const Route = createFileRoute("/_authenticated/deposits/")({
   head: () => ({
@@ -148,14 +154,25 @@ function DepositsPage() {
         }
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Accounts" value={formatNumber(totals.accounts)} />
-        <Stat label="Active" value={formatNumber(totals.active)} />
-        <Stat label="Deposits held" value={formatCurrency(totals.balance)} accent />
-        <Stat label="Maturity value" value={formatCurrency(totals.maturity)} />
-      </div>
+      <Tabs defaultValue="overview" className="space-y-5">
+        <TabsList className="grid w-full max-w-2xl grid-cols-2 sm:grid-cols-4">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="deposits">Deposit History</TabsTrigger>
+          <TabsTrigger value="withdrawals">Withdrawal History</TabsTrigger>
+          <TabsTrigger value="monthly">Monthly Reports</TabsTrigger>
+        </TabsList>
 
-      <Card>
+        <TabsContent value="overview">
+          <SavingsOverviewSummaryStrip />
+
+          <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Stat label="Accounts" value={formatNumber(totals.accounts)} />
+            <Stat label="Active" value={formatNumber(totals.active)} />
+            <Stat label="Deposits held" value={formatCurrency(totals.balance)} accent />
+            <Stat label="Maturity value" value={formatCurrency(totals.maturity)} />
+          </div>
+
+          <Card>
         <CardHeader className="flex flex-row flex-wrap gap-3 pb-3">
           <Input
             placeholder="Search member or deposit account"
@@ -244,6 +261,20 @@ function DepositsPage() {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="deposits">
+          <SavingsLedgerTab tabScope="deposits" />
+        </TabsContent>
+
+        <TabsContent value="withdrawals">
+          <SavingsLedgerTab tabScope="withdrawals" />
+        </TabsContent>
+
+        <TabsContent value="monthly">
+          <MonthlySavingsReportsTab />
+        </TabsContent>
+      </Tabs>
     </>
   );
 }

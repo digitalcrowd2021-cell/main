@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   LayoutDashboard,
+  Home,
   WalletMinimal,
   Wallet,
   Repeat,
@@ -32,7 +33,7 @@ import { MemberAvatar } from "@/components/member/member-avatar";
 import { AppLockSetupDialog } from "@/components/member/app-lock-setup-dialog";
 import { NotificationPermissionPrompt } from "@/components/member/notification-permission-prompt";
 import { AppUpdatePrompt } from "@/components/member/app-update-prompt";
-import { initPushListeners } from "@/lib/push-notifications";
+import { initPushListeners, parseNotificationRoute } from "@/lib/push-notifications";
 import { isAndroidNative, UnityAppLock, type AppLockStatus } from "@/lib/android-app-lock";
 import { UnityNavigation, useAndroidBackNavigation } from "@/lib/android-navigation";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -56,10 +57,10 @@ const NAV = [
 ] as const;
 
 const BOTTOM_TABS = [
-  { to: "/member/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/member/savings", label: "Savings", icon: WalletMinimal },
-  { to: "/member/loan", label: "Loan", icon: Banknote },
-  { to: "/member/fund-transfer", search: { tab: "scan-pay" }, label: "Scan & Pay", icon: QrCode },
+  { to: "/member/dashboard", label: "Home", icon: Home, position: "left" as const },
+  { to: "/member/savings", label: "Savings", icon: WalletMinimal, position: "left" as const },
+  { to: "/member/fund-transfer", search: { tab: "scan-pay" }, label: "Scan & Pay", icon: QrCode, position: "center" as const },
+  { to: "/member/loan", label: "Loans", icon: Banknote, position: "right" as const },
 ] as const;
 
 const MORE_PATHS = ["/member/payment-history", "/member/notifications", "/member/id-card", "/member/fd", "/member/rd", "/member/profile", "/member/settings"];
@@ -90,6 +91,8 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
     onRequestExit: () => setExitConfirmOpen(true),
   });
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const mainRef = useRef<HTMLElement>(null);
+  const prevPathRef = useRef(pathname);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const profile = useMemberProfile();
@@ -103,10 +106,40 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   });
 
   useEffect(() => {
+    if (prevPathRef.current === pathname) return;
+    prevPathRef.current = pathname;
+
+    const resetScroll = () => {
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+      }
+      if (typeof document !== "undefined") {
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
+      }
+      if (mainRef.current) {
+        mainRef.current.scrollTop = 0;
+        mainRef.current.querySelectorAll<HTMLElement>("[data-scroll-container]").forEach((el) => {
+          el.scrollTop = 0;
+        });
+      }
+    };
+
+    resetScroll();
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame(resetScroll) : 0;
+    return () => {
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    };
+  }, [pathname]);
+
+  useEffect(() => {
     if (!profile.data?.member?.id) return;
     void initPushListeners(
       profile.data.member.id,
-      (path) => void navigate({ to: path as never }),
+      (path) => {
+        const target = parseNotificationRoute(path);
+        void navigate({ to: target.to as never, ...(target.search ? { search: target.search as never } : {}) });
+      },
       () => {
         void queryClient.invalidateQueries({ queryKey: ["member-notifications"] });
         void queryClient.invalidateQueries({ queryKey: ["member-notifications-center"] });
@@ -168,8 +201,8 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[#F4F7FC] text-[#191B23] md:flex">
       {/* Persistent Desktop Sidebar */}
-      <aside className="hidden md:flex w-64 shrink-0 bg-white border-r border-[#D5DCE8] p-6 flex-col justify-between sticky top-0 h-screen">
-        <div className="flex flex-col gap-7 overflow-y-auto pr-1">
+      <aside className="hidden md:flex w-60 shrink-0 bg-white border-r border-[#D5DCE8] p-4 flex-col justify-between sticky top-0 h-dvh">
+        <div className="flex flex-col gap-4 overflow-y-auto pr-1">
           <div className="flex items-center gap-3 px-2">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-gradient-to-br from-[#0B4ED9] to-[#5B3DF5] p-1 shadow-xs">
               <img src="/Cslogo.webp" alt="Unity Portal" className="h-full w-full rounded-[8px] bg-white object-contain p-0.5" />
@@ -285,7 +318,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pb-28 pt-4 sm:px-6 md:p-8">
+        <main ref={mainRef} className="mx-auto w-full max-w-7xl flex-1 px-3.5 pb-28 pt-4 sm:px-6 md:p-8">
           <PullToRefresh
             onRefresh={() =>
               queryClient.invalidateQueries({
@@ -312,9 +345,26 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
         )}
 
       {/* Mobile Fixed 5-Tab Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[#E5ECF6] bg-white/95 px-1 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-md shadow-[0_-4px_20px_-6px_rgba(15,35,95,0.08)] md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 items-end border-t border-[#E5ECF6] bg-white/95 px-1 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-md shadow-[0_-4px_20px_-6px_rgba(15,35,95,0.08)] md:hidden">
         {BOTTOM_TABS.map((item) => {
           const active = pathname === item.to;
+          if (item.position === "center") {
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                search={("search" in item ? item.search : undefined) as never}
+                className="flex flex-col items-center justify-center gap-0.5 pb-1 text-[11px] font-semibold transition-transform active:scale-95"
+              >
+                <span className="-mt-6 inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#1D4ED8] text-white shadow-md ring-4 ring-white">
+                  <item.icon className="size-5" />
+                </span>
+                <span className={cn("max-w-full truncate px-0.5", active ? "text-[#1D4ED8]" : "text-[#1D4ED8]")}>
+                  {item.label}
+                </span>
+              </Link>
+            );
+          }
           return (
             <Link
               key={item.to}
@@ -326,7 +376,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
                 className={cn(
                   "grid h-7 w-12 place-items-center rounded-full transition-all",
                   active
-                    ? "bg-gradient-to-r from-[#0F49C8] to-[#5B21B6] text-white shadow-xs"
+                    ? "bg-[#EFF4FF] text-[#1D4ED8]"
                     : "text-[#64748B]",
                 )}
               >
@@ -349,7 +399,7 @@ export function MemberShell({ children }: { children: React.ReactNode }) {
                 className={cn(
                   "grid h-7 w-12 place-items-center rounded-full transition-all",
                   isMoreActive
-                    ? "bg-gradient-to-r from-[#0F49C8] to-[#5B21B6] text-white shadow-xs"
+                    ? "bg-[#EFF4FF] text-[#1D4ED8]"
                     : "text-[#64748B]",
                 )}
               >
@@ -437,7 +487,7 @@ function NavItem({
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-[12px] px-4 py-2.5 text-[14px] leading-[20px] transition-colors duration-150",
+        "flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-[13.5px] leading-[18px] transition-colors duration-150",
         active
           ? "bg-[#DCE1FF] font-semibold text-[#0039A8]"
           : "font-medium text-[#434655] hover:bg-[#F3F5FB] hover:text-[#191B23]",

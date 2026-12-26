@@ -13,6 +13,7 @@ import { handleSessionExpired, onAuthTokenChange, refreshAccessToken, registerAu
 import { MemberSessionGate } from "@/components/member/member-session-gate";
 import { NavigationProgressBar } from "@/components/ui/loading";
 import { Button } from "@/components/ui/button";
+import { useKeyboardFocusScroll } from "@/hooks/use-keyboard-viewport";
 
 const Toaster = lazy(() => import("@/components/ui/sonner").then((m) => ({ default: m.Toaster })));
 
@@ -83,7 +84,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" },
       { title: "Cooperative Society Management System" },
       {
         name: "description",
@@ -125,6 +126,7 @@ function RootShell({ children }: { children: ReactNode }) {
 }
 
 function RootComponent() {
+  useKeyboardFocusScroll();
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
   const member = useRouterState({ select: s => s.location.pathname.startsWith("/member/") });

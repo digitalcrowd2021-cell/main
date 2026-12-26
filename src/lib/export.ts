@@ -23,6 +23,7 @@ export type ReportMeta = {
   reportTitle: string;
   range?: string | undefined;
   generatedBy?: string | undefined;
+  includeSignatures?: boolean | undefined;
 };
 
 function escapeCsv(value: unknown): string {
@@ -84,6 +85,7 @@ export function exportToPdf<T>(meta: ReportMeta, columns: ExportColumn<T>[], row
   const generated = new Intl.DateTimeFormat("en-IN", {
     dateStyle: "medium",
     timeStyle: "short",
+    timeZone: "Asia/Kolkata",
   }).format(new Date());
   const landscape = columns.length > 6;
   const society = { name: meta.societyName };
@@ -113,6 +115,11 @@ ${buildLetterheadHeader(society, meta.reportTitle, meta.range ? `Period: ${meta.
       .join("")}</tbody>
   </table>
 </div>
+${
+  meta.includeSignatures
+    ? `<div class="signs"><div>Prepared By${meta.generatedBy ? ` (${escHtml(meta.generatedBy)})` : ""}</div><div>Verified By</div><div>Authorized Signatory</div></div>`
+    : ""
+}
 ${buildLetterheadFooter(society, "Official Report")}`;
 
   const html = `<!doctype html><html><head><meta charset="utf-8" />
@@ -163,7 +170,11 @@ export async function downloadTablePdf<T>(
       }),
   );
 
-  const generated = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(new Date());
+  const generated = new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
 
   const drawPageChrome = (isFirstPage: boolean) => {
     // 1. Subtle stationery frame & top accent bar
@@ -301,6 +312,32 @@ export async function downloadTablePdf<T>(
     pdf.setFont(fontFamily, "normal");
     pdf.setTextColor(91, 100, 121);
     pdf.text("No records found for the selected criteria.", margin + 2, y + 6);
+    y += 10;
+  }
+
+  if (meta.includeSignatures) {
+    if (y + 20 > pageHeight - 16) {
+      pdf.addPage();
+      drawPageChrome(false);
+      y = 20;
+    }
+    y += 12;
+    const sigWidth = (pageWidth - margin * 2 - 20) / 3;
+    const labels = [
+      `Prepared By${meta.generatedBy ? ` (${meta.generatedBy})` : ""}`,
+      "Verified By",
+      "Authorized Signatory",
+    ];
+    pdf.setDrawColor(100, 116, 139);
+    pdf.setLineWidth(0.25);
+    pdf.setFont(fontFamily, "normal");
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(71, 85, 105);
+    labels.forEach((lbl, i) => {
+      const sx = margin + i * (sigWidth + 10);
+      pdf.line(sx, y, sx + sigWidth, y);
+      pdf.text(lbl, sx + sigWidth / 2, y + 4.5, { align: "center" });
+    });
   }
 
   const totalPages = pdf.getNumberOfPages();

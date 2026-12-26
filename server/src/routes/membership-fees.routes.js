@@ -114,7 +114,7 @@ async function fetchReceiptPayload(feeId) {
     member_mobile: row.member_mobile,
     description: 'Membership Fee Received',
     amount: Number(row.fee_amount),
-    amount_words: 'Rupees One Hundred Only',
+    amount_words: row.amount_words || `Rupees ${Number(row.fee_amount).toLocaleString('en-IN')} Only`,
     payment_mode: formatPaymentModeLabel(row.payment_mode).toUpperCase(),
     collected_by: row.collected_by,
     collected_by_name: row.collected_by_name || 'Authorized Staff',

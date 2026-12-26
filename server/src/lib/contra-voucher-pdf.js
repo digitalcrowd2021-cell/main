@@ -54,9 +54,12 @@ function formatInr(val) {
 
 function formatDateDisplay(val) {
   if (!val) return '—';
-  const d = new Date(val);
+  const d =
+    typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())
+      ? new Date(`${val.trim()}T00:00:00+05:30`)
+      : new Date(val);
   if (Number.isNaN(d.getTime())) return String(val).slice(0, 10);
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 }
 
 export async function generateContraVoucherPdfBuffer(transfer) {
@@ -262,7 +265,7 @@ export async function generateContraVoucherPdfBuffer(transfer) {
   });
 
   // Footer
-  page.drawText(`Generated on ${new Date().toLocaleString('en-IN')} · Official Contra Voucher`, {
+  page.drawText(`Generated on ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · Official Contra Voucher`, {
     x: margin,
     y: 58,
     size: 7.5,

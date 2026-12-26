@@ -11,7 +11,7 @@ export const Route = createFileRoute("/contact-us")({
       {
         name: "description",
         content:
-          "Contact Unity Co-operative Society at #2-3-99, Bokkalguda, Adilabad – 504001, Telangana. Call +91 94407 77484 or email unitycredit2026@gmail.com.",
+          "Contact Unity Co-operative Society at #2-3-99, Bokkalguda, Adilabad – 504001, Telangana. Call +91 94407 77484 or email support@unitycredit.in.",
       },
       { property: "og:title", content: "Contact Us — Unity Co-operative Society" },
       { property: "og:type", content: "website" },

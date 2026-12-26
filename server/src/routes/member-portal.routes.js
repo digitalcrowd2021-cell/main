@@ -231,10 +231,13 @@ router.get(
 
     const totalRow = await queryOne(`SELECT COUNT(*) AS total FROM loan_repayments lr WHERE ${clause}`, params);
     const rows = await query(
-      `SELECT lr.id, lr.receipt_number, lr.amount, lr.txn_date, lr.payment_mode, lr.is_reversed,
-              la.application_number
+      `SELECT lr.id, lr.receipt_number, lr.txn_number, lr.amount,
+              lr.principal_component, lr.interest_component, lr.penalty_component, lr.round_off_component,
+              lr.txn_date, lr.payment_mode, lr.narration, lr.is_reversed,
+              la.application_number, lp.name AS product_name
          FROM loan_repayments lr
          JOIN loan_applications la ON la.id = lr.application_id
+         LEFT JOIN loan_products lp ON lp.id = la.product_id
         WHERE ${clause}
         ORDER BY lr.txn_date DESC, lr.created_at DESC
         LIMIT ? OFFSET ?`,
@@ -245,10 +248,17 @@ router.get(
       payments: rows.map((r) => ({
         id: r.id,
         receipt_number: r.receipt_number,
+        txn_number: r.txn_number,
         amount: r.amount,
+        principal_component: r.principal_component,
+        interest_component: r.interest_component,
+        penalty_component: r.penalty_component,
+        round_off_component: r.round_off_component,
         txn_date: r.txn_date,
         payment_mode: r.payment_mode,
+        narration: r.narration,
         loan_account_number: r.application_number,
+        product_name: r.product_name ?? null,
         status: r.is_reversed ? 'reversed' : 'paid',
       })),
       total: Number(totalRow?.total ?? 0),
@@ -419,6 +429,97 @@ router.post(
       [req.member.id],
     );
     res.json({ ok: true });
+  }),
+);
+
+router.get(
+  '/advertisements',
+  wrap(async (req, res) => {
+    const { nowIstSql } = await import('../services/advertisements.service.js');
+    const nowIst = nowIstSql();
+    const rows = await query(
+      `SELECT id, title, description, redirect_url, offer_label, price_amount, emi_amount, emi_frequency,
+              placement, display_priority, start_at, expiry_at, updated_at
+         FROM advertisements
+        WHERE society_id = ?
+          AND status = 'active'
+          AND start_at <= ?
+          AND (expiry_at IS NULL OR expiry_at > ?)
+        ORDER BY display_priority ASC, published_at DESC, created_at DESC`,
+      [req.member.society_id, nowIst, nowIst],
+    );
+
+    const mapAd = (r) => ({
+      id: r.id,
+      title: r.title,
+      description: r.description,
+      redirect_url: r.redirect_url || null,
+      offer_label: r.offer_label || null,
+      price_amount: r.price_amount !== null && r.price_amount !== undefined ? Number(r.price_amount) : null,
+      emi_amount: r.emi_amount !== null && r.emi_amount !== undefined ? Number(r.emi_amount) : null,
+      emi_frequency: r.emi_frequency || null,
+      placement: r.placement,
+      display_priority: Number(r.display_priority ?? 1),
+      image_url: `/api/public/ad-image/${r.id}?v=${encodeURIComponent(String(r.updated_at || ''))}`,
+    });
+
+    res.json({
+      top_banner: rows.filter((r) => r.placement === 'top_banner').map(mapAd),
+      featured_offers: rows.filter((r) => r.placement === 'featured_offers').map(mapAd),
+    });
+  }),
+);
+
+router.get(
+  '/advertisements/:id',
+  wrap(async (req, res) => {
+    const { nowIstSql } = await import('../services/advertisements.service.js');
+    const nowIst = nowIstSql();
+    const row = await queryOne(
+      `SELECT id, title, description, redirect_url, offer_label, price_amount, emi_amount, emi_frequency,
+              placement, status, start_at, expiry_at, updated_at
+         FROM advertisements
+        WHERE id = ? AND society_id = ?`,
+      [req.params.id, req.member.society_id],
+    );
+    if (!row) {
+      return res.json({
+        active: false,
+        status: 'not_found',
+        message: 'This advertisement is no longer available.',
+      });
+    }
+    const isCurrentlyActive =
+      row.status === 'active' &&
+      row.start_at <= nowIst &&
+      (!row.expiry_at || row.expiry_at > nowIst);
+
+    if (!isCurrentlyActive) {
+      return res.json({
+        active: false,
+        id: row.id,
+        title: row.title,
+        status: row.status,
+        message:
+          row.status === 'expired' || (row.expiry_at && row.expiry_at <= nowIst)
+            ? 'This advertisement has expired.'
+            : 'This advertisement is no longer active.',
+      });
+    }
+
+    res.json({
+      active: true,
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      redirect_url: row.redirect_url || null,
+      offer_label: row.offer_label || null,
+      price_amount: row.price_amount !== null && row.price_amount !== undefined ? Number(row.price_amount) : null,
+      emi_amount: row.emi_amount !== null && row.emi_amount !== undefined ? Number(row.emi_amount) : null,
+      emi_frequency: row.emi_frequency || null,
+      placement: row.placement,
+      image_url: `/api/public/ad-image/${row.id}?v=${encodeURIComponent(String(row.updated_at || ''))}`,
+    });
   }),
 );
 

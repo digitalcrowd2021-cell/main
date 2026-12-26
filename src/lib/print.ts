@@ -1,4 +1,4 @@
-import { amountInWords, computeLoanMaturityDate, formatCurrency, formatDate, formatLoanTenure, formatNumber } from "@/lib/format";
+import { amountInWords, computeLoanMaturityDate, formatCurrency, formatDate, formatDateTime, formatLoanTenure, formatNumber, todayIstIso } from "@/lib/format";
 import {
   LETTERHEAD_BASE_CSS,
   buildLetterheadHeader,
@@ -263,12 +263,28 @@ function resolveAutoScriptFontSizePt(text: string, basePt: number, minPt: number
   return Number(Math.max(minPt, basePt - (len - softLimitChars) * stepPerChar).toFixed(2));
 }
 
+function formatIstDmyParts(value: string | Date | null | undefined): { dd: string; mm: string; yyyy: string } {
+  if (!value) return { dd: "", mm: "", yyyy: "" };
+  const d =
+    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())
+      ? new Date(`${value.trim()}T00:00:00+05:30`)
+      : typeof value === "string"
+        ? new Date(value)
+        : value;
+  if (Number.isNaN(d.getTime())) return { dd: "", mm: "", yyyy: "" };
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).formatToParts(d);
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return { dd: map["day"] ?? "", mm: map["month"] ?? "", yyyy: map["year"] ?? "" };
+}
+
 function buildShareCertificateSlotHtml(item: PrintableShareCertificateItem, bg: string, certW: number, certH: number): string {
   const { cert, member } = item;
-  const issued = new Date(cert.issued_date);
-  const dd = Number.isNaN(issued.getTime()) ? "" : String(issued.getDate()).padStart(2, "0");
-  const mm = Number.isNaN(issued.getTime()) ? "" : String(issued.getMonth() + 1).padStart(2, "0");
-  const yyyy = Number.isNaN(issued.getTime()) ? "" : String(issued.getFullYear());
+  const { dd, mm, yyyy } = formatIstDmyParts(cert.issued_date);
   const faceValue = Number(cert.face_value);
   const faceValueStr = Number.isFinite(faceValue)
     ? (Number.isInteger(faceValue) ? `${faceValue}/-` : `${faceValue.toFixed(2)}/-`)
@@ -417,10 +433,7 @@ export async function downloadBulkShareCertificatesPdf(items: PrintableShareCert
     pdf.addImage(bgDataUrl, "JPEG", x, y0, certW, certH, "share_cert_bg", "FAST");
 
     const { cert, member } = item;
-    const issued = new Date(cert.issued_date);
-    const dd = Number.isNaN(issued.getTime()) ? "" : String(issued.getDate()).padStart(2, "0");
-    const mm = Number.isNaN(issued.getTime()) ? "" : String(issued.getMonth() + 1).padStart(2, "0");
-    const yyyy = Number.isNaN(issued.getTime()) ? "" : String(issued.getFullYear());
+    const { dd, mm, yyyy } = formatIstDmyParts(cert.issued_date);
     const faceValue = Number(cert.face_value);
     const faceValueStr = Number.isFinite(faceValue)
       ? (Number.isInteger(faceValue) ? `${faceValue}/-` : `${faceValue.toFixed(2)}/-`)
@@ -514,7 +527,8 @@ export function printSavingsStatement(
     balance_after: number | string;
   }>,
 ) {
-  const isCredit = (t: string) => ["deposit", "interest", "transfer_in"].includes(t);
+  const isCredit = (t: string) =>
+    ["deposit", "interest", "transfer_in", "reversal_credit", "adjustment_credit", "principal_correction_credit"].includes(t);
   const body = `
 ${header(society, "Savings Passbook / Statement", `${period.label} · ${formatDate(period.from)} – ${formatDate(period.to)}`)}
 <div class="grid">
@@ -633,7 +647,7 @@ function buildLoanScheduleBody(
     { p: 0, i: 0, t: 0, paid: 0 },
   );
   const totalOutstanding = Math.max(0, totals.t - totals.paid);
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = todayIstIso();
   const overdueCount = schedule.filter(
     (r) => r.status !== "paid" && String(r.due_date).slice(0, 10) < todayStr && Number(r.total_due) > Number(r.paid_amount ?? 0),
   ).length;
@@ -791,7 +805,7 @@ export async function downloadLoanSchedulePdf(
   const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 12;
   const usableW = pageWidth - margin * 2;
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = todayIstIso();
   const deriveRowStatus = (r: { status?: string; due_date: string; total_due: number | string; paid_amount?: number | string }) => {
     const paid = Number(r.paid_amount ?? 0);
     const totalDue = Number(r.total_due ?? 0);
@@ -1549,9 +1563,12 @@ function buildLoanRepaymentReceiptBody(
   const intr = Number(r.interest_component ?? 0);
   const pen = Number(r.penalty_component ?? 0);
   const roundOff = Number(r.round_off_component ?? 0);
-  const dateTimeStr = r.created_at
-    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
-    : formatDate(r.txn_date);
+  const dateTimeStr =
+    r.txn_date
+      ? (r.created_at && todayIstIso(new Date(r.created_at)) === String(r.txn_date).slice(0, 10)
+          ? formatDateTime(r.created_at)
+          : formatDate(r.txn_date))
+      : formatDateTime(r.created_at);
 
   return `
 ${header(effectiveSociety, "Loan Repayment Receipt", `Receipt ${r.receipt_number}`)}
@@ -1594,9 +1611,12 @@ function buildLoanThermalReceiptHtml(society: PrintSociety | null | undefined, r
   const intr = Number(r.interest_component ?? 0);
   const pen = Number(r.penalty_component ?? 0);
   const roundOff = Number(r.round_off_component ?? 0);
-  const dateTimeStr = r.created_at
-    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
-    : formatDate(r.txn_date);
+  const dateTimeStr =
+    r.txn_date
+      ? (r.created_at && todayIstIso(new Date(r.created_at)) === String(r.txn_date).slice(0, 10)
+          ? formatDateTime(r.created_at)
+          : formatDate(r.txn_date))
+      : formatDateTime(r.created_at);
 
   return `<!doctype html><html><head><meta charset="utf-8"/>
 <title>Loan Payment Receipt ${esc(r.receipt_number)}</title>
@@ -1648,6 +1668,7 @@ function buildLoanThermalReceiptHtml(society: PrintSociety | null | undefined, r
   <div class="kv big"><span>Amt Received:</span><span>${esc(formatCurrency(amt))}</span></div>
   <div class="kv"><span>Principal Paid:</span><span>${esc(formatCurrency(prin))}</span></div>
   <div class="kv"><span>Interest Paid:</span><span>${esc(formatCurrency(intr))}</span></div>
+  ${roundOff !== 0 ? `<div class="kv"><span>Round-Off:</span><span>${esc(formatCurrency(roundOff))}</span></div>` : ""}
   <div class="kv"><span>Penalty/Chg:</span><span>${esc(formatCurrency(pen))}</span></div>
   <div class="kv"><span>Mode:</span><span style="text-transform:uppercase">${esc(r.payment_mode)}</span></div>
   ${r.reference_no ? `<div class="kv"><span>Ref No:</span><span>${esc(r.reference_no)}</span></div>` : ""}
@@ -1707,9 +1728,12 @@ export async function downloadLoanRepaymentReceiptPdf(
   const effectiveSociety = r.society ?? society;
   const s = resolveSocietyMeta(effectiveSociety);
 
-  const dateTimeStr = r.created_at
-    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(r.created_at))
-    : formatDate(r.txn_date);
+  const dateTimeStr =
+    r.txn_date
+      ? (r.created_at && todayIstIso(new Date(r.created_at)) === String(r.txn_date).slice(0, 10)
+          ? formatDateTime(r.created_at)
+          : formatDate(r.txn_date))
+      : formatDateTime(r.created_at);
   const amt = Number(r.amount ?? 0);
   const prin = Number(r.principal_component ?? 0);
   const intr = Number(r.interest_component ?? 0);
@@ -1742,6 +1766,7 @@ export async function downloadLoanRepaymentReceiptPdf(
     { kind: "kv", left: "Amt Received:", right: formatCurrency(amt), bold: true, size: 8.5 },
     { kind: "kv", left: "Principal Paid:", right: formatCurrency(prin) },
     { kind: "kv", left: "Interest Paid:", right: formatCurrency(intr) },
+    ...(roundOff !== 0 ? [{ kind: "kv" as const, left: "Round-Off:", right: formatCurrency(roundOff) }] : []),
     { kind: "kv", left: "Penalty/Chg:", right: formatCurrency(pen) },
     { kind: "kv", left: "Mode:", right: String(r.payment_mode).toUpperCase() },
   ];
@@ -1818,9 +1843,16 @@ export async function downloadLoanRepaymentReceiptPdf(
     pdf.text(item.left || "", margin, y);
     pdf.setFont(fontFamily, "bold");
     const rightStr = String(item.right ?? "");
-    const wrapped = pdf.splitTextToSize(rightStr, pageW - margin * 2 - 21);
-    pdf.text(wrapped[0] ?? "", pageW - margin, y, { align: "right" });
-    y += 4;
+    const wrapped = pdf.splitTextToSize(rightStr, pageW - margin * 2 - 21) as string[];
+    if (wrapped.length <= 1) {
+      pdf.text(wrapped[0] ?? "", pageW - margin, y, { align: "right" });
+      y += 4;
+    } else {
+      wrapped.forEach((line, idx) => {
+        pdf.text(line, pageW - margin, y + idx * 3.5, { align: "right" });
+      });
+      y += wrapped.length * 3.5 + 0.5;
+    }
   }
 
   const safeReceipt = String(r.receipt_number || "RECEIPT").replace(/[^a-zA-Z0-9._-]+/g, "-");

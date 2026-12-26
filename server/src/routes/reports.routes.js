@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { query, queryOne } from '../db.js';
 import { parse, wrap } from '../lib/http.js';
 import { requirePermission, requireAnyPermission } from '../lib/auth.js';
+import { today } from '../lib/util.js';
 
 const router = Router();
 router.use(resolveSociety);
@@ -44,6 +45,8 @@ router.post(
            JOIN members m ON m.id=da.member_id AND m.society_id=da.society_id
           WHERE da.society_id=? AND (? IS NULL OR m.branch_id=?)
             AND dt.society_id=da.society_id AND dt.member_id=m.id AND dt.consolidated_into_txn_id IS NULL
+            AND COALESCE(dt.is_reversed, 0) = 0
+            AND dt.txn_type IN ('opening', 'collection', 'installment', 'deposit')
             AND dt.txn_date >= ? AND dt.txn_date <= ?`,
         [...reportScope(req), from, to],
       ),
@@ -92,7 +95,7 @@ router.post(
       z.object({ asOf: z.string().optional(), from: z.string().optional(), to: z.string().optional() }),
       req.body ?? {},
     );
-    const asOf = data.asOf ?? data.to ?? new Date().toISOString().slice(0, 10);
+    const asOf = data.asOf ?? data.to ?? today();
     const from = data.from ?? '1900-01-01';
     const to = data.to ?? '2999-12-31';
 

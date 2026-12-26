@@ -38,53 +38,56 @@ export function TopInfoBar() {
 
   return (
     <div className="border-b border-white/10 bg-[#101D3D] text-white">
-      <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-4 py-2 text-xs sm:px-6 lg:px-12">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between px-3 py-1.5 text-xs sm:px-5 lg:px-6">
         {/* Mobile prioritized contact & hours */}
-        <div className="flex w-full items-center justify-between gap-2 md:hidden">
-          <a href={OFFICIAL_SOCIETY.mobileHref} className="flex items-center gap-1.5 font-semibold text-white">
-            <Phone className="size-3.5 text-[#059669]" aria-hidden="true" />
+        <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 md:hidden">
+          <a
+            href={OFFICIAL_SOCIETY.mobileHref}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap font-semibold text-white"
+          >
+            <Phone className="size-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
             <span>{society.mobile}</span>
           </a>
-          <div className="flex items-center gap-1.5 text-white/90">
-            <Clock className="size-3.5 text-[#059669]" aria-hidden="true" />
+          <div className="inline-flex items-center gap-1.5 whitespace-nowrap text-white/90">
+            <Clock className="size-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
             <span>{society.officeHours}</span>
           </div>
         </div>
 
-        {/* Desktop utility bar */}
-        <div className="hidden w-full items-center justify-between gap-6 md:flex">
-          <div className="flex items-center gap-4 lg:gap-6">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="size-4 text-[#059669]" aria-hidden="true" />
+        {/* Desktop & tablet utility bar */}
+        <div className="hidden w-full items-center justify-between gap-2 md:flex md:flex-wrap lg:flex-nowrap lg:gap-3 xl:gap-4 md:text-[11.5px] lg:text-[12px] xl:text-[12.5px]">
+          <div className="flex items-center gap-2 lg:gap-2.5 xl:gap-3.5">
+            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <ShieldCheck className="size-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
               <span className="font-semibold text-white/90">
                 Regd. No. {society.registrationNumber}
               </span>
             </div>
-            <span className="text-white/30" aria-hidden="true">|</span>
-            <span className="font-medium text-white/80">
+            <span className="shrink-0 text-white/30" aria-hidden="true">|</span>
+            <span className="whitespace-nowrap font-medium text-white/80">
               Registered under {society.governingAct}
             </span>
           </div>
 
-          <div className="flex items-center gap-4 lg:gap-6">
-            <div className="flex items-center gap-1.5">
-              <Clock className="size-4 text-[#059669]" aria-hidden="true" />
+          <div className="flex items-center gap-2 lg:gap-2.5 xl:gap-3.5">
+            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <Clock className="size-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
               <span className="font-semibold text-white/90">Office Hours: {society.officeHours}</span>
             </div>
-            <span className="text-white/30" aria-hidden="true">|</span>
+            <span className="shrink-0 text-white/30" aria-hidden="true">|</span>
             <a
               href={OFFICIAL_SOCIETY.mobileHref}
-              className="flex items-center gap-1.5 font-semibold text-white transition-colors hover:text-[#E8F7EF]"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap font-semibold text-white transition-colors hover:text-[#E8F7EF]"
             >
-              <Phone className="size-4 text-[#059669]" aria-hidden="true" />
+              <Phone className="size-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
               <span>{society.mobile}</span>
             </a>
-            <span className="hidden text-white/30 xl:inline" aria-hidden="true">|</span>
+            <span className="shrink-0 text-white/30" aria-hidden="true">|</span>
             <a
               href={OFFICIAL_SOCIETY.emailHref}
-              className="hidden items-center gap-1.5 font-medium text-white/90 transition-colors hover:text-[#E8F7EF] xl:flex"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-white/90 transition-colors hover:text-[#E8F7EF]"
             >
-              <Mail className="size-4 text-[#059669]" aria-hidden="true" />
+              <Mail className="size-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
               <span>{society.email}</span>
             </a>
           </div>

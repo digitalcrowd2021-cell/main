@@ -76,7 +76,16 @@ function formatINR(num) {
 
 function formatDateStr(val) {
   if (!val) return '';
-  const s = val instanceof Date ? val.toISOString().slice(0, 10) : String(val).slice(0, 10);
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return '';
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(val);
+  }
+  const s = String(val).trim().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return clean(val);
   const [y, m, d] = s.split('-');
   return `${d}/${m}/${y}`;
@@ -285,7 +294,7 @@ export async function generateLoanDocumentationPdf(dataOrNull, mode = 'blank') {
     centerText('UNITY MUTUALLY AIDED THRIFT & CREDIT CO-OPERATIVE SOCIETY LTD', topY - 6, 10.5, fontBold, BLACK);
     centerText('Registered # TG/ADB/MACS/2026-10/CRDT | Telangana MACS Act, 1995', topY - 18, 7.5, fontRegular, BLACK);
     centerText('Head Office: # 2-3-99, Bokkalguda, Adilabad 504-001, Telangana. Website: www.unitycredit.in', topY - 28, 7.5, fontRegular, BLACK);
-    centerText('Mobile: +91 94407 77484 | Email: unitycredit2026@gmail.com', topY - 38, 7.5, fontRegular, BLACK);
+    centerText('Mobile: +91 94407 77484 | Email: support@unitycredit.in', topY - 38, 7.5, fontRegular, BLACK);
 
     const titleY = topY - 60;
     const tw = fontBold.widthOfTextAtSize(title, 11);

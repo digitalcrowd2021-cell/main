@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { query, transaction } from '../db.js';
 import { parse, wrap } from '../lib/http.js';
 import { requirePermission } from '../lib/auth.js';
-import { clientIp, money } from '../lib/util.js';
+import { clientIp, money, today } from '../lib/util.js';
 import { requireSocietyBooks, resolveSociety } from '../lib/society-scope.js';
 import { writeAudit } from '../services/core.js';
 import { getLiquidBalances } from '../services/accounting-balance.js';
@@ -30,7 +30,7 @@ router.post(
   '/summary',
   requirePermission('accounting', 'view'),
   wrap(async (req, res) => {
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = today();
     const data = parse(
       z.object({
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format').optional(),

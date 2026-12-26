@@ -5,13 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { financialYearFor, recentFinancialYears } from "@/lib/fy";
-import { formatDate } from "@/lib/format";
+import { formatDate, todayIstIso } from "@/lib/format";
 import { useSession } from "@/hooks/use-session";
 import { cn } from "@/lib/utils";
 
 export type Period = { from: string; to: string; label: string };
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
+const iso = (d: Date) => todayIstIso(d);
 
 /**
  * Financial-year aware period state shared by every report screen.

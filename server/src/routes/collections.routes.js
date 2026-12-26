@@ -64,7 +64,7 @@ router.post(
                FROM savings_transactions st
                JOIN members m ON m.id = st.member_id AND m.society_id=st.society_id AND st.consolidated_into_txn_id IS NULL
                LEFT JOIN users u ON u.id = st.created_by
-               ${whereSql(["st.is_reversed = 0", "st.txn_type IN ('deposit','interest')", "payment_mode <> 'transfer'", "(st.receipt_number IS NULL OR st.receipt_number NOT LIKE 'COR-%')"])
+               ${whereSql(["st.is_reversed = 0", "st.txn_type = 'deposit'", "payment_mode <> 'transfer'", "(st.receipt_number IS NULL OR st.receipt_number NOT LIKE 'COR-%')"])
                  .replaceAll('txn_date', 'st.txn_date')
                  .replaceAll('payment_mode', 'st.payment_mode')}
               ORDER BY st.txn_date DESC
@@ -267,7 +267,7 @@ router.post(
     const [savings, deposits, loans, shares] = await Promise.all([
       query(
         `SELECT amount, payment_mode FROM savings_transactions
-           WHERE society_id=? AND consolidated_into_txn_id IS NULL AND txn_date = ? AND is_reversed = 0 AND txn_type IN ('deposit','interest') AND payment_mode <> 'transfer'
+           WHERE society_id=? AND consolidated_into_txn_id IS NULL AND txn_date = ? AND is_reversed = 0 AND txn_type = 'deposit' AND payment_mode <> 'transfer'
              AND (receipt_number IS NULL OR receipt_number NOT LIKE 'COR-%')`,
         [societyId, data.collection_date],
       ),

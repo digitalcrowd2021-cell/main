@@ -68,9 +68,12 @@ function decodeDataUrl(dataUrl) {
 
 function formatShortDate(value) {
   if (!value) return '—';
-  const d = new Date(value);
+  const d =
+    typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())
+      ? new Date(`${value.trim()}T00:00:00+05:30`)
+      : new Date(value);
   if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 }
 
 function initialsOf(name) {
@@ -92,6 +95,24 @@ function truncateText(font, text, size, maxWidth) {
     out = out.slice(0, -1);
   }
   return out + '…';
+}
+
+function wrapText(font, text, size, maxWidth, maxLines = 2) {
+  const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const lines = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+      if (lines.length === maxLines - 1) break;
+    }
+  }
+  if (current && lines.length < maxLines) lines.push(current);
+  return lines;
 }
 
 // Single and A4 output use the very same native-sized PDF pages.
@@ -165,40 +186,41 @@ async function renderCard(payload, sides, logoBuf, stampBuf) {
     front.drawRectangle({ x: 0, y: CR80_HEIGHT - headerH, width: CR80_WIDTH, height: 2, color: PRIMARY_BLUE });
 
     if (logoImg) {
+      const boxSize = 24;
+      const boxX = 16;
+      const boxY = CR80_HEIGHT - 28;
       front.drawRectangle({
-        x: 8,
-        y: CR80_HEIGHT - 29,
-        width: 24,
-        height: 24,
+        x: boxX,
+        y: boxY,
+        width: boxSize,
+        height: boxSize,
         color: WHITE,
         borderColor: BORDER_BLUE,
         borderWidth: 0.5,
       });
-      front.drawImage(logoImg, { x: 9.5, y: CR80_HEIGHT - 27.5, width: 21, height: 21 });
+      const imgSize = 21;
+      const imgOffset = (boxSize - imgSize) / 2;
+      front.drawImage(logoImg, { x: boxX + imgOffset, y: boxY + imgOffset, width: imgSize, height: imgSize });
     }
 
-    const titleX = logoImg ? 37 : 10;
-    front.drawText('UNITY MUTUALLY AIDED THRIFT & CREDIT', {
-      x: titleX,
-      y: CR80_HEIGHT - 14,
-      size: 7.2,
-      font: fontBold,
-      color: WHITE,
-    });
-    front.drawText('CO-OPERATIVE SOCIETY LTD.', {
-      x: titleX,
-      y: CR80_HEIGHT - 22.5,
-      size: 6.4,
-      font: fontBold,
-      color: WHITE,
-    });
-    front.drawText('MEMBERSHIP ID CARD', {
-      x: titleX,
-      y: CR80_HEIGHT - 30.5,
-      size: 5.5,
-      font: fontBold,
-      color: WHITE,
-    });
+    const headerLeft = logoImg ? 44 : 10;
+    const headerRight = CR80_WIDTH - 10;
+    const headerCenter = (headerLeft + headerRight) / 2;
+
+    const drawCenteredTitle = (text, size, y) => {
+      const textWidth = fontBold.widthOfTextAtSize(text, size);
+      front.drawText(text, {
+        x: headerCenter - textWidth / 2,
+        y: CR80_HEIGHT - y,
+        size,
+        font: fontBold,
+        color: WHITE,
+      });
+    };
+
+    drawCenteredTitle('UNITY MUTUALLY AIDED THRIFT & CREDIT', 7.2, 12.0);
+    drawCenteredTitle('CO-OPERATIVE SOCIETY LTD.', 6.6, 20.5);
+    drawCenteredTitle('MEMBERSHIP ID CARD', 5.8, 29.0);
 
     // Member Photo Box (Left)
     const photoX = 10;
@@ -336,42 +358,49 @@ async function renderCard(payload, sides, logoBuf, stampBuf) {
     // Back Details (Right of QR)
     const rx = 108;
     const rMaxW = CR80_WIDTH - rx - 10;
-    back.drawText('SCAN TO VERIFY OR PAY', { x: rx, y: 110, size: 6.5, font: fontBold, color: PRIMARY_BLUE });
+    back.drawText('SCAN TO VERIFY OR PAY', { x: rx, y: 115, size: 6.5, font: fontBold, color: PRIMARY_BLUE });
     back.drawText('Use a camera to verify membership.', {
       x: rx,
-      y: 99,
-      size: 6.2,
+      y: 105,
+      size: 6.0,
       font: fontRegular,
       color: TEXT_DARK,
     });
     back.drawText('Members can use Scan & Pay', {
       x: rx,
-      y: 90.5,
-      size: 6.2,
+      y: 97,
+      size: 6.0,
       font: fontRegular,
       color: TEXT_DARK,
     });
     back.drawText('in the Unity Credit member portal.', {
       x: rx,
-      y: 82,
-      size: 6.2,
+      y: 89,
+      size: 6.0,
       font: fontRegular,
       color: TEXT_DARK,
     });
 
-    back.drawText('CARD NUMBER', { x: rx, y: 66, size: 5.2, font: fontBold, color: TEXT_MUTED });
+    back.drawText('CARD NUMBER', { x: rx, y: 76, size: 5.2, font: fontBold, color: TEXT_MUTED });
     back.drawText(truncateText(fontBold, card.card_number || member.member_number, 7.5, rMaxW), {
       x: rx,
-      y: 57,
+      y: 67,
       size: 7.5,
       font: fontBold,
       color: NAVY,
     });
 
     if (society.address) {
-      back.drawText('REGISTERED OFFICE', { x: rx, y: 45, size: 5.2, font: fontBold, color: TEXT_MUTED });
-      const addr1 = truncateText(fontRegular, society.address, 5.5, rMaxW);
-      back.drawText(addr1, { x: rx, y: 37, size: 5.5, font: fontRegular, color: TEXT_MUTED });
+      back.drawText('REGISTERED OFFICE', { x: rx, y: 55, size: 5.2, font: fontBold, color: TEXT_MUTED });
+      const addrLines = wrapText(fontRegular, society.address, 5.2, rMaxW, 2);
+      addrLines.forEach((line, idx) => {
+        back.drawText(line, { x: rx, y: 47 - idx * 7.2, size: 5.2, font: fontRegular, color: TEXT_MUTED });
+      });
+      const phoneY = addrLines.length > 1 ? 30.5 : 37.5;
+      back.drawText('Ph: +91 94407 77484', { x: rx, y: phoneY, size: 5.8, font: fontBold, color: TEXT_DARK });
+    } else {
+      back.drawText('OFFICE CONTACT', { x: rx, y: 55, size: 5.2, font: fontBold, color: TEXT_MUTED });
+      back.drawText('+91 94407 77484', { x: rx, y: 46, size: 5.8, font: fontBold, color: TEXT_DARK });
     }
 
     // Bottom Strip

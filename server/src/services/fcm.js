@@ -43,13 +43,22 @@ export function pushChannel(eventType, fallback) {
   if (eventType === 'emi_reminder' || eventType === 'emi_overdue') return 'emi_reminders';
   if (eventType === 'emi_paid' || eventType.startsWith('loan_')) return 'loan_payments';
   if (/^(fd_|rd_|daily_deposit_)/.test(eventType)) return 'deposit_reminders';
-  if (eventType === 'announcement') return 'general_announcements';
+  if (eventType === 'announcement' || eventType === 'advertisement') return 'general_announcements';
   return fallback || 'transaction_alerts';
 }
 
 // Android may display this before authentication. Keep amounts, names, references
 // and all free-form text exclusively in the authenticated notification centre.
-export function buildFcmMessage({ token, channelId, deepLink, eventType, notificationId }) {
+export function buildFcmMessage({
+  token,
+  channelId,
+  deepLink,
+  eventType,
+  notificationId,
+  title,
+  body,
+  advertisementId,
+}) {
   const channel = pushChannel(eventType, channelId);
   const urgent = ['transaction_alerts', 'fund_transfers', 'loan_payments'].includes(channel)
     || eventType === 'rd_instalment_paid';
@@ -61,14 +70,22 @@ export function buildFcmMessage({ token, channelId, deepLink, eventType, notific
     deposit_reminders: 'You have a deposit update.',
     general_announcements: 'You have a new society announcement.',
   };
+  const isAd = eventType === 'advertisement';
+  const resolvedTitle = isAd
+    ? (String(title || '').trim().slice(0, 120) || 'New Offer from Unity Society')
+    : 'Unity Credit';
+  const resolvedBody = isAd
+    ? (String(body || '').trim().slice(0, 220) || 'Explore our latest offers and services. Tap to view.')
+    : (previews[channel] || 'You have a new notification.');
+
   return {
     token,
-    notification: { title: 'Unity Credit', body: previews[channel] || 'You have a new notification.' },
+    notification: { title: resolvedTitle, body: resolvedBody },
     android: {
       priority: urgent ? 'high' : 'normal',
       ttl: 24 * 60 * 60 * 1000,
       notification: {
-        channelId: channel, sound: 'default', defaultVibrateTimings: true, visibility: 'private',
+        channelId: channel, sound: 'default', defaultVibrateTimings: true, visibility: isAd ? 'public' : 'private',
         icon: 'ic_stat_unity', color: '#1D4ED8', priority: urgent ? 'high' : 'default',
         ...(notificationId ? { tag: 'unity-' + notificationId } : {}),
       },
@@ -76,6 +93,7 @@ export function buildFcmMessage({ token, channelId, deepLink, eventType, notific
     data: {
       notification_id: String(notificationId || ''), event_type: String(eventType),
       channel_id: channel, deep_link: String(deepLink || '/member/notifications'),
+      ...(advertisementId ? { advertisement_id: String(advertisementId) } : {}),
     },
   };
 }
@@ -95,6 +113,9 @@ export async function sendFcmPush({
   deepLink = '/member/notifications',
   eventType = 'general',
   notificationId = '',
+  title = '',
+  body = '',
+  advertisementId = '',
 }) {
   if (!initFirebaseAdmin()) {
     throw new Error(initError || 'Firebase Admin SDK is not configured');
@@ -102,7 +123,7 @@ export async function sendFcmPush({
 
   try {
     const messageId = await getMessaging(app).send(
-      buildFcmMessage({ token, channelId, deepLink, eventType, notificationId }),
+      buildFcmMessage({ token, channelId, deepLink, eventType, notificationId, title, body, advertisementId }),
     );
     // FCM acceptance does not confirm receipt by the device.
     return { providerRef: messageId, delivered: false };

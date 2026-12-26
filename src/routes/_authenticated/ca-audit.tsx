@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { caAuditApi, fdRatesApi, loanProfitApi, savingsReportsApi } from "@/lib/ca-audit.functions";
 import { useSession } from "@/hooks/use-session";
+import { todayIstIso } from "@/lib/format";
 import { PageHeader, PermissionGate } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,7 @@ function CaAuditPortalPage() {
   const years = recentFinancialYears(5, session?.society?.financial_year_start ?? null);
   const [from, setFrom] = useState(years[0]?.start ?? "2026-04-01");
   const [to, setTo] = useState(years[0]?.end ?? "2027-03-31");
-  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
+  const [asOf, setAsOf] = useState(() => todayIstIso());
   const [glCode, setGlCode] = useState("1000");
   const [cbAccount, setCbAccount] = useState("");
   const [cbBook, setCbBook] = useState<"cash" | "bank">("cash");
@@ -67,7 +68,7 @@ function CaAuditPortalPage() {
   const [fdMaxTenure, setFdMaxTenure] = useState("12");
   const [fdCategory, setFdCategory] = useState("all");
   const [fdRate, setFdRate] = useState("7.5");
-  const [fdEffFrom, setFdEffFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [fdEffFrom, setFdEffFrom] = useState(() => todayIstIso());
 
   const headsQuery = useQuery({
     queryKey: ["ca-account-heads"],
@@ -123,11 +124,12 @@ function CaAuditPortalPage() {
   });
 
   async function doExport<T>(name: string, kind: "csv" | "pdf" | "print", cols: ExportColumn<T>[], rows: T[]) {
-    const fileBase = `Unity_CA_${name}_${from}_to_${to}`;
+    const isAsOf = name === "balance-sheet";
+    const fileBase = isAsOf ? `Unity_CA_${name}_as_of_${asOf}` : `Unity_CA_${name}_${from}_to_${to}`;
     const meta: ReportMeta = {
       societyName: session?.society?.name ?? "Unity Mutually Aided Thrift & Credit Co-operative Society Ltd.",
       reportTitle: name.replace(/-/g, " ").toUpperCase(),
-      range: `${formatDate(from)} – ${formatDate(to)}`,
+      range: isAsOf ? `As of ${formatDate(asOf)}` : `${formatDate(from)} – ${formatDate(to)}`,
       generatedBy: session?.profile?.full_name ?? undefined,
     };
     try {
@@ -646,9 +648,9 @@ function CaAuditPortalPage() {
                     variant="outline"
                     onClick={() =>
                       void doExport(`general-ledger-${glCode}`, "csv", [
-                        { header: "Date", value: (r: any) => r.entry_date },
+                        { header: "Date", value: (r: any) => r.date ?? r.entry_date },
                         { header: "Voucher", value: (r: any) => r.voucher_number },
-                        { header: "Description", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Description", value: (r: any) => r.description || r.narration || r.entry_narration || "" },
                         { header: "Ref", value: (r: any) => r.reference_id || "" },
                         { header: "Debit", value: (r: any) => r.debit },
                         { header: "Credit", value: (r: any) => r.credit },
@@ -663,9 +665,9 @@ function CaAuditPortalPage() {
                     variant="outline"
                     onClick={() =>
                       void doExport(`general-ledger-${glCode}`, "pdf", [
-                        { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                        { header: "Date", value: (r: any) => formatDate(r.date ?? r.entry_date) },
                         { header: "Voucher", value: (r: any) => r.voucher_number },
-                        { header: "Description", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Description", value: (r: any) => r.description || r.narration || r.entry_narration || "" },
                         { header: "Debit", value: (r: any) => formatCurrency(r.debit) },
                         { header: "Credit", value: (r: any) => formatCurrency(r.credit) },
                         { header: "Running Bal", value: (r: any) => formatCurrency(r.running_balance) },
@@ -679,9 +681,9 @@ function CaAuditPortalPage() {
                     variant="outline"
                     onClick={() =>
                       void doExport(`general-ledger-${glCode}`, "print", [
-                        { header: "Date", value: (r: any) => formatDate(r.entry_date) },
+                        { header: "Date", value: (r: any) => formatDate(r.date ?? r.entry_date) },
                         { header: "Voucher", value: (r: any) => r.voucher_number },
-                        { header: "Description", value: (r: any) => r.narration || r.entry_narration || "" },
+                        { header: "Description", value: (r: any) => r.description || r.narration || r.entry_narration || "" },
                         { header: "Debit", value: (r: any) => formatCurrency(r.debit) },
                         { header: "Credit", value: (r: any) => formatCurrency(r.credit) },
                         { header: "Running Bal", value: (r: any) => formatCurrency(r.running_balance) },
@@ -848,102 +850,157 @@ function CaAuditPortalPage() {
 
         {/* 6. SAVINGS REPORTS */}
         <TabsContent value="savings">
-          <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-base">Savings Account & Liability Reconciliation</CardTitle>
-                <CardDescription>
-                  Subledger: {formatCurrency(savingsQuery.data?.summary?.totalSubledgerBalance ?? 0)} · GL (2000):{" "}
-                  {formatCurrency(savingsQuery.data?.summary?.glSavingsLiability ?? 0)} · Variance:{" "}
-                  {formatCurrency(savingsQuery.data?.summary?.reconciliationVariance ?? 0)}
-                </CardDescription>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    void doExport("savings-member-statements", "csv", [
-                      { header: "Member No", value: (r: any) => r.member_number },
-                      { header: "Name", value: (r: any) => r.full_name },
-                      { header: "Account", value: (r: any) => r.account_number },
-                      { header: "Opening", value: (r: any) => r.opening_balance },
-                      { header: "Deposits", value: (r: any) => r.total_deposits },
-                      { header: "Withdrawals", value: (r: any) => r.total_withdrawals },
-                      { header: "Interest", value: (r: any) => r.interest_credited },
-                      { header: "Closing", value: (r: any) => r.closing_balance },
-                    ], savingsQuery.data?.memberStatements ?? [])
-                  }
-                >
-                  <FileSpreadsheet className="mr-1.5 size-4" /> Excel/CSV
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    void doExport("savings-member-statements", "pdf", [
-                      { header: "Member No", value: (r: any) => r.member_number },
-                      { header: "Name", value: (r: any) => r.full_name },
-                      { header: "Account", value: (r: any) => r.account_number },
-                      { header: "Opening", value: (r: any) => formatCurrency(r.opening_balance) },
-                      { header: "Deposits", value: (r: any) => formatCurrency(r.total_deposits) },
-                      { header: "Withdrawals", value: (r: any) => formatCurrency(r.total_withdrawals) },
-                      { header: "Interest", value: (r: any) => formatCurrency(r.interest_credited) },
-                      { header: "Closing", value: (r: any) => formatCurrency(r.closing_balance) },
-                    ], savingsQuery.data?.memberStatements ?? [])
-                  }
-                >
-                  <Download className="mr-1.5 size-4" /> PDF
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    void doExport("savings-member-statements", "print", [
-                      { header: "Member No", value: (r: any) => r.member_number },
-                      { header: "Name", value: (r: any) => r.full_name },
-                      { header: "Account", value: (r: any) => r.account_number },
-                      { header: "Opening", value: (r: any) => formatCurrency(r.opening_balance) },
-                      { header: "Deposits", value: (r: any) => formatCurrency(r.total_deposits) },
-                      { header: "Withdrawals", value: (r: any) => formatCurrency(r.total_withdrawals) },
-                      { header: "Interest", value: (r: any) => formatCurrency(r.interest_credited) },
-                      { header: "Closing", value: (r: any) => formatCurrency(r.closing_balance) },
-                    ], savingsQuery.data?.memberStatements ?? [])
-                  }
-                >
-                  <Printer className="mr-1.5 size-4" /> Print
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="overflow-x-auto p-0">
-              <table className="w-full text-xs sm:text-sm">
-                <thead className="bg-muted/60 uppercase text-muted-foreground">
-                  <tr>
-                    <th className="p-2.5 text-left">Member</th>
-                    <th className="p-2.5 text-left">Account</th>
-                    <th className="p-2.5 text-right">Opening</th>
-                    <th className="p-2.5 text-right">Deposits</th>
-                    <th className="p-2.5 text-right">Withdrawals</th>
-                    <th className="p-2.5 text-right">Interest</th>
-                    <th className="p-2.5 text-right">Closing Bal</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(savingsQuery.data?.memberStatements ?? []).map((m: any) => (
-                    <tr key={m.id} className="border-t">
-                      <td className="p-2.5">{m.member_number} · {m.full_name}</td>
-                      <td className="p-2.5 font-mono text-xs">{m.account_number}</td>
-                      <td className="p-2.5 text-right tabular-nums">{formatCurrency(m.opening_balance)}</td>
-                      <td className="p-2.5 text-right tabular-nums text-success">{formatCurrency(m.total_deposits)}</td>
-                      <td className="p-2.5 text-right tabular-nums text-destructive">{formatCurrency(m.total_withdrawals)}</td>
-                      <td className="p-2.5 text-right tabular-nums">{formatCurrency(m.interest_credited)}</td>
-                      <td className="p-2.5 text-right font-medium tabular-nums">{formatCurrency(m.closing_balance)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </CardContent>
-          </Card>
+          {(() => {
+            const statements = (savingsQuery.data?.memberStatements ?? []) as any[];
+            const sum = savingsQuery.data?.summary ?? {};
+            const cutoff = savingsQuery.data?.cutoffDate || to;
+            const totalRow = {
+              isTotal: true,
+              member_number: "TOTAL",
+              full_name: `(${statements.length} accounts)`,
+              account_number: "—",
+              opening_balance: Number(sum.totalOpeningBalance ?? 0),
+              total_deposits: Number(sum.totalDeposits ?? 0),
+              transfer_in: Number(sum.totalTransferIn ?? 0),
+              transfer_out: Number(sum.totalTransferOut ?? 0),
+              total_withdrawals: Number(sum.totalWithdrawals ?? 0),
+              credit_adjustments: Number(sum.totalCreditAdjustments ?? 0),
+              debit_adjustments: Number(sum.totalDebitAdjustments ?? 0),
+              interest_credited: Number(sum.totalInterestCredited ?? 0),
+              closing_balance: Number(sum.totalSubledgerBalance ?? 0),
+              reconciliation_diff: statements.reduce((acc, r) => acc + Number(r.reconciliation_diff ?? 0), 0),
+              reconciliation_status: Number(sum.memberMismatchCount ?? 0) > 0 ? "mismatch" : "matched",
+            };
+            const exportRows = statements.length > 0 ? [...statements, totalRow] : [];
+            const formattedCols = [
+              { header: "Member No", value: (r: any) => r.member_number },
+              { header: "Name", value: (r: any) => r.full_name },
+              { header: "Account", value: (r: any) => r.account_number },
+              { header: "Opening", value: (r: any) => formatCurrency(r.opening_balance) },
+              { header: "Deposits", value: (r: any) => formatCurrency(r.total_deposits) },
+              { header: "Transfer In", value: (r: any) => formatCurrency(r.transfer_in ?? 0) },
+              { header: "Transfer Out", value: (r: any) => formatCurrency(r.transfer_out ?? 0) },
+              { header: "Withdrawals", value: (r: any) => formatCurrency(r.total_withdrawals) },
+              { header: "Credit Adj.", value: (r: any) => formatCurrency(r.credit_adjustments ?? 0) },
+              { header: "Debit Adj./Chg", value: (r: any) => formatCurrency(r.debit_adjustments ?? 0) },
+              { header: "Interest", value: (r: any) => formatCurrency(r.interest_credited) },
+              { header: "Closing", value: (r: any) => formatCurrency(r.closing_balance) },
+            ];
+            return (
+              <Card>
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-base">Savings Account &amp; Liability Reconciliation</CardTitle>
+                    <CardDescription>
+                      Cutoff Date: <strong>{formatDate(cutoff)}</strong> · Subledger:{" "}
+                      {formatCurrency(sum.totalSubledgerBalance ?? 0)} · GL (2000):{" "}
+                      {formatCurrency(sum.glSavingsLiability ?? 0)} · Variance:{" "}
+                      {formatCurrency(sum.reconciliationVariance ?? 0)}
+                      {Number(sum.memberMismatchCount ?? 0) > 0 && (
+                        <span className="ml-2 font-semibold text-destructive">
+                          · {sum.memberMismatchCount} member reconciliation mismatch(es)
+                        </span>
+                      )}
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        void doExport(
+                          "savings-member-statements",
+                          "csv",
+                          [
+                            { header: "Member No", value: (r: any) => r.member_number },
+                            { header: "Name", value: (r: any) => r.full_name },
+                            { header: "Account", value: (r: any) => r.account_number },
+                            { header: "Opening", value: (r: any) => r.opening_balance },
+                            { header: "Deposits", value: (r: any) => r.total_deposits },
+                            { header: "Transfer In", value: (r: any) => r.transfer_in ?? 0 },
+                            { header: "Transfer Out", value: (r: any) => r.transfer_out ?? 0 },
+                            { header: "Withdrawals", value: (r: any) => r.total_withdrawals },
+                            { header: "Credit Adj.", value: (r: any) => r.credit_adjustments ?? 0 },
+                            { header: "Debit Adj./Chg", value: (r: any) => r.debit_adjustments ?? 0 },
+                            { header: "Interest", value: (r: any) => r.interest_credited },
+                            { header: "Closing", value: (r: any) => r.closing_balance },
+                          ],
+                          exportRows,
+                        )
+                      }
+                    >
+                      <FileSpreadsheet className="mr-1.5 size-4" /> Excel/CSV
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void doExport("savings-member-statements", "pdf", formattedCols, exportRows)}
+                    >
+                      <Download className="mr-1.5 size-4" /> PDF
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void doExport("savings-member-statements", "print", formattedCols, exportRows)}
+                    >
+                      <Printer className="mr-1.5 size-4" /> Print
+                    </Button>
+                  </div>
+                </CardHeader>
+                <CardContent className="overflow-x-auto p-0">
+                  <table className="w-full table-auto text-xs sm:text-sm">
+                    <thead className="bg-muted/60 text-[11px] uppercase tracking-tight text-muted-foreground">
+                      <tr>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-left font-semibold">Member</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-left font-semibold">Account</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Opening</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Deposits</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Transfer In</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Transfer Out</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Withdrawals</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Credit Adj.</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Debit Adj./Chg</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Interest</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right font-semibold">Closing Bal.</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {statements.map((m: any) => (
+                        <tr key={m.id} className="border-t">
+                          <td className="whitespace-nowrap px-2 py-2.5 text-left">{m.member_number} · {m.full_name}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-left font-mono text-xs">{m.account_number}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(m.opening_balance)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(m.total_deposits)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(m.transfer_in ?? 0)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(m.transfer_out ?? 0)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(m.total_withdrawals)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(m.credit_adjustments ?? 0)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(m.debit_adjustments ?? 0)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(m.interest_credited)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-medium tabular-nums">{formatCurrency(m.closing_balance)}</td>
+                        </tr>
+                      ))}
+                      {statements.length > 0 && (
+                        <tr className="border-t-2 bg-muted/50 font-semibold">
+                          <td className="whitespace-nowrap px-2 py-2.5 text-left">TOTAL ({statements.length})</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-left">—</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.opening_balance)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(totalRow.total_deposits)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(totalRow.transfer_in)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(totalRow.transfer_out)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(totalRow.total_withdrawals)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-success">{formatCurrency(totalRow.credit_adjustments)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-destructive">{formatCurrency(totalRow.debit_adjustments)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.interest_credited)}</td>
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{formatCurrency(totalRow.closing_balance)}</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </CardContent>
+              </Card>
+            );
+          })()}
         </TabsContent>
 
         {/* 7. LOAN PROFIT */}
