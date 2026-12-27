@@ -24,7 +24,7 @@ import {
   type AdStatus,
   type AdvertisementRow,
 } from "@/lib/advertisements.functions";
-import { getStoredToken } from "@/lib/api";
+import { getStoredToken, resolveApiAssetUrl } from "@/lib/api";
 import { useSession } from "@/hooks/use-session";
 import { PageHeader } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -105,35 +105,48 @@ function AuthenticatedAdImage({
   className?: string;
 }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
+    setFailed(false);
+    const resolvedSrc = resolveApiAssetUrl(src);
+    if (!resolvedSrc) {
+      setFailed(true);
+      return;
+    }
     const token = getStoredToken();
-    fetch(src, {
+    fetch(resolvedSrc, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
       .then((res) => (res.ok ? res.blob() : null))
       .then((blob) => {
-        if (!active || !blob) return;
+        if (!active) return;
+        if (!blob) {
+          setFailed(true);
+          return;
+        }
         objectUrl = URL.createObjectURL(blob);
         setBlobUrl(objectUrl);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setFailed(true);
+      });
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [src]);
 
-  if (!blobUrl) {
+  if (!blobUrl || failed) {
     return (
       <div className={`grid place-items-center bg-muted text-muted-foreground ${className ?? ""}`}>
         <ImageIcon className="size-4" />
       </div>
     );
   }
-  return <img src={blobUrl} alt={alt} className={className} />;
+  return <img src={blobUrl} alt={alt} className={className} onError={() => setFailed(true)} />;
 }
 
 function AdvertisementsPage() {

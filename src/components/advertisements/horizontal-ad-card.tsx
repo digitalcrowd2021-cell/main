@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronRight, ImageIcon } from "lucide-react";
+import { resolveApiAssetUrl } from "@/lib/api";
 import { formatAdCurrency, formatAdEmiText, type AdEmiFrequency } from "@/lib/advertisements.functions";
 
 export type HorizontalAdCardData = {
@@ -29,6 +30,8 @@ export function HorizontalAdCard({
   const priceText = formatAdCurrency(ad.price_amount);
   const emiText = formatAdEmiText(ad.emi_amount, ad.emi_frequency);
   const tenureText = ad.repayment_tenure?.trim() || "";
+  const resolvedImageUrl = resolveApiAssetUrl(ad.image_url);
+  const [imgFailed, setImgFailed] = useState(false);
 
   const inner = (
     <div className="flex h-full w-full items-stretch gap-2.5 overflow-hidden">
@@ -36,11 +39,12 @@ export function HorizontalAdCard({
       <div className="flex w-1/3 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-100 bg-slate-50/70 p-1.5">
         {imageNode ? (
           imageNode
-        ) : ad.image_url ? (
+        ) : resolvedImageUrl && !imgFailed ? (
           <img
-            src={ad.image_url}
+            src={resolvedImageUrl}
             alt={ad.title || "Advertisement"}
             loading="lazy"
+            onError={() => setImgFailed(true)}
             className="h-auto max-h-full w-auto max-w-full object-contain"
           />
         ) : (

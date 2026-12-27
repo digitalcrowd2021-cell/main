@@ -15,6 +15,15 @@ export const API_BASE_URL: string =
       (import.meta.env?.["VITE_API_URL"] as string | undefined) ??
       "http://127.0.0.1:4000/api");
 
+/** Resolve a backend `/api/...` asset/image path against `API_BASE_URL` for web, production, and Android. */
+export function resolveApiAssetUrl(pathOrUrl: string | null | undefined): string {
+  const raw = String(pathOrUrl ?? "").trim();
+  if (!raw) return "";
+  if (/^(https?:|data:|blob:)/i.test(raw)) return raw;
+  const clean = raw.startsWith("/api/") ? raw.slice(4) : raw === "/api" ? "" : raw.startsWith("/") ? raw : `/${raw}`;
+  return `${API_BASE_URL}${clean}`;
+}
+
 export class ApiError extends Error {
   status: number;
   details?: unknown;

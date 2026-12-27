@@ -25,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorBanner } from "@/components/ui/loading";
 import { FadeIn } from "@/components/motion";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { resolveApiAssetUrl } from "@/lib/api";
 import {
   formatAdCurrency,
   formatAdEmiText,
@@ -728,9 +729,12 @@ function FullScreenAdViewer({
             onDoubleClick={toggleDoubleZoom}
           >
             <img
-              src={activeAd.image_url}
+              src={resolveApiAssetUrl(activeAd.image_url)}
               alt={activeAd.title}
               draggable={false}
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
               className="max-h-full max-w-full select-none object-contain transition-transform duration-100 ease-out will-change-transform"
               style={{
                 transform: `translate3d(${translate.x}px, ${translate.y}px, 0) scale(${scale})`,
@@ -932,9 +936,12 @@ function MemberAdCarousel({
               className="aspect-[5/2] w-full shrink-0 snap-center overflow-hidden bg-slate-100 focus:outline-none"
             >
               <img
-                src={ad.image_url}
+                src={resolveApiAssetUrl(ad.image_url)}
                 alt={ad.title}
                 loading="lazy"
+                onError={(e) => {
+                  e.currentTarget.style.display = "none";
+                }}
                 className="h-full w-full object-contain"
               />
             </button>

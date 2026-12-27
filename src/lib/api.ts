@@ -12,9 +12,9 @@ const STAFF_REFRESH_KEY = "cs.auth.refresh";
 const EXPIRED_FLAG_KEY = "cs.session.expired";
 const DEFAULT_TIMEOUT_MS = 25_000;
 
-import { API_BASE_URL, ApiError, isJwtExpired } from "./api-transport";
+import { API_BASE_URL, ApiError, isJwtExpired, resolveApiAssetUrl } from "./api-transport";
 import { memberFetch } from "./member-session";
-export { API_BASE_URL, ApiError, isJwtExpired };
+export { API_BASE_URL, ApiError, isJwtExpired, resolveApiAssetUrl };
 
 export type ApiSession = {
   token: string;
