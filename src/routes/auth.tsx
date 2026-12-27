@@ -13,7 +13,7 @@ import { consumeSessionExpiredNotice, isSignedIn, isSignupOpen, signIn, signUp }
 const searchSchema = z.object({
   mode: z.enum(["signin", "signup"]).optional(),
   redirect: z.string().optional(),
-  expired: z.string().optional(),
+  expired: z.union([z.string(), z.number(), z.boolean()]).transform((v) => String(v)).optional(),
 });
 
 export const Route = createFileRoute("/auth")({

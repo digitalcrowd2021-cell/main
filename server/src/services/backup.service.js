@@ -234,7 +234,22 @@ export async function createDatabaseBackup(creator = null, isSafety = false) {
           return `(${vals.join(', ')})`;
         });
 
-        writer.write(`INSERT INTO \`${tableName}\` (${colList}) VALUES\n  ${valueTuples.join(',\n  ')};\n\n`);
+        let chunk = [];
+        let chunkBytes = 0;
+        const header = `INSERT INTO \`${tableName}\` (${colList}) VALUES\n  `;
+        for (const tuple of valueTuples) {
+          const tupleBytes = Buffer.byteLength(tuple, 'utf8') + 4;
+          if (chunk.length > 0 && header.length + chunkBytes + tupleBytes > 400_000) {
+            writer.write(`${header}${chunk.join(',\n  ')};\n\n`);
+            chunk = [];
+            chunkBytes = 0;
+          }
+          chunk.push(tuple);
+          chunkBytes += tupleBytes;
+        }
+        if (chunk.length > 0) {
+          writer.write(`${header}${chunk.join(',\n  ')};\n\n`);
+        }
 
         offset += rows.length;
         if (rows.length < batchSize) break;
@@ -615,6 +630,93 @@ export async function testIsolatedStagingRestore(filename, actor = null) {
   return stageBackup(filename, actor);
 }
 
+function splitSqlStatements(sql) {
+  const statements = [];
+  let start = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inSingle) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === "'") {
+        if (next === "'") i++;
+        else inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === '"') {
+        if (next === '"') i++;
+        else inDouble = false;
+      }
+      continue;
+    }
+    if (inBacktick) {
+      if (ch === '`') {
+        if (next === '`') i++;
+        else inBacktick = false;
+      }
+      continue;
+    }
+
+    if (ch === '-' && next === '-' && (sql[i + 2] === ' ' || sql[i + 2] === '\t' || sql[i + 2] === '\r' || sql[i + 2] === '\n')) {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '#') {
+      inLineComment = true;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+    if (ch === '`') {
+      inBacktick = true;
+      continue;
+    }
+    if (ch === ';') {
+      const stmt = sql.slice(start, i).trim();
+      if (stmt) statements.push(stmt);
+      start = i + 1;
+    }
+  }
+  const tail = sql.slice(start).trim();
+  if (tail) statements.push(tail);
+  return statements;
+}
+
 async function stageBackup(filename, actor, uploaded, apply) {
   const startedAt = Date.now();
   const integrity = await verifyBackupIntegrity(filename, actor);
@@ -643,7 +745,10 @@ async function stageBackup(filename, actor, uploaded, apply) {
     await adminConn.query(`CREATE DATABASE \`${stagingDb}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     created = true;
     await adminConn.query(`USE \`${stagingDb}\``);
-    await adminConn.query(sqlToRun);
+    const statements = splitSqlStatements(sqlToRun);
+    for (const stmt of statements) {
+      await adminConn.query(stmt);
+    }
     await compatibleTables(adminConn, stagingDb, config.db.database);
 
     const coreTables = [
