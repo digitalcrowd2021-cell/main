@@ -253,7 +253,7 @@ router.get(
                 COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END), 0) AS total_amount,
                 COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN fee_amount ELSE 0 END), 0) AS total_fee
            FROM fund_transfers
-          WHERE DATE(created_at) >= ? AND DATE(created_at) <= ?
+          WHERE created_at >= CONCAT(?, ' 00:00:00') AND created_at < DATE_ADD(?, INTERVAL 1 DAY)
           GROUP BY DATE(created_at)
           ORDER BY report_date DESC
           LIMIT 90`,
@@ -265,7 +265,7 @@ router.get(
                 SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END) AS success_count,
                 COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END), 0) AS total_amount
            FROM fund_transfers
-          WHERE DATE(created_at) >= ? AND DATE(created_at) <= ?
+          WHERE created_at >= CONCAT(?, ' 00:00:00') AND created_at < DATE_ADD(?, INTERVAL 1 DAY)
           GROUP BY ym
           ORDER BY ym DESC
           LIMIT 24`,
@@ -278,7 +278,7 @@ router.get(
                 COUNT(DISTINCT ft.id) AS txn_count
            FROM members m
            JOIN fund_transfers ft ON ft.sender_member_id = m.id OR ft.receiver_member_id = m.id
-          WHERE DATE(ft.created_at) >= ? AND DATE(ft.created_at) <= ?
+          WHERE ft.created_at >= CONCAT(?, ' 00:00:00') AND ft.created_at < DATE_ADD(?, INTERVAL 1 DAY)
           GROUP BY m.id, m.member_number, m.full_name
           ORDER BY total_debited DESC
           LIMIT 100`,
@@ -291,7 +291,7 @@ router.get(
            FROM savings_accounts sa
            JOIN members m ON m.id = sa.member_id
            JOIN fund_transfers ft ON ft.sender_account_id = sa.id OR ft.receiver_account_id = sa.id
-          WHERE DATE(ft.created_at) >= ? AND DATE(ft.created_at) <= ?
+          WHERE ft.created_at >= CONCAT(?, ' 00:00:00') AND ft.created_at < DATE_ADD(?, INTERVAL 1 DAY)
           GROUP BY sa.id, sa.account_number, m.full_name
           ORDER BY total_debited DESC
           LIMIT 100`,
@@ -303,7 +303,7 @@ router.get(
            FROM fund_transfers ft
            JOIN members sm ON sm.id = ft.sender_member_id
            JOIN members rm ON rm.id = ft.receiver_member_id
-          WHERE ft.status = 'FAILED' AND DATE(ft.created_at) >= ? AND DATE(ft.created_at) <= ?
+          WHERE ft.status = 'FAILED' AND ft.created_at >= CONCAT(?, ' 00:00:00') AND ft.created_at < DATE_ADD(?, INTERVAL 1 DAY)
           ORDER BY ft.created_at DESC
           LIMIT 100`,
         [from, to],
@@ -315,7 +315,7 @@ router.get(
            JOIN members sm ON sm.id = ft.sender_member_id
            JOIN members rm ON rm.id = ft.receiver_member_id
            LEFT JOIN users u ON u.id = ft.reversed_by
-          WHERE ft.status = 'REVERSED' AND DATE(ft.created_at) >= ? AND DATE(ft.created_at) <= ?
+          WHERE ft.status = 'REVERSED' AND ft.created_at >= CONCAT(?, ' 00:00:00') AND ft.created_at < DATE_ADD(?, INTERVAL 1 DAY)
           ORDER BY ft.reversed_at DESC
           LIMIT 100`,
         [from, to],

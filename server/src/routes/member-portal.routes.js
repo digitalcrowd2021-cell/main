@@ -141,32 +141,54 @@ router.get(
       [req.member.id],
     );
 
-    const enriched = [];
-    for (const loan of loans) {
-      const [summary, payments, disbursements] = await Promise.all([
-        queryOne(
-          `SELECT COUNT(*) AS total_installments,
+    const summaryByLoan = new Map();
+    const paymentsByLoan = new Map();
+    const disbsByLoan = new Map();
+    for (let i = 0; i < loans.length; i += 500) {
+      const ids = loans.slice(i, i + 500).map((l) => l.id);
+      const ph = ids.map(() => '?').join(',');
+      const [summaries, allPayments, allDisbursements] = await Promise.all([
+        query(
+          `SELECT application_id,
+                  COUNT(*) AS total_installments,
                   SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS installments_paid,
                   MAX(total_due) AS installment_amount,
                   MIN(CASE WHEN status <> 'paid' THEN due_date END) AS next_due_date
-             FROM loan_schedules WHERE application_id = ?`,
-          [loan.id],
-        ),
-        queryOne(
-          `SELECT COALESCE(SUM(amount), 0) AS total_paid,
-                  COALESCE(SUM(principal_component), 0) AS principal_paid,
-                  MAX(txn_date) AS last_payment_date
-             FROM loan_repayments WHERE application_id = ? AND is_reversed = 0`,
-          [loan.id],
+             FROM loan_schedules WHERE application_id IN (${ph})
+            GROUP BY application_id`,
+          ids,
         ),
         query(
-          `SELECT id, disbursement_number, amount, payment_mode, txn_date, status, reference_no, failure_reason, remarks
+          `SELECT application_id,
+                  COALESCE(SUM(amount), 0) AS total_paid,
+                  COALESCE(SUM(principal_component), 0) AS principal_paid,
+                  MAX(txn_date) AS last_payment_date
+             FROM loan_repayments WHERE application_id IN (${ph}) AND is_reversed = 0
+            GROUP BY application_id`,
+          ids,
+        ),
+        query(
+          `SELECT application_id, id, disbursement_number, amount, payment_mode, txn_date, status, reference_no, failure_reason, remarks
              FROM loan_disbursements
-            WHERE application_id = ?
-            ORDER BY txn_date DESC, created_at DESC`,
-          [loan.id],
+            WHERE application_id IN (${ph})
+            ORDER BY application_id ASC, txn_date DESC, created_at DESC`,
+          ids,
         ),
       ]);
+      for (const s of summaries) summaryByLoan.set(s.application_id, s);
+      for (const p of allPayments) paymentsByLoan.set(p.application_id, p);
+      for (const d of allDisbursements) {
+        const { application_id: appId, ...rest } = d;
+        if (!disbsByLoan.has(appId)) disbsByLoan.set(appId, []);
+        disbsByLoan.get(appId).push(rest);
+      }
+    }
+
+    const enriched = [];
+    for (const loan of loans) {
+      const summary = summaryByLoan.get(loan.id) ?? null;
+      const payments = paymentsByLoan.get(loan.id) ?? null;
+      const disbursements = disbsByLoan.get(loan.id) ?? [];
 
       const requestedAmount = Number(loan.requested_amount ?? 0);
       const approvedAmount = loan.approved_amount != null ? Number(loan.approved_amount) : 0;

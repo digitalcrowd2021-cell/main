@@ -603,22 +603,45 @@ router.get(
         ORDER BY la.created_at DESC`, scopeParams(req),
     );
 
-    const diagnostics = [];
-    for (const a of apps) {
-      const [scheds, repays, disbs] = await Promise.all([
-        query(`SELECT * FROM loan_schedules WHERE application_id = ? ORDER BY installment_no ASC`, [a.id]),
+    const schedByApp = new Map();
+    const repayByApp = new Map();
+    const disbByApp = new Map();
+    for (let i = 0; i < apps.length; i += 500) {
+      const ids = apps.slice(i, i + 500).map((a) => a.id);
+      const ph = ids.map(() => '?').join(',');
+      const [allScheds, allRepays, allDisbs] = await Promise.all([
         query(
-          `SELECT COALESCE(SUM(principal_component), 0) AS prin, COALESCE(SUM(interest_component), 0) AS intr
-             FROM loan_repayments WHERE application_id = ? AND is_reversed = 0`,
-          [a.id],
+          `SELECT * FROM loan_schedules WHERE application_id IN (${ph}) ORDER BY application_id ASC, installment_no ASC`,
+          ids,
         ),
         query(
-          `SELECT COALESCE(SUM(upfront_interest_amount), 0) AS upfront_deducted,
+          `SELECT application_id, COALESCE(SUM(principal_component), 0) AS prin, COALESCE(SUM(interest_component), 0) AS intr
+             FROM loan_repayments WHERE application_id IN (${ph}) AND is_reversed = 0
+            GROUP BY application_id`,
+          ids,
+        ),
+        query(
+          `SELECT application_id,
+                  COALESCE(SUM(upfront_interest_amount), 0) AS upfront_deducted,
                   COALESCE(MAX(CASE WHEN upfront_interest_enabled = 1 THEN interest_period_days ELSE 0 END), 0) AS upfront_days
-             FROM loan_disbursements WHERE application_id = ? AND status = 'completed'`,
-          [a.id],
+             FROM loan_disbursements WHERE application_id IN (${ph}) AND status = 'completed'
+            GROUP BY application_id`,
+          ids,
         ),
       ]);
+      for (const s of allScheds) {
+        if (!schedByApp.has(s.application_id)) schedByApp.set(s.application_id, []);
+        schedByApp.get(s.application_id).push(s);
+      }
+      for (const r of allRepays) repayByApp.set(r.application_id, r);
+      for (const d of allDisbs) disbByApp.set(d.application_id, d);
+    }
+
+    const diagnostics = [];
+    for (const a of apps) {
+      const scheds = schedByApp.get(a.id) ?? [];
+      const repays = repayByApp.has(a.id) ? [repayByApp.get(a.id)] : [{ prin: 0, intr: 0 }];
+      const disbs = disbByApp.has(a.id) ? [disbByApp.get(a.id)] : [{ upfront_deducted: 0, upfront_days: 0 }];
       const principalBase = Number(a.disbursed_amount ?? 0) > 0 ? Number(a.disbursed_amount) : Number(a.approved_amount ?? a.requested_amount);
       const existingInterest = money(scheds.reduce((s, r) => s + Number(r.interest ?? 0), 0));
       const upfrontDeducted = money(disbs[0]?.upfront_deducted ?? 0);

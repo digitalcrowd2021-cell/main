@@ -97,10 +97,13 @@ router.post(
     ]);
 
     const lastBalanceRows = await query(
-      `SELECT st.savings_account_id, st.balance_after
-         FROM savings_transactions st
-         INNER JOIN (
-           SELECT savings_account_id, MAX(CONCAT(txn_date, '|', LPAD(UNIX_TIMESTAMP(created_at), 12, '0'), '|', id)) AS max_key
+      `SELECT savings_account_id, balance_after
+         FROM (
+           SELECT savings_account_id, balance_after,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY savings_account_id
+                    ORDER BY txn_date DESC, created_at DESC, id DESC
+                  ) AS rn
              FROM savings_transactions
             WHERE society_id = ?
               AND consolidated_into_txn_id IS NULL
@@ -108,9 +111,8 @@ router.post(
               AND txn_type NOT IN ('reversal_credit', 'reversal_debit')
               AND txn_date <= ?
               ${data.memberId ? 'AND member_id = ?' : ''}
-            GROUP BY savings_account_id
-         ) latest ON latest.savings_account_id = st.savings_account_id
-          AND CONCAT(st.txn_date, '|', LPAD(UNIX_TIMESTAMP(st.created_at), 12, '0'), '|', st.id) = latest.max_key`,
+         ) ranked
+        WHERE rn = 1`,
       data.memberId ? [societyId, to, data.memberId] : [societyId, to],
     );
     const recordedAsOfByAcct = new Map(lastBalanceRows.map((r) => [r.savings_account_id, money(r.balance_after)]));
