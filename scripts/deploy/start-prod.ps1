@@ -14,10 +14,16 @@ function Fail($msg) {
 }
 
 function Load-Config {
-  $defaultCfg = Join-Path $PSScriptRoot "deploy-config.example.json"
-  $path = if ($ConfigPath) { $ConfigPath } else { $defaultCfg }
-  if (-not (Test-Path $path)) { Fail "Config file not found: $path" }
-  return Get-Content -Raw -Path $path | ConvertFrom-Json
+  # Default strictly to deploy-config.json (never silently fall back to deploy-config.example.json!)
+  $path = if ($ConfigPath) { $ConfigPath } else { Join-Path $PSScriptRoot "deploy-config.json" }
+  if (-not (Test-Path $path)) {
+    Fail "Required production config file not found: $path. Copy deploy-config.example.json to deploy-config.json and configure production values."
+  }
+  $cfg = Get-Content -Raw -Path $path | ConvertFrom-Json
+  foreach ($req in @("expectedDbName", "backendPort", "frontendPort", "maintenanceFlag")) {
+    if (-not $cfg.$req) { Fail "Missing required config field '$req' in $path" }
+  }
+  return $cfg
 }
 
 function Test-PortListening([int]$port) {
@@ -25,7 +31,7 @@ function Test-PortListening([int]$port) {
   return ($null -ne $c)
 }
 
-function Wait-HttpOk([string]$url, [int]$timeoutSec = 20) {
+function Wait-HttpOk([string]$url, [int]$timeoutSec = 25) {
   $deadline = (Get-Date).AddSeconds($timeoutSec)
   while ((Get-Date) -lt $deadline) {
     try {
@@ -49,7 +55,6 @@ $backendEntry = Join-Path $serverDir "src\index.js"
 $envFile = Join-Path $serverDir ".env"
 $maintFlag = Join-Path $ProjectRoot $cfg.maintenanceFlag
 
-# 1. Check required files (never rebuild, git pull, install, or regenerate secrets)
 foreach ($f in @($backendEntry, $frontendEntry, $envFile)) {
   if (-not (Test-Path $f)) { Fail "Required file missing: $f" }
 }
@@ -57,11 +62,16 @@ if (Test-Path $maintFlag) {
   Fail "Maintenance mode flag is active ($maintFlag). Complete or roll back the update before starting."
 }
 
-# 2. Verify database reachability & zero pending migrations (strictly read-only check)
 Push-Location $serverDir
 try {
-  $migOut = & node scripts/migrate.mjs --check-pending 2>&1
-  $migCode = $LASTEXITCODE
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $migOut = (& node scripts/migrate.mjs --check-pending 2>&1 | Out-String).Trim()
+    $migCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
 } finally {
   Pop-Location
 }
@@ -77,7 +87,6 @@ if ($migCode -eq 2) {
 }
 Write-Host "[OK] Database reachable; no pending migrations." -ForegroundColor Green
 
-# 3. Start Backend API (prevent duplicate listener on backendPort)
 $backendPort = [int]$cfg.backendPort
 if (Test-PortListening $backendPort) {
   Write-Host "[SKIP] Backend port $backendPort is already listening (duplicate start prevented)." -ForegroundColor Yellow
@@ -90,7 +99,6 @@ if (Test-PortListening $backendPort) {
   Write-Host "[OK] Backend healthy on port $backendPort." -ForegroundColor Green
 }
 
-# 4. Start Production Frontend (prevent duplicate listener on frontendPort)
 $frontendPort = [int]$cfg.frontendPort
 if (Test-PortListening $frontendPort) {
   Write-Host "[SKIP] Frontend port $frontendPort is already listening (duplicate start prevented)." -ForegroundColor Yellow
@@ -103,7 +111,6 @@ if (Test-PortListening $frontendPort) {
   Write-Host "[OK] Frontend healthy on port $frontendPort." -ForegroundColor Green
 }
 
-# 5. Check existing Cloudflare Tunnel without spawning duplicates
 if (-not $SkipTunnelCheck) {
   $cfSvc = Get-Service -Name "*cloudflared*" -ErrorAction SilentlyContinue
   $cfProc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
@@ -112,7 +119,7 @@ if (-not $SkipTunnelCheck) {
   } elseif ($cfProc) {
     Write-Host "[OK] Cloudflare tunnel process already running (PID: $($cfProc.Id -join ','))." -ForegroundColor Green
   } else {
-    Write-Host "[WARN] Cloudflare Tunnel is not currently running. Start the existing 'cloudflared' service if public access is needed." -ForegroundColor Yellow
+    Write-Host "[WARN] Cloudflare Tunnel is not currently running." -ForegroundColor Yellow
   }
 }
 
