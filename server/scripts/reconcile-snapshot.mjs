@@ -10,9 +10,13 @@ const getArg = (flag) => {
 
 const outFile = getArg('--out');
 const compareFile = getArg('--compare');
+const withChecksums = args.includes('--with-checksums');
+const dbOverride = getArg('--db');
+const compareStrict = args.includes('--compare-strict');
 
 const conn = await mysql.createConnection({
   ...config.db,
+  database: dbOverride || config.db.database,
   dateStrings: ['DATE'],
   decimalNumbers: true,
 });
@@ -83,11 +87,25 @@ try {
 
   await conn.query('COMMIT');
 
+  // Optional deterministic per-table business-data checksums (excludes schema_migrations)
+  let checksums = null;
+  if (withChecksums) {
+    const [tblRows] = await conn.query(
+      `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME <> 'schema_migrations' ORDER BY TABLE_NAME`,
+    );
+    checksums = {};
+    for (const { TABLE_NAME } of tblRows) {
+      const [chk] = await conn.query(`CHECKSUM TABLE \`${TABLE_NAME}\` EXTENDED`);
+      checksums[TABLE_NAME] = chk?.[0]?.Checksum != null ? String(chk[0].Checksum) : null;
+    }
+  }
+
   const snapshot = {
     capturedAt: new Date().toISOString(),
     meta,
     schema,
     counts,
+    ...(checksums ? { checksums } : {}),
     balances: {
       total_debit: Number(jl.total_debit),
       total_credit: Number(jl.total_credit),
@@ -119,6 +137,19 @@ try {
     for (const [k, v] of Object.entries(baseline.balances)) {
       if (Math.abs(Number(snapshot.balances[k]) - Number(v)) > 0.005) {
         diffs.push({ section: 'balances', key: k, before: v, after: snapshot.balances[k] });
+      }
+    }
+    if (compareStrict && baseline.schema) {
+      for (const [k, v] of Object.entries(baseline.schema)) {
+        if (snapshot.schema[k] !== v) diffs.push({ section: 'schema', key: k, before: v, after: snapshot.schema[k] });
+      }
+    }
+    if (compareStrict && baseline.checksums && snapshot.checksums) {
+      const allTbls = new Set([...Object.keys(baseline.checksums), ...Object.keys(snapshot.checksums)]);
+      for (const t of allTbls) {
+        if (baseline.checksums[t] !== snapshot.checksums[t]) {
+          diffs.push({ section: 'checksums', table: t, before: baseline.checksums[t], after: snapshot.checksums[t] });
+        }
       }
     }
     if (snapshot.balances.debit_credit_diff !== 0) diffs.push({ section: 'integrity', key: 'debit_credit_diff', after: snapshot.balances.debit_credit_diff });
