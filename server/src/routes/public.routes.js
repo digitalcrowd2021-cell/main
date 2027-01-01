@@ -6,6 +6,7 @@ import { clientIp, newId, orNull } from '../lib/util.js';
 import { defaultSocietyId } from '../services/core.js';
 import { GALLERY_CATEGORIES, readGalleryPhotoBuffer } from '../lib/gallery-photos.js';
 import { ensureGalleryTable } from './gallery-admin.routes.js';
+import { buildEnquiryReference, formatIstTimestamp, sendEnquiryEmail } from '../services/enquiry-mailer.js';
 
 const router = Router();
 
@@ -77,6 +78,7 @@ const enquirySchema = z.object({
   privacy_consent: z.literal(true, {
     errorMap: () => ({ message: 'Please accept the Privacy Policy consent to submit your enquiry.' }),
   }),
+  website: z.string().max(200).optional().or(z.literal('')),
 });
 
 router.get(
@@ -151,6 +153,9 @@ router.post(
     }
 
     const data = parse(enquirySchema, req.body ?? {});
+    if (data.website && data.website.trim().length > 0) {
+      throw badRequest('Invalid enquiry submission.');
+    }
     const normalizedMobile = data.mobile.replace(/[\s-]/g, '');
 
     await ensurePublicEnquiriesTable();
@@ -176,6 +181,25 @@ router.post(
     }
 
     const id = newId();
+    const now = new Date();
+    const referenceNumber = buildEnquiryReference(id, now);
+    const submittedAt = formatIstTimestamp(now);
+
+    await sendEnquiryEmail({
+      id,
+      reference_number: referenceNumber,
+      submitted_at: submittedAt,
+      enquiry_type: data.enquiry_type,
+      full_name: data.full_name,
+      mobile: normalizedMobile,
+      email: orNull(data.email),
+      city: orNull(data.city),
+      occupation: orNull(data.occupation),
+      interested_service: orNull(data.interested_service),
+      message: orNull(data.message),
+      ip_address: orNull(ip),
+    });
+
     await execute(
       `INSERT INTO public_enquiries
          (id, society_id, enquiry_type, full_name, mobile, email, city, occupation, interested_service, message, privacy_consent, ip_address)
@@ -198,7 +222,10 @@ router.post(
     res.status(201).json({
       ok: true,
       id,
-      message: 'Thank you. Your enquiry has been recorded and our Adilabad office team will contact you shortly.',
+      referenceNumber,
+      submittedAt,
+      message:
+        'Thank you for contacting Unity Credit Society. Your enquiry has been submitted successfully. Our team will contact you shortly.',
     });
   }),
 );

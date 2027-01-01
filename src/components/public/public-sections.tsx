@@ -355,6 +355,7 @@ export function EnquiryForm({
   const [occupation, setOccupation] = useState("");
   const [interestedService, setInterestedService] = useState(serviceOptions?.[0] ?? "");
   const [message, setMessage] = useState("");
+  const [website, setWebsite] = useState("");
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -362,6 +363,7 @@ export function EnquiryForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     setSubmitting(true);
@@ -378,6 +380,7 @@ export function EnquiryForm({
           occupation: occupation || undefined,
           interested_service: interestedService || undefined,
           message: message || undefined,
+          website: website || undefined,
           privacy_consent: consent,
         }),
       });
@@ -387,7 +390,7 @@ export function EnquiryForm({
       }
       setSuccessMsg(
         json?.message ||
-          "Thank you. Your enquiry has been recorded and our Adilabad office team will contact you shortly.",
+          "Thank you for contacting Unity Credit Society. Your enquiry has been submitted successfully. Our team will contact you shortly.",
       );
       setFullName("");
       setMobile("");
@@ -395,6 +398,7 @@ export function EnquiryForm({
       setCity("");
       setOccupation("");
       setMessage("");
+      setWebsite("");
       setConsent(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to submit enquiry.");
@@ -415,6 +419,16 @@ export function EnquiryForm({
         <p className="mb-6 text-[15px] leading-[23px] text-[#464555]">{subtitle}</p>
         {extraContent}
         <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <input
+            type="text"
+            name="website"
+            value={website}
+            onChange={(e) => setWebsite(e.target.value)}
+            tabIndex={-1}
+            autoComplete="off"
+            aria-hidden="true"
+            className="hidden"
+          />
           <label className="flex flex-col gap-1.5">
             <span className="text-[13px] font-semibold text-[#19274E]">Full Name *</span>
             <input
