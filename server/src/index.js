@@ -2,7 +2,23 @@ import express from 'express';
 import cors from 'cors';
 import compression from 'compression';
 import helmet from 'helmet';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
+
+const __indexDir = path.dirname(fileURLToPath(import.meta.url));
+const MAINTENANCE_FLAG_PATH = process.env.MAINTENANCE_FLAG_PATH
+  ? path.resolve(process.env.MAINTENANCE_FLAG_PATH)
+  : path.resolve(__indexDir, '../../logs/deployments/maintenance.flag');
+
+function isMaintenanceActive() {
+  try {
+    return fs.existsSync(MAINTENANCE_FLAG_PATH);
+  } catch {
+    return false;
+  }
+}
 import { prepareDatabase } from './services/startup.js';
 import { assertDatabaseReachable, pool } from './db.js';
 import { errorHandler, wrap } from './lib/http.js';
@@ -90,9 +106,20 @@ app.get(
   '/api/health',
   wrap(async (_req, res) => {
     await assertDatabaseReachable();
-    res.json({ ok: true, time: new Date().toISOString() });
+    res.json({ ok: true, maintenance: isMaintenanceActive(), time: new Date().toISOString() });
   }),
 );
+
+// Real maintenance-mode gate: blocks all write requests (HTTP 503) while logs/deployments/maintenance.flag exists.
+app.use('/api', (req, res, next) => {
+  if (isMaintenanceActive() && req.path !== '/health' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    return res.status(503).json({
+      error: 'System is temporarily in maintenance mode for a scheduled update. Please try again shortly.',
+      maintenance: true,
+    });
+  }
+  next();
+});
 
 app.use('/api/auth', authRoutes);
 
@@ -154,11 +181,15 @@ async function start() {
   try {
     await prepareDatabase();
     console.log('[api] required database migrations completed');
-    try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
-    try { startEmiReminderScheduler(); } catch (e) { console.error('[emi-scheduler] error:', e.message); }
-    try { startSavingsMonthlyReportScheduler(); } catch (e) { console.error('[savings-monthly] scheduler error:', e.message); }
-    try { startAdvertisementScheduler(); } catch (e) { console.error('[advertisements] scheduler error:', e.message); }
-    try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
+    if (isMaintenanceActive()) {
+      console.warn('[api] maintenance.flag active — background schedulers NOT started');
+    } else {
+      try { startNotificationWorker(); } catch (e) { console.error('[notifications] worker error:', e.message); }
+      try { startEmiReminderScheduler(); } catch (e) { console.error('[emi-scheduler] error:', e.message); }
+      try { startSavingsMonthlyReportScheduler(); } catch (e) { console.error('[savings-monthly] scheduler error:', e.message); }
+      try { startAdvertisementScheduler(); } catch (e) { console.error('[advertisements] scheduler error:', e.message); }
+      try { await initializeBackupScheduler(); } catch (e) { console.error('[backup] scheduler error:', e.message); }
+    }
   } catch (error) {
     console.error('[api] startup stopped:', error.message);
     await pool.end();

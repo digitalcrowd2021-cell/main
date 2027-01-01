@@ -213,7 +213,15 @@ try {
   "$backupSha  $(Split-Path -Leaf $backupFile)" | Set-Content -Path "$backupFile.sha256" -Encoding ASCII
 
   if ($cfg.requireEncryptedRecovery) {
-    if (-not $cfg.encryptedRecoveryPath -or -not (Test-Path $cfg.encryptedRecoveryPath)) {
+    if ($cfg.recoveryMode -eq "manual_attestation") {
+      Write-Host "[OFF-HOST RECOVERY] Copy and encrypt backup to management PC $($cfg.encryptedRecoveryHost):$($cfg.encryptedRecoveryPath)" -ForegroundColor Yellow
+      Write-Host "  File  : $backupFile" -ForegroundColor Yellow
+      Write-Host "  SHA256: $backupSha" -ForegroundColor Yellow
+      if (-not $AutoApprove) {
+        $ack = Read-Host "After confirming encrypted off-host copy on $($cfg.encryptedRecoveryHost), type OFFHOST-VERIFIED"
+        if ($ack -cne "OFFHOST-VERIFIED") { throw "Off-host encrypted recovery backup attestation not confirmed." }
+      }
+    } elseif (-not $cfg.encryptedRecoveryPath -or -not (Test-Path $cfg.encryptedRecoveryPath)) {
       throw "Encrypted off-site recovery backup path is missing or not accessible: '$($cfg.encryptedRecoveryPath)'."
     }
   }
