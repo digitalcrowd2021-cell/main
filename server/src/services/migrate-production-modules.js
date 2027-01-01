@@ -211,7 +211,7 @@ export async function migrateMemberSessions() {
       PRIMARY KEY (id),
       UNIQUE KEY uq_rt_token_hash (token_hash),
       KEY ix_rt_subject (subject_type, subject_id),
-      KEY ix_rt_family (family_id)
+      KEY ix_rt_active_session (family_id, subject_type, subject_id, revoked_at, expires_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 

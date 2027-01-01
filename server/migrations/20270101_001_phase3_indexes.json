@@ -1,0 +1,108 @@
+{
+  "id": "20270101_001_phase3_indexes",
+  "version": "1.0.0",
+  "description": "Add 7 validated high-ROI composite/covering indexes and remove 3 duplicate/redundant non-FK indexes (Phase 3/3B verified on MariaDB 10.4.32 and 10.11.16). Excludes staff_emi_notifications.ix_sen_society_created because ix_staff_emi_notif_soc_dt already covers (society_id, created_at).",
+  "minMariaDb": "10.2.0",
+  "lockWaitTimeoutSeconds": 15,
+  "preconditions": [
+    {
+      "type": "index_exists",
+      "table": "staff_emi_notifications",
+      "index": "ix_staff_emi_notif_soc_dt",
+      "note": "Confirms duplicate ix_sen_society_created must never be added."
+    }
+  ],
+  "operations": [
+    {
+      "type": "add_index",
+      "table": "journal_lines",
+      "index": "ix_jl_entry_account_cover",
+      "columns": ["entry_id", "account_id", "debit", "credit"],
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "add_index",
+      "table": "members",
+      "index": "ix_members_society_deleted_created",
+      "columns": ["society_id", "deleted_at", "created_at"],
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "add_index",
+      "table": "members",
+      "index": "ix_members_society_branch_status",
+      "columns": ["society_id", "branch_id", "status", "deleted_at"],
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "add_index",
+      "table": "loan_schedules",
+      "index": "ix_ls_app_status_due",
+      "columns": ["application_id", "status", "due_date"],
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "add_index",
+      "table": "transaction_notifications",
+      "index": "ix_tn_member_created",
+      "columns": ["member_id", "created_at"],
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "add_index",
+      "table": "transaction_notifications",
+      "index": "ix_tn_status_created",
+      "columns": ["status", "created_at"],
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "add_index",
+      "table": "fund_transfers",
+      "index": "ix_ft_society_status_created",
+      "columns": ["society_id", "status", "created_at"],
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "drop_index",
+      "table": "members",
+      "index": "ix_members_mobile",
+      "columns": ["mobile"],
+      "requiresIndex": "uq_members_mobile",
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "drop_index",
+      "table": "loan_schedules",
+      "index": "ix_loan_schedule_due",
+      "columns": ["due_date"],
+      "requiresIndex": "ix_ls_due_status_app",
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    },
+    {
+      "type": "drop_index",
+      "table": "refresh_tokens",
+      "index": "ix_rt_family",
+      "columns": ["family_id"],
+      "requiresIndex": "ix_rt_active_session",
+      "algorithm": "INPLACE",
+      "lock": "NONE"
+    }
+  ],
+  "analyzeTables": [
+    "journal_lines",
+    "members",
+    "loan_schedules",
+    "transaction_notifications",
+    "fund_transfers",
+    "refresh_tokens"
+  ]
+}
