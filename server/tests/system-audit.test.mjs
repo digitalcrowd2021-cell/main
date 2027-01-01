@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import test from 'node:test';
 import express from 'express';
 import { query, pool } from '../src/db.js';
@@ -9,6 +10,8 @@ import caAuditRouter from '../src/routes/ca-audit.routes.js';
 import savingsReportsRouter from '../src/routes/savings-reports.routes.js';
 import ucsRouter from '../src/routes/ucs.routes.js';
 import memberPortalRouter from '../src/routes/member-portal.routes.js';
+import publicRouter from '../src/routes/public.routes.js';
+import { buildEnquiryReference, sendEnquiryEmail } from '../src/services/enquiry-mailer.js';
 import { buildScheduleRows, ceilRupeePaise, fromPaise, toPaise } from '../src/services/loan-math.js';
 
 function createTestServer({ asUser = null } = {}) {
@@ -196,6 +199,113 @@ test('6. Security & RBAC enforcement (401 unauthenticated, 403 non-super-admin o
       'view',
     ),
   );
+});
+
+test('7. Website enquiry SMTP mailer delivers to support@unitycredit.in and rejects spam/failures', async () => {
+  const received = [];
+  const smtpServer = net.createServer((socket) => {
+    let inData = false;
+    let dataBuf = '';
+    socket.write('220 localhost ESMTP\r\n');
+    socket.on('data', (chunk) => {
+      const text = chunk.toString('utf8');
+      if (inData) {
+        dataBuf += text;
+        if (dataBuf.includes('\r\n.\r\n')) {
+          received.push(dataBuf);
+          inData = false;
+          dataBuf = '';
+          socket.write('250 2.0.0 Ok\r\n');
+        }
+        return;
+      }
+      for (const line of text.split(/\r?\n/).filter(Boolean)) {
+        if (/^(EHLO|HELO)/i.test(line)) socket.write('250-localhost\r\n250 OK\r\n');
+        else if (/^MAIL FROM:/i.test(line) || /^RCPT TO:/i.test(line)) socket.write('250 OK\r\n');
+        else if (/^DATA$/i.test(line)) {
+          inData = true;
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+        } else if (/^QUIT$/i.test(line)) {
+          socket.write('221 Bye\r\n');
+          socket.end();
+        } else {
+          socket.write('250 OK\r\n');
+        }
+      }
+    });
+  });
+
+  await new Promise((r) => smtpServer.listen(0, '127.0.0.1', r));
+  const smtpPort = smtpServer.address().port;
+  try {
+    const ref = buildEnquiryReference('12345678-abcd-ef01-2345-6789abcdef01');
+    const result = await sendEnquiryEmail(
+      {
+        id: '12345678-abcd-ef01-2345-6789abcdef01',
+        reference_number: ref,
+        submitted_at: '28 Dec 2026, 01:55:00 pm IST',
+        enquiry_type: 'contact',
+        full_name: 'Test Customer',
+        mobile: '+919440777484',
+        email: 'customer@example.com',
+        city: 'Adilabad',
+        occupation: 'Trader',
+        interested_service: 'General Enquiry',
+        message: 'Please share membership details.',
+        ip_address: '127.0.0.1',
+      },
+      {
+        env: {
+          SMTP_HOST: '127.0.0.1',
+          SMTP_PORT: String(smtpPort),
+          SMTP_SECURE: 'false',
+          SMTP_AUTH: 'false',
+          SMTP_TLS_REJECT_UNAUTHORIZED: 'false',
+          SMTP_FROM: 'no-reply@unitycredit.in',
+          ENQUIRY_TO_EMAIL: 'support@unitycredit.in',
+        },
+      },
+    );
+    assert.equal(result.to, 'support@unitycredit.in');
+    assert.equal(received.length, 1);
+    const rawEmail = received[0];
+    assert.match(rawEmail, /To: support@unitycredit\.in/i);
+    assert.match(rawEmail, /Reply-To: customer@example\.com/i);
+    assert.match(rawEmail, /Subject: .*New[_ ]Website[_ ]Enquiry/i);
+    assert.match(rawEmail, new RegExp(ref));
+    assert.match(rawEmail, /Test Customer/);
+    assert.match(rawEmail, /Please share membership details\./);
+
+    await assert.rejects(
+      () =>
+        sendEnquiryEmail(
+          { reference_number: ref, enquiry_type: 'contact', full_name: 'A', mobile: '9999999999' },
+          { env: {} },
+        ),
+      (err) => err.status === 503,
+    );
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/public', publicRouter);
+    app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+    await withServer(app, async (base) => {
+      const spamRes = await fetch(`${base}/api/public/enquiries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enquiry_type: 'contact',
+          full_name: 'Spam Bot',
+          mobile: '9999999999',
+          website: 'https://spam.example.com',
+          privacy_consent: true,
+        }),
+      });
+      assert.equal(spamRes.status, 400);
+    });
+  } finally {
+    smtpServer.close();
+  }
 });
 
 test.after(async () => {

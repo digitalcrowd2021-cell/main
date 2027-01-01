@@ -33,7 +33,7 @@ test('single-card media boxes are exact for every side selection', async () => {
   }
 });
 
-test('bulk fronts preserve the logo, photograph and signature', async () => {
+test('bulk fronts preserve the logo, stamp, photograph and signature', async () => {
   const example = payload(1);
   const photo = await sharp({ create: { width: 350, height: 450, channels: 3, background: '#216587' } })
     .jpeg()
@@ -53,7 +53,8 @@ test('bulk fronts preserve the logo, photograph and signature', async () => {
     .lookup(objects.keys()[0])
     .dict.lookup(PDFName.of('Resources'))
     .lookup(PDFName.of('XObject'));
-  assert.equal(images.keys().length, 3);
+  // Front embeds 4 images: society logo, society stamp, member photograph, member signature
+  assert.equal(images.keys().length, 4);
   for (const key of images.keys()) assert.ok(images.lookup(key).getContentsSize() > 0);
 });
 
